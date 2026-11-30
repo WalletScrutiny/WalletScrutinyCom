@@ -40,7 +40,7 @@ permalink: /reproduced/
   .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .reproduced__lead { font-weight: 600; }
   /* the versions per status, all time: small, with the page's own borders instead of the theme's light-gray ones (bright in dark mode) */
-  .reproduced__verdicts { display: table; width: auto; margin: 0 0 1.2em; font-size: .9em; border: 1px solid var(--neutral-5); }
+  .reproduced__verdicts { display: table; width: auto; margin: 0 auto 1.2em; font-size: .9em; border: 1px solid var(--neutral-5); }
   .reproduced__verdicts thead { background: var(--neutral-6); border-bottom: 1px solid var(--neutral-5); }
   .reproduced__verdicts th, .reproduced__verdicts td { padding: .35em .9em; border: 0; border-bottom: 1px solid var(--neutral-5); }
   .reproduced__verdicts tfoot th { border-bottom: 0; }
