@@ -1,7 +1,7 @@
 // The wallet page's "Build Verifications" section, drawn like the Android app's wallet page:
 // every version as a stone to pick, and for the picked one who tested it, which files each
 // build has, and where to go next. Painted from the assets table's rows every time the table
-// is, so cache and network paints both land here. The picked version survives a repaint.
+// is, so cache and network paints both land here. A version the visitor picked survives a repaint.
 
 import { verificationDraftKind } from './nostr-constants.mjs';
 import { getFirstTagValue, getStatusText } from './verifications_common.mjs';
@@ -325,8 +325,12 @@ export function renderBuildVerifications({
   host.hidden = false;
 
   const keys = new Set(timeline.map(v => v.key));
+  // Only a stone the visitor clicked survives a repaint. An automatic pick is made
+  // again, so when the network adds versions newer than the cached ones the newest
+  // one is selected, not the one that was newest in the cache.
   let selectedKey = host.dataset.selectedVersion;
-  if (!keys.has(selectedKey)) {
+  if (host.dataset.versionPicked !== 'true' || !keys.has(selectedKey)) {
+    delete host.dataset.versionPicked;
     selectedKey = versionKeyOfVerification(timeline, getVerificationIdFromHash()) || defaultVersionKey(timeline);
   }
   host.dataset.selectedVersion = selectedKey;
@@ -362,6 +366,7 @@ export function renderBuildVerifications({
       return;
     }
     host.dataset.selectedVersion = key;
+    host.dataset.versionPicked = 'true';
     scroller.querySelectorAll('.bv-stone').forEach(stoneEl => {
       stoneEl.setAttribute('aria-pressed', stoneEl.dataset.versionKey === key ? 'true' : 'false');
     });
