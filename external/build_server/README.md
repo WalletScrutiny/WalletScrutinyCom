@@ -167,8 +167,11 @@ sudo install -o root -g root -m 755 external/build_server/scripts/build-server-s
 build-server ALL=(root) NOPASSWD: /usr/local/sbin/build-server-safe-rmdir.sh *
 build-server ALL=(abs-runner,abs-token) NOPASSWD:SETENV: ALL
 build-server ALL=(root) NOPASSWD: /usr/bin/systemctl restart user@<abs-runner uid>.service, /usr/bin/systemctl restart user@<abs-token uid>.service
+Defaults>abs-runner,abs-token !log_allowed
 ```
-The first deletes build folders whose files belong to container UIDs. The second starts builds as the two users and clears what they leave behind; `SETENV` lets ABS pass `GITHUB_TOKEN` through sudo, and grants nothing beyond what those two users can already do. The third restarts a build user's systemd after clearing it.
+The first deletes build folders whose files belong to container UIDs. The second starts builds as the two users and clears what they leave behind; `SETENV` lets ABS pass `GITHUB_TOKEN` through sudo, and grants nothing beyond what those two users can already do. The third restarts a build user's systemd after clearing it. The fourth keeps the token out of the system log: sudo logs every variable passed with `--preserve-env` with its value (`ENV=GITHUB_TOKEN=...` in `/var/log/auth.log` and the journal), and this line switches that log line off for commands run as the two build users. Commands run as root are still logged.
+
+- Before adding an app to `BUILD_USER_APP_IDS`, run its newest script once as its build user with `scripts/trial-run.mjs` (usage at the top of the file). It starts the script the way ABS does, publishes nothing, compares the verdict with the one you expect, and refuses to run while sudo would log the token.
 
 - Check the result as root with the step-4 script from the Reproducible-Builds channel, once per user (`R=abs-runner` and `R=abs-token`).
 
