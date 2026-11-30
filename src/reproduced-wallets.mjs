@@ -5,7 +5,7 @@
 
 import { verificationKind } from './nostr-constants.mjs';
 import { reproducedRows, groupByMonth } from './reproduced-wallets-model.mjs';
-import { dependencyRows } from './reproduced-dependencies-model.mjs';
+import { dependencyRows, FEED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
 import { loadTip } from './source-analysis-export.mjs';
 import { walletOf, walletItem } from './used-by-wallets.mjs';
@@ -38,15 +38,18 @@ function rowNode({ date, title, url, external = false, version, tag, note }) {
     el('span', { className: 'reproduced__who' }, note));
 }
 
-/** A list by month under its lead line, [PAGE_ROWS] rows at a time; [empty] when there are no rows. */
+/** A list by month under its lead line (and [extra], if any), [PAGE_ROWS] rows at a time; [empty] when there are no rows. */
 function renderList(root, list, shown = PAGE_ROWS) {
-  const { rows, lead, empty, toRow } = list;
+  const { rows, lead, extra = null, empty, toRow } = list;
   root.replaceChildren();
   if (!rows.length) {
     root.append(el('p', { className: 'reproduced__status' }, empty));
     return;
   }
   root.append(el('p', { className: 'reproduced__lead' }, lead));
+  if (extra) {
+    root.append(extra);
+  }
   let left = shown;
   for (const group of groupByMonth(rows)) {
     if (left <= 0) {
@@ -134,6 +137,25 @@ function usedByNote(row, tip) {
   return el('span', {}, text, trigger);
 }
 
+// The words of the Rebuilds tab on wallet pages (BADGE_WORDS of dependencies-rebuilds.mjs)
+const VERDICT_WORDS = {
+  reproduced: 'Reproduced',
+  almost: 'Almost reproduced',
+  'not-reproducible': 'Not reproducible',
+  'unknown-command': 'Differs from our build',
+};
+
+/** How many versions have each verdict, all time, and their total. */
+function verdictTable(verdicts) {
+  const counts = FEED_VERDICTS.map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0]);
+  const total = counts.reduce((sum, [, n]) => sum + n, 0);
+  const row = (cell, label, count) => el('tr', {}, el(cell, {}, label), el(cell, { className: 'reproduced__count' }, count));
+  return el('table', { className: 'reproduced__verdicts' },
+    el('thead', {}, row('th', 'Status', 'Versions')),
+    el('tbody', {}, ...counts.map(([label, n]) => row('td', label, n.toLocaleString('en-US')))),
+    el('tfoot', {}, row('th', 'Total', total.toLocaleString('en-US'))));
+}
+
 export function renderDependencies(root, result, tip = null) {
   if (!result) {
     root.replaceChildren(el('p', { className: 'reproduced__status' }, 'The rebuild results could not be read.'));
@@ -144,9 +166,8 @@ export function renderDependencies(root, result, tip = null) {
     rows,
     empty: 'No dependency has been rebuilt yet.',
     lead: `${plural(summary.reproduced, 'version', 'versions')} of ${plural(summary.packages, 'package', 'packages')} rebuilt from source and identical to the registry's file. `
-      + `In the last 30 days: ${plural(summary.recent, 'version', 'versions')}.`
-      + (summary.notReproducible ? ` Not reproducible with the publisher's own build: ${plural(summary.notReproducible, 'version', 'versions')}.` : '')
-      + (summary.almost ? ` Almost (only docs or development-only package.json fields differ): ${plural(summary.almost, 'version', 'versions')}.` : ''),
+      + `In the last 30 days: ${plural(summary.recent, 'version', 'versions')}.`,
+    extra: verdictTable(summary.verdicts),
     toRow: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
       note: usedByNote(row, tip),
