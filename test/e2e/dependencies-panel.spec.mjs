@@ -44,11 +44,11 @@ test.describe('Dependencies panel', () => {
 
     const panel = page.locator('#dependencies-android');
     await expect(panel).toBeVisible({ timeout: 60_000 });
-    // "Every version" shows the newest verified version, which the export
-    // does not have. Its one release got a stone there: picking it from the
-    // panel shows the release.
-    await panel.locator('.dp-pick-version').click();
+    // The panel has its own version row, of the releases the export checked,
+    // and opens on the newest; "Every version" above does not list it.
+    await expect(panel.locator('.bv-versions .bv-stone[aria-pressed="true"]')).toHaveText('0.0.1-e2e');
     await expect(panel).toContainText('Checked release v0.0.1-e2e');
+    await expect(page.locator('#buildVerifications-android .bv-stone[data-version-key="0.0.1-e2e"]')).toHaveCount(0);
     await expect(page.locator('#dependencies-iphone')).toBeHidden();
     expect(asked.filter(path => path.includes('/dist/dependencies-panel.'))).toHaveLength(1);
     // styled by the stylesheet linked with the chunk
@@ -58,6 +58,17 @@ test.describe('Dependencies panel', () => {
     // the severity lines are in each row twice: under the advisory link (desktop) and in the phone card's own cell
     await expect(panel.locator('.dp-td-advisory .dp-published')).toHaveText('public since 2026-10-01');
     expect(asked.filter(path => path.startsWith('/api/source-analysis/'))).toEqual(['/api/source-analysis/index.json', '/api/source-analysis/apps/app.zeusln.zeus.json']);
+  });
+
+  test('the version row opens scrolled to the newest release', async ({ page }) => {
+    const releases = Array.from({ length: 20 }, (_, i) => ({ ...APP.releases[0], ref: `v1.${19 - i}.0` }));
+    await serveExport(page, { schema: 1, complete: true, apps: [{ appId: 'app.zeusln.zeus', aliases: [] }] }, { ...APP, releases });
+    await page.goto('/mobile/app.zeusln.zeus/');
+
+    const river = page.locator('#dependencies-android .bv-river');
+    await expect(river.locator('.bv-stone[aria-pressed="true"]')).toHaveText('1.19.0', { timeout: 60_000 });
+    await expect.poll(() => river.evaluate(r => r.scrollWidth - r.clientWidth - r.scrollLeft)).toBeLessThan(2);
+    expect(await river.evaluate(r => r.scrollWidth > r.clientWidth)).toBe(true);
   });
 
   test('a listing the export does not name fetches no panel, styles or app file', async ({ page }) => {
@@ -82,7 +93,6 @@ test.describe('Dependencies panel', () => {
 
     const panel = page.locator('#dependencies-android');
     await expect(panel).toBeVisible({ timeout: 60_000 });
-    await panel.locator('.dp-pick-version').click();
     const judge = panel.locator('.dp-judge');
     await expect(judge).toBeAttached();
     if (!(await judge.isVisible())) await panel.locator('.dp-details-link').click();

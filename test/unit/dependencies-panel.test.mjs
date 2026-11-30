@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { loadApp, renderDependenciesPanel, liveTriageEvents, triageAuthors, panelElement, usedBy, severityTally, coverageTipLines, historyScale, rebuildDetailsLoader, submoduleIdentityText } from '../../src/dependencies-panel.mjs';
 import { renderOwnVulnerabilities } from '../../src/own-vulnerabilities.mjs';
 import { panelModel, appForListing } from '../../src/dependencies-panel-model.mjs';
-import { releaseForVersion } from '../../src/build-verifications-model.mjs';
 import { nip19 } from 'nostr-tools';
 import { viaLine, labelLine, listedByLine, gitFixLine, upstreamUrl } from '../../src/dependencies-panel.mjs';
 
@@ -62,7 +61,7 @@ describe('dependencies panel', () => {
     const render = async (appId, platform) => {
       const host = document.createElement('div');
       host.hidden = true;
-      return [await renderDependenciesPanel({ host, appId, platform, selectedVersion: null, base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl }), host];
+      return [await renderDependenciesPanel({ host, appId, platform, base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl }), host];
     };
     assert.equal((await render('app.android', 'android'))[0].ref, 'v1.5.0');
     assert.equal((await render('app.android', 'iphone'))[0].ref, 'v1.4.0', 'one app id listed on two platforms (Bitkey)');
@@ -413,85 +412,33 @@ describe('dependencies panel', () => {
     assert.ok(tile.classList.contains('dp-tile--bad'));
   });
 
-  test('releaseForVersion: the version digits must agree; a beta never takes the final release', () => {
-    const app = { releases: [{ ref: 'v2.0.0-beta1' }, { ref: 'android-v1.4.0' }, { ref: 'v1.3.0-android' }] };
-    assert.equal(releaseForVersion(app, '1.4.0').ref, 'android-v1.4.0');
-    assert.equal(releaseForVersion(app, '1.3.0').ref, 'v1.3.0-android', 'a plain version takes a tag with a suffix');
-    assert.equal(releaseForVersion(app, '2.0.0-beta1').ref, 'v2.0.0-beta1');
-    assert.equal(releaseForVersion(app, '1.4.0-beta2'), null);
-    assert.equal(releaseForVersion(app, '1.4'), null);
-    assert.equal(releaseForVersion(app, 'latest'), null);
-  });
-
-  test('releaseForVersion: a build variant takes the plain release, a pre-release does not', () => {
-    const app = { releases: [{ ref: '0.8.7' }, { ref: '0.8.6' }] };
-    assert.equal(releaseForVersion(app, '0.8.7-pi4').ref, '0.8.7');
-    assert.equal(releaseForVersion(app, '0.8.6-pi0').ref, '0.8.6');
-    assert.equal(releaseForVersion(app, '0.8.7-rc1'), null);
-    assert.equal(releaseForVersion(app, '0.8.7-beta2'), null);
-    assert.equal(releaseForVersion(app, '0.8.5-pi4'), null);
-  });
-
-  test('releaseForVersion: the release the export names for the version wins over the digits (issue 1018)', () => {
-    const listed = (ref, version) => ({ ref, reproducedFor: [{ appId: 'onekey.classic.1s', platform: 'hardware', version }] });
-    const app = { releases: [listed('v3.21.0', '3.21.0-Universal'), listed('v3.21.0-btc', '3.21.0-BTC only'),
-      listed('v3.19.0', '3.19.0 - Stable'), listed('v3.19.0-btc', '3.19.0 - Btc'), { ref: 'v3.12.1', reproducedFor: [{ appId: 'onekey.classic.1s', platform: 'hardware' }] }] };
-    assert.equal(releaseForVersion(app, '3.21.0-BTC only').ref, 'v3.21.0-btc');
-    assert.equal(releaseForVersion(app, '3.21.0-Universal').ref, 'v3.21.0');
-    assert.equal(releaseForVersion(app, '3.19.0 - Btc').ref, 'v3.19.0-btc');
-    assert.equal(releaseForVersion(app, '3.19.0 - Stable').ref, 'v3.19.0');
-    assert.equal(releaseForVersion(app, '3.12.1').ref, 'v3.12.1', 'an export without the version: the digits, as before');
-    assert.equal(releaseForVersion(app, '3.17.0 - Btc'), null);
-  });
-
-  test('the panel follows the version picked in "Every version"', async () => {
+  test('the panel opens on the newest checked release, and its own version row picks another', async () => {
     const older = { ...APP.releases[0], ref: 'v1.3.0', commit: 'f0f0f0f0', advisories: [advisory('GHSA-old', 'low')], vulnerabilities: { total: 1, bySeverity: { low: 1 }, packages: 1 } };
     const app = { ...APP, releases: [APP.releases[0], older, { ref: 'v1.2.0', status: 'failed', error: 'no lockfile' },
-      { ref: 'v1.0.0', status: 'unsupported', lockfiles: [], advisories: [], dependencies: { total: 0, direct: 0 },
+      { ref: 'android-v1.0.0', status: 'unsupported', lockfiles: [], advisories: [], dependencies: { total: 0, direct: 0 },
         lockCoverage: { verdict: 'unknown', missing: [], missingCount: 0, unread: [{ ecosystem: 'pub', manifest: 'pubspec.yaml', lockfile: 'pubspec.lock' }], unreadCount: 1, floating: 0, downloads: [], downloadCount: 0, binaries: [], binaryCount: 0 } }] };
     const { fetchImpl } = fakeFetch({ '/x/apps/app.android.json': app });
-    const river = document.createElement('div');
-    river.id = 'buildVerifications-android';
-    river.dataset.selectedVersion = '1.3.0';
-    for (const v of ['1.1.0', '1.3.0', '1.4.0']) {
-      const stone = document.createElement('button');
-      stone.className = 'bv-stone';
-      stone.dataset.versionKey = v;
-      river.appendChild(stone);
-    }
     const host = document.createElement('div');
-    document.body.append(river, host);
-    const pick = (version) => river.dispatchEvent(new window.CustomEvent('buildVersionSelected', { bubbles: true, detail: { platform: 'android', version } }));
+    document.body.append(host);
 
     const model = await renderDependenciesPanel({ host, appId: 'app.android', platform: 'android', base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl });
-    assert.equal(model.ref, 'v1.3.0', 'the version already picked when the export arrives');
+    assert.equal(model.ref, 'v1.4.0');
+    const stones = () => [...host.querySelectorAll('.bv-versions .bv-stone')];
+    assert.equal(host.querySelector('.bv-versions .bv-caption').textContent, 'Every checked version');
+    assert.deepEqual(stones().map(s => [s.dataset.versionKey, s.textContent]), [['android-v1.0.0', '1.0.0'], ['v1.3.0', '1.3.0'], ['v1.4.0', '1.4.0']],
+      'oldest first; the failed v1.2.0 has nothing to show, an unsupported release with results does');
+    assert.equal(host.querySelector('.bv-pip'), null, 'no colour pips');
+    assert.deepEqual(stones().map(s => s.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+
+    stones()[1].click();
     assert.match(host.querySelector('.dp-headline').textContent, /Checked release v1\.3\.0/);
     assert.equal(host.querySelector('tbody tr .dp-td-advisory a').textContent, 'GHSA-old');
-
-    pick('1.4.0');
-    assert.match(host.querySelector('.dp-headline').textContent, /Checked release v1\.4\.0/);
-    assert.equal(host.querySelector('tbody tr .dp-td-advisory a').textContent, 'GHSA-crit');
-
-    pick('1.1.0');
-    assert.equal(host.querySelector('tbody'), null);
-    assert.equal(host.querySelector('.dp-headline').textContent, 'Version 1.1.0 has not been checked for dependencies. Only versions we could reproduce are checked.');
-    assert.deepEqual([...host.querySelectorAll('.dp-pick-list > *')].map(r => r.textContent), ['v1.4.0', 'v1.3.0', 'v1.0.0'], 'an unsupported release with results is listed, the failed v1.2.0 is not');
-    let clicked = null;
-    river.addEventListener('click', (e) => { clicked = e.target.dataset.versionKey; });
-    host.querySelectorAll('.dp-pick-version')[1].click();
-    assert.equal(clicked, '1.3.0', 'a checked release picks its stone');
-
-    pick('1.2.0');
-    assert.equal(host.querySelector('.dp-headline').textContent, 'The dependency check of version 1.2.0 (v1.2.0) failed (no lockfile).');
-
-    river.dispatchEvent(new window.CustomEvent('buildVersionSelected', { bubbles: true, detail: { platform: 'iphone', version: '1.4.0' } }));
-    assert.match(host.querySelector('.dp-headline').textContent, /failed/, 'another platform\'s pick is ignored');
+    assert.deepEqual(stones().map(s => s.getAttribute('aria-pressed')), ['false', 'true', 'false']);
 
     // nothing read, but the coverage says why: the panel with its notice, not "failed" (Bull Bitcoin v6.15.0)
-    pick('1.0.0');
-    assert.match(host.querySelector('.dp-headline').textContent, /Checked release v1\.0\.0/);
+    stones()[0].click();
+    assert.match(host.querySelector('.dp-headline').textContent, /Checked release android-v1\.0\.0/);
     assert.match(host.querySelector('.dp-coverage').textContent, /Flutter \(pubspec\.lock\)/);
-    river.remove();
     host.remove();
   });
 });
@@ -1006,7 +953,7 @@ describe('listedByLine', () => {
     ];
     const { fetchImpl } = fakeFetch({ '/x/apps/app.android.json': app, '/xt/statements.json': { schema: 1, trusted: [], maintainers: {}, statements: [] } });
     const host = document.createElement('div');
-    await renderDependenciesPanel({ host, appId: 'app.android', selectedVersion: null, base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl });
+    await renderDependenciesPanel({ host, appId: 'app.android', base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl });
     const cells = [...host.querySelectorAll('.dp-td-advisory')].map(td => td.textContent);
     assert.deepEqual(cells, ['CVE-2026-1SeverityHighListed by NVD only', 'CVE-2026-2SeverityHighListed by OSV.dev · NVD', 'CVE-2026-3SeverityHighListed by vendor only']);
     // OSV.dev has no page for a CVE only the vendor lists: its id opens the CVE record
@@ -1045,7 +992,7 @@ describe('upstream git fixes', () => {
     ];
     const { fetchImpl } = fakeFetch({ '/x/apps/app.android.json': app, '/xt/statements.json': { schema: 1, trusted: [], maintainers: {}, statements: [] } });
     const host = document.createElement('div');
-    await renderDependenciesPanel({ host, appId: 'app.android', selectedVersion: null, base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl });
+    await renderDependenciesPanel({ host, appId: 'app.android', base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl });
     assert.equal(host.querySelectorAll('.dp-adv-table tbody tr').length, 1);
     assert.equal(host.querySelector('.dp-td-package .dp-pkg-version').textContent, '3.11.16');
     assert.equal(host.querySelector('.dp-td-package .dp-git-fix').textContent, 'Fixed in 3.11.17git bbbbbbbbbb');

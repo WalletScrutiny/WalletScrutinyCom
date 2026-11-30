@@ -19,8 +19,8 @@ import { openTriageDialog, browserNostr } from './dependencies-triage-form.mjs';
 import { treeElement } from './dependencies-tree.mjs';
 import { rebuildTile, rebuildsElement, rebuildIndex, withClaimUrls } from './dependencies-rebuilds.mjs';
 import { tipTrigger, refreshTip } from './dependencies-epss-tip.mjs';
-import { showAnalysedReleases } from './build-verifications.mjs';
-import { releaseForVersion, releaseNamesVersion } from './build-verifications-model.mjs';
+import { versionRiver, centerStone } from './build-verifications.mjs';
+import { versionCore, compareVersionNames, splitVersionName } from './build-verifications-model.mjs';
 import { EXPORT_BASE, safeName } from './source-analysis-export.mjs';
 import { walletOf, walletItem } from './used-by-wallets.mjs';
 
@@ -1455,53 +1455,28 @@ export function publishedFlash(statement, summary) {
  * `nostr` overrides the dialog's signer and relays, `profiles(pubkeys)` the
  * signer-name lookup (tests).
  */
-// Shown instead of the panel when the version picked in "Every version" has no
-// analysis: which releases do, each a button that picks its stone when the
-// river has one.
-function notAnalysedElement(version, app, platform, failed) {
-  const river = typeof document !== 'undefined' ? document.getElementById(`buildVerifications-${platform}`) : null;
-  const analysed = (app.releases || []).filter(hasAnalysis);
-  const refs = analysed.map((r) => {
-    const stones = river ? [...river.querySelectorAll('.bv-stone[data-version-key]')] : [];
-    const stone = stones.find(b => releaseNamesVersion(r, b.dataset.versionKey))
-      || stones.find(b => releaseForVersion({ releases: [r] }, b.dataset.versionKey));
-    if (!stone) return el('b', {}, r.ref);
-    const pick = el('button', { type: 'button', className: 'dp-pick-version' }, r.ref);
-    pick.addEventListener('click', () => stone.click());
-    return pick;
-  });
-  const list = el('span', { className: 'dp-pick-list' }, refs);
-  return el('div', { className: 'dp-panel dp-panel--not-analysed' },
-    el('p', { className: 'dp-headline' },
-      failed
-        ? `The dependency check of version ${version} (${failed.ref}) failed${failed.error ? ` (${failed.error})` : ''}.`
-        : `Version ${version} has not been checked for dependencies. Only versions we could reproduce are checked.`),
-    refs.length ? el('p', {}, analysed.length === 1 ? 'Checked: ' : 'Checked releases: ', list) : null,
-  );
-}
-
 // A release the panel can show: analysed, or failed with something still read from it.
 function hasAnalysis(release) {
   return (release.status || 'ok') === 'ok' || Boolean(release.submodules) || Boolean(release.lockCoverage);
 }
 
-// The version picked in "Every version" (src/build-verifications.mjs keeps it
-// on its host), or null before that section is painted.
-function pickedVersion(platform) {
-  if (typeof document === 'undefined') return null;
-  const river = document.getElementById(`buildVerifications-${platform}`);
-  return (river && !river.hidden && river.dataset.selectedVersion) || null;
+// The releases the panel can show, oldest first, as stones for its own version
+// row (versionRiver in src/build-verifications.mjs): "android-v2.8.4" reads 2.8.4.
+function checkedVersions(app) {
+  return (app?.releases || []).filter(r => r.ref && hasAnalysis(r)).map((r) => {
+    const name = versionCore(r.ref) || r.ref;
+    return { name, key: r.ref, glass: 'plain', prerelease: /alpha|beta|-rc/i.test(name), ...splitVersionName(name), analysedAt: r.analysedAt || null };
+  }).sort((a, b) => compareVersionNames(a.name, b.name));
 }
 
 /**
- * Paints the panel into [host] for the release the "Every version" section of
- * [platform] has picked, and follows it when another version is picked
- * (`buildVersionSelected`); the newest analysed release until that section is
- * painted, or when the page has none. `selectedVersion` overrides the pick.
+ * Paints the panel into [host], above it a row of the releases it can show,
+ * opening on the newest. Picking one repaints the panel for that release.
  */
-export async function renderDependenciesPanel({ host, appId, platform = 'app', selectedVersion = undefined, title = '', base = EXPORT_BASE, triageBase = TRIAGE_BASE, liveEvents = liveTriageEvents, fetchImpl = globalThis.fetch, nostr = undefined, profiles = undefined }) {
+export async function renderDependenciesPanel({ host, appId, platform = 'app', title = '', base = EXPORT_BASE, triageBase = TRIAGE_BASE, liveEvents = liveTriageEvents, fetchImpl = globalThis.fetch, nostr = undefined, profiles = undefined }) {
   if (!host || !appId) return null;
-  let selected = selectedVersion === undefined ? pickedVersion(platform) : selectedVersion;
+  // the release the reader picked; null shows the newest that worked
+  let selected = null;
   let ready = false;
   // Statements are signed with a Nostr extension: without one, no row offers
   // to write or edit one. Extensions inject late, so this repaints once found.
@@ -1509,16 +1484,8 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', s
   (nostr || browserNostr()).waitExtension().then((found) => {
     if (!found) return;
     canSign = true;
-    if (ready && model && !model.notAnalysed) paint();
+    if (ready && model) paint();
   }, () => {});
-  if (selectedVersion === undefined && typeof document !== 'undefined') {
-    // Listening before the export loads: a pick made meanwhile is not lost.
-    document.addEventListener('buildVersionSelected', (event) => {
-      if (event.detail?.platform !== platform || event.detail.version === selected) return;
-      selected = event.detail.version || null;
-      if (ready) paint();
-    });
-  }
   let app = null;
   let published = null;
   let triage = null;
@@ -1545,11 +1512,8 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', s
   }
   const analysisId = app?.appId || appId;
   let model = null;
-  // Every release the panel can show gets a stone in "Every version", verified or not.
-  if (selectedVersion === undefined && typeof document !== 'undefined') {
-    const shown = (app?.releases || []).filter(r => r.ref && hasAnalysis(r));
-    showAnalysedReleases(document.getElementById(`buildVerifications-${platform}`), shown.map(r => r.ref));
-  }
+  // the panel is painted into body; the version row above it stays
+  const body = el('div', { className: 'dp-body' });
 
   // Repainted after a statement is published, with the statement merged in,
   // and when the relay has statements the site build did not see.
@@ -1558,16 +1522,10 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', s
   let expanded = false;
   const paint = (extra = {}) => {
     if (extra.showAll) expanded = true;
-    const release = selected ? releaseForVersion(app, selected) : null;
-    if (selected && (!release || !hasAnalysis(release)) && app?.releases?.length) {
-      model = { ref: release?.ref || null, selectedVersion: selected, notAnalysed: true };
-      host.replaceChildren(notAnalysedElement(selected, app, platform, release));
-      return model;
-    }
-    model = panelModel(app, { release: release?.ref || null, selectedVersion: release ? selected : null, triage, signals, upstream, apk, platform, appId });
+    model = panelModel(app, { release: selected, selectedVersion: selected, triage, signals, upstream, apk, platform, appId });
     if (!model) return null;
-    host.replaceChildren(panelElement(model, { appId: analysisId, wallet: title || analysisId, base, fetchImpl, onJudge: canSign ? onJudge : null, trusted: lists.trusted, triageFailed: Boolean(published?.failed), expanded, onToggle: (open) => { expanded = open; }, ...extra }));
-    nameSigners(host, profiles === undefined ? defaultProfiles : profiles);
+    body.replaceChildren(panelElement(model, { appId: analysisId, wallet: title || analysisId, base, fetchImpl, onJudge: canSign ? onJudge : null, trusted: lists.trusted, triageFailed: Boolean(published?.failed), expanded, onToggle: (open) => { expanded = open; }, ...extra }));
+    nameSigners(body, profiles === undefined ? defaultProfiles : profiles);
     return model;
   };
   async function onJudge(advisory, edit = null) {
@@ -1600,9 +1558,34 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', s
     host.hidden = true;
     return null;
   }
+  const versions = checkedVersions(app);
+  const keys = new Set(versions.map(v => v.key));
+  const river = versionRiver(versions, model.ref, {
+    caption: 'Every checked version',
+    withPips: false,
+    titleOf: v => `Checked release ${v.key}${v.analysedAt ? `, on ${dateOf(v.analysedAt)}` : ''}`,
+  });
+  const scroller = river.querySelector('.bv-river');
+  river.addEventListener('click', (event) => {
+    const stoneEl = event.target.closest('.bv-stone[data-version-key]');
+    const key = stoneEl?.dataset.versionKey;
+    if (!keys.has(key) || key === model?.ref) return;
+    scroller.querySelectorAll('.bv-stone').forEach(s => s.setAttribute('aria-pressed', String(s === stoneEl)));
+    centerStone(scroller, stoneEl);
+    selected = key;
+    paint();
+  });
+  host.replaceChildren(...(versions.length ? [river] : []), body);
   host.hidden = false;
   const step = host.closest('.dependencies-step');
   if (step) step.hidden = false;
+  // Scrolled to the picked release once the step is shown: a hidden one has no width
+  // to scroll. Without layout yet, on the next frame.
+  const pressed = scroller.querySelector('.bv-stone[aria-pressed="true"]');
+  if (pressed) {
+    if (scroller.clientWidth > 0 || typeof requestAnimationFrame !== 'function') centerStone(scroller, pressed, { smooth: false });
+    else requestAnimationFrame(() => centerStone(scroller, pressed, { smooth: false }));
+  }
   // The relay's statements, after the first paint: a statement made since the
   // last site build shows now, a deleted one goes. A dialog the reader has open
   // keeps working on the rows it was opened from.
