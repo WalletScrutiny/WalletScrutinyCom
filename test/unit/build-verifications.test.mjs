@@ -12,6 +12,7 @@ import {
   ledeFor,
   fileVerdict,
 } from '../../src/build-verifications-model.mjs';
+import { renderBuildVerifications } from '../../src/build-verifications.mjs';
 import { buildHashVerdictIndex } from '../../src/assets-table-filters.mjs';
 import { verificationKind, verificationDraftKind } from '../../src/nostr-constants.mjs';
 import { HASH_A, HASH_B, HASH_C, makeEvent } from './fixtures.mjs';
@@ -157,5 +158,40 @@ describe('files', () => {
     assert.equal(fileVerdict(HASH_A, index), 'not_reproducible');
     assert.equal(fileVerdict(HASH_B, index), 'reproducible');
     assert.equal(fileVerdict(HASH_C, index), null);
+  });
+});
+
+describe('renderBuildVerifications', () => {
+  const rowsUpTo = (...versions) => versions.map((version, i) => row({
+    sha256: [HASH_A, HASH_B, HASH_C][i],
+    version,
+    attestations: [verification({ id: `v${i}`, hashes: [[HASH_A, HASH_B, HASH_C][i]] })],
+    files: [{ hash: [HASH_A, HASH_B, HASH_C][i], fileName: `app-${version}.apk` }],
+  }));
+  const paint = (host, rows) => renderBuildVerifications({ host, rows, assetInfo: { verifications: new Map() }, appId: 'com.example', platform: 'android' });
+  const pressed = host => host.querySelector('.bv-stone[aria-pressed="true"]')?.dataset.versionKey;
+
+  test('a repaint with newer versions selects the newest one', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const cached = paint(host, rowsUpTo('1.0.0', '1.1.0'));
+    assert.equal(pressed(host), cached);
+    const fetched = paint(host, rowsUpTo('1.0.0', '1.1.0', '1.2.0'));
+    assert.notEqual(fetched, cached, 'the cached newest must not stay selected');
+    assert.equal(pressed(host), fetched);
+    assert.match(host.querySelector('.bv-selected').dataset.versionKey, /1\.2\.0/);
+    host.remove();
+  });
+
+  test('a version the visitor picked survives a repaint', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    paint(host, rowsUpTo('1.0.0', '1.1.0'));
+    const oldest = host.querySelector('.bv-stone');
+    oldest.dispatchEvent(new window.Event('click', { bubbles: true }));
+    const picked = oldest.dataset.versionKey;
+    assert.equal(paint(host, rowsUpTo('1.0.0', '1.1.0', '1.2.0')), picked);
+    assert.equal(pressed(host), picked);
+    host.remove();
   });
 });
