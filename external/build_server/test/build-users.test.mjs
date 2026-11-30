@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForUser, resetBuildUser } from '../build-users.mjs';
-import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS } from '../config/config.mjs';
+import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS, ABS_USER_TOKEN_APP_IDS } from '../config/config.mjs';
 import { createVerificationQueue, startCompilationJob, readComparisonResults } from '../verifications.mjs';
 
 const tempDirs = [];
@@ -71,6 +71,17 @@ describe('buildUserAppIdsProblem', () => {
     assert.equal(buildUserAppIdsProblem([], GITHUB_TOKEN_APP_IDS), null);
     assert.equal(buildUserAppIdsProblem(['to.bitkit'], GITHUB_TOKEN_APP_IDS), null);
     assert.equal(buildUserAppIdsProblem([...GITHUB_TOKEN_APP_IDS, 'world.bitkey.app'], GITHUB_TOKEN_APP_IDS), null);
+  });
+
+  test('a token app that keeps building as the ABS user may stay unlisted', () => {
+    const tokenApps = ['to.bitkit', 'bisq'];
+    assert.equal(buildUserAppIdsProblem(['to.bitkit', 'world.bitkey.app'], tokenApps, ['bisq']), null);
+    assert.match(buildUserAppIdsProblem(['to.bitkit', 'world.bitkey.app'], tokenApps, []), /bisq/);
+    assert.match(buildUserAppIdsProblem(['world.bitkey.app'], tokenApps, ['bisq']), /to\.bitkit/);
+  });
+
+  test('every ABS-user exception is a token app', () => {
+    for (const appId of ABS_USER_TOKEN_APP_IDS) assert.ok(GITHUB_TOKEN_APP_IDS.includes(appId), appId);
   });
 
   // The deploy runs these tests first, so a bad list stops it before ABS restarts.
