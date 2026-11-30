@@ -1635,8 +1635,11 @@ const getAllAssetInformation = async function({ months,
   // 2. Determine what to fetch from network
   const filter = { kinds: targetKinds };
 
-  // Smart sync: fetch newer events
-  if (loadedFromIDB && !until && !singleBatch) {
+  // Smart sync: fetch newer events. Only for the unscoped query: the cache holds whatever
+  // other pages stored for this app, hash or author, so its newest event says nothing
+  // about older ones it never got. A scoped query is small, so it asks for its whole history.
+  const scoped = Boolean(appId || sha256 || pubkey);
+  if (loadedFromIDB && !until && !singleBatch && !scoped) {
     // Fetch newer events (incremental sync)
     filter.since = syncSince(newestEventTimestamp, baseSince);
     console.debug(`Incremental sync: Fetching events since ${filter.since} (newest cached ${newestEventTimestamp})`);
