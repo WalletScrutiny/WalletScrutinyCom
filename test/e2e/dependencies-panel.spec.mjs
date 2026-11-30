@@ -60,6 +60,17 @@ test.describe('Dependencies panel', () => {
     expect(asked.filter(path => path.startsWith('/api/source-analysis/'))).toEqual(['/api/source-analysis/index.json', '/api/source-analysis/apps/app.zeusln.zeus.json']);
   });
 
+  test('the version row opens scrolled to the newest release', async ({ page }) => {
+    const releases = Array.from({ length: 20 }, (_, i) => ({ ...APP.releases[0], ref: `v1.${19 - i}.0` }));
+    await serveExport(page, { schema: 1, complete: true, apps: [{ appId: 'app.zeusln.zeus', aliases: [] }] }, { ...APP, releases });
+    await page.goto('/mobile/app.zeusln.zeus/');
+
+    const river = page.locator('#dependencies-android .bv-river');
+    await expect(river.locator('.bv-stone[aria-pressed="true"]')).toHaveText('1.19.0', { timeout: 60_000 });
+    await expect.poll(() => river.evaluate(r => r.scrollWidth - r.clientWidth - r.scrollLeft)).toBeLessThan(2);
+    expect(await river.evaluate(r => r.scrollWidth > r.clientWidth)).toBe(true);
+  });
+
   test('a listing the export does not name fetches no panel, styles or app file', async ({ page }) => {
     const asked = await serveExport(page, { schema: 1, complete: true, apps: [] });
     await page.goto('/mobile/app.zeusln.zeus/');

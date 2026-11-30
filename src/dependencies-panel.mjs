@@ -1577,10 +1577,15 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', t
   });
   host.replaceChildren(...(versions.length ? [river] : []), body);
   host.hidden = false;
-  const pressed = scroller.querySelector('.bv-stone[aria-pressed="true"]');
-  if (pressed) centerStone(scroller, pressed, { smooth: false });
   const step = host.closest('.dependencies-step');
   if (step) step.hidden = false;
+  // Scrolled to the picked release once the step is shown: a hidden one has no width
+  // to scroll. Without layout yet, on the next frame.
+  const pressed = scroller.querySelector('.bv-stone[aria-pressed="true"]');
+  if (pressed) {
+    if (scroller.clientWidth > 0 || typeof requestAnimationFrame !== 'function') centerStone(scroller, pressed, { smooth: false });
+    else requestAnimationFrame(() => centerStone(scroller, pressed, { smooth: false }));
+  }
   // The relay's statements, after the first paint: a statement made since the
   // last site build shows now, a deleted one goes. A dialog the reader has open
   // keeps working on the rows it was opened from.
