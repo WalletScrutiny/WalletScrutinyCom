@@ -8,7 +8,8 @@ import { collectCandidates } from '../candidates.mjs';
 import { sandboxArgs } from '../sandbox.mjs';
 import { serveLoop } from '../worker.mjs';
 import { usedBytes } from '../sandbox.mjs';
-import { feedRows, writeFeed, publishFeed } from '../site-export.mjs';
+import { feedRows, writeFeed, publishFeed, FEED_VERDICTS } from '../site-export.mjs';
+import { FEED_VERDICTS as PAGE_VERDICTS } from '../../../src/reproduced-dependencies-model.mjs';
 import zlib from 'zlib';
 import { tgzFiles } from '../../source_analysis/rebuildNpm.mjs';
 
@@ -248,4 +249,8 @@ test('serve: publishes what was built, after the interval and when idle, and a f
   assert.ok(f.events.some(e => e.startsWith('publish failed')));
   assert.ok(published >= 1, 'retried and succeeded');
   assert.equal(f.events.filter(e => e.startsWith('build')).length, 2);
+});
+
+test('/reproduced/ counts the verdicts the feed carries', () => {
+  assert.deepEqual(PAGE_VERDICTS, FEED_VERDICTS);
 });

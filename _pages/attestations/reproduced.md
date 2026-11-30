@@ -39,6 +39,12 @@ permalink: /reproduced/
   .reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
   .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .reproduced__lead { font-weight: 600; }
+  /* the versions per status, all time: small, with the page's own borders instead of the theme's light-gray ones (bright in dark mode) */
+  .reproduced__verdicts { display: table; width: auto; margin: 0 0 1.2em; font-size: .9em; border: 1px solid var(--neutral-5); }
+  .reproduced__verdicts thead { background: var(--neutral-6); border-bottom: 1px solid var(--neutral-5); }
+  .reproduced__verdicts th, .reproduced__verdicts td { padding: .35em .9em; border: 0; border-bottom: 1px solid var(--neutral-5); }
+  .reproduced__verdicts tfoot th { border-bottom: 0; }
+  .reproduced__verdicts .reproduced__count { text-align: right; font-variant-numeric: tabular-nums; }
   .reproduced__month { margin: 1.6em 0 .4em; font-size: 1.15em; }
   .reproduced__list { list-style: none; margin: 0; padding: 0; }
   .reproduced__row { display: grid; grid-template-columns: 7.5em 1fr auto; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }

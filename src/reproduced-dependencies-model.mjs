@@ -3,6 +3,9 @@
 // One row per package version we rebuilt and got the file the registry serves; the versions
 // whose rebuild differs (the feed's verdict) are only counted.
 
+/** The verdicts rebuilds.json carries (FEED_VERDICTS of external/dep_rebuilder/site-export.mjs). */
+export const FEED_VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command'];
+
 const DAY = 24 * 3600;
 const REGISTRY_PAGES = {
   npm: (name, version) => `https://www.npmjs.com/package/${name}/v/${encodeURIComponent(version)}`,
@@ -20,20 +23,21 @@ function dayToTimestamp(day) {
 
 /**
  * [feed]: the parsed rebuilds.json. Reproduced versions newest first (more wallets first on the
- * same day), plus counts for the line above them. Returns null when the file is not the expected shape.
+ * same day), plus counts for the line above them and the versions per verdict, all time. Returns null when the file is not the expected shape.
  */
 export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
   if (feed?.schema !== 1 || !Array.isArray(feed.rows)) {
     return null;
   }
   const rows = [];
-  const differs = { almost: 0, 'not-reproducible': 0 };
+  const verdicts = Object.fromEntries(FEED_VERDICTS.map(v => [v, 0]));
   for (const row of feed.rows) {
     if (typeof row?.name !== 'string' || typeof row.version !== 'string') {
       continue;
     }
-    if (row.result !== 'reproduced' && Object.hasOwn(differs, row.verdict)) {
-      differs[row.verdict]++;
+    const verdict = row.result === 'reproduced' ? 'reproduced' : row.verdict;
+    if (Object.hasOwn(verdicts, verdict)) {
+      verdicts[verdict]++;
     }
     if (row.result === 'reproduced') {
       rows.push({
@@ -55,8 +59,7 @@ export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
       reproduced: rows.length,
       packages: new Set(rows.map(row => `${row.ecosystem}\n${row.name}`)).size,
       recent: rows.filter(row => row.date >= now - 30 * DAY).length,
-      almost: differs.almost,
-      notReproducible: differs['not-reproducible'],
+      verdicts,
     },
   };
 }
