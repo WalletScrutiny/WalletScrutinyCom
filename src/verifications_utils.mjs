@@ -514,90 +514,71 @@ function selfAttestedIdsFromReports(reportEvents, requestedIds) {
   return reportedIdsFromReports(reportEvents, requestedIds, new Set([SELF_ATTESTATION_REPORT_REASON]));
 }
 
-const VERIFICATION_REPORT_FETCH_CHUNK = 30;
-
-/**
- * Homepage loads every verification (no appId/sha256/pubkey). Chunking those ids
- * into #e filters would mean dozens of relay queries. Fetch all admin reports
- * instead and intersect client-side. Scoped wallet-page loads keep #e chunks.
- */
-function buildVerificationReportFilters(verificationEventIds, { unscoped = false } = {}) {
-  if (!verificationEventIds.length) {
+/** The cached admin reports. None when the cache cannot be read. */
+async function readCachedAdminReports() {
+  try {
+    return await getEventsFromIDB({ kinds: [verificationReportKind], since: verificationEventsSinceTS });
+  } catch (e) {
+    console.warn('Failed to load cached verification reports from IDB', e);
     return [];
   }
-  const baseFilter = {
-    kinds: [verificationReportKind],
-    authors: siteAdminPubkeys,
-    since: verificationEventsSinceTS
-  };
-  if (unscoped) {
-    return [baseFilter];
-  }
-  const filters = [];
-  for (let i = 0; i < verificationEventIds.length; i += VERIFICATION_REPORT_FETCH_CHUNK) {
-    filters.push({
-      ...baseFilter,
-      '#e': verificationEventIds.slice(i, i + VERIFICATION_REPORT_FETCH_CHUNK)
-    });
-  }
-  return filters;
 }
 
 /**
- * Fetches verification-report events for the given verification ids and
- * splits them into ids to hide and ids to label as self-attestations.
- * Relay author filter is an optimization; pubkey and reason are re-checked client-side.
+ * Every admin report about a verification, in one request. There are few of
+ * them, so the page asks for all and looks up its verification ids in the answer
+ * instead of asking per id. The `#r` filter leaves out the opinion decisions,
+ * which are the same kind from the same authors (src/opinions/moderation.mjs).
+ * The author filter is an optimization; pubkey and reason are checked again when read.
  */
-async function fetchVerificationReports(verificationEventIds, { unscoped = false } = {}) {
-  const hidden = new Set();
-  const selfAttested = new Set();
-  const filters = buildVerificationReportFilters(verificationEventIds, { unscoped });
-  if (!filters.length) {
-    return { hidden, selfAttested };
-  }
+async function fetchAdminReports() {
   await ensureNostrConnected();
-  for (const filter of filters) {
-    try {
-      const batch = await nostrFetchEvents(filter);
-      if (batch.size > 0) {
-        await saveEventsToIDB(batch).catch(e => {
-          console.warn('Failed to save verification reports to IDB', e);
-        });
-      }
-      for (const eventId of reportedIdsFromReports(batch, verificationEventIds)) {
-        hidden.add(eventId);
-      }
-      for (const eventId of selfAttestedIdsFromReports(batch, verificationEventIds)) {
-        selfAttested.add(eventId);
-      }
-    } catch (e) {
-      console.warn('fetchVerificationReports: chunk failed', e);
-    }
+  const reports = await fetchEventsWithPagination({
+    kinds: [verificationReportKind],
+    authors: siteAdminPubkeys,
+    '#r': [...REPORT_REASONS],
+    since: verificationEventsSinceTS,
+  }, mainRelayPaginationOptions);
+  if (reports.size > 0) {
+    await saveEventsToIDB(reports).catch((e) => {
+      console.warn('Failed to save verification reports to IDB', e);
+    });
   }
-  return { hidden, selfAttested };
+  return [...reports];
 }
 
-/** Verification ids hidden by admin reports (network). */
-async function fetchReportsForVerificationIds(verificationEventIds, options = {}) {
-  return (await fetchVerificationReports(verificationEventIds, options)).hidden;
+/** One request for the admin reports per page, shared by the loads that run on it. */
+let adminReportsFetch = null;
+function fetchAdminReportsOnce() {
+  adminReportsFetch ??= fetchAdminReports().catch((e) => {
+    console.warn('Failed to fetch verification reports', e);
+    return [];
+  });
+  return adminReportsFetch;
+}
+
+/** Which of the verifications the reports hide, and which they label as self-attestations. */
+function applyAdminReports(reports, verificationEventIds) {
+  return {
+    hidden: reportedIdsFromReports(reports, verificationEventIds),
+    selfAttested: selfAttestedIdsFromReports(reports, verificationEventIds),
+  };
 }
 
 /**
  * True when a site admin reported this verification (cache first, then the
- * report relays). Used by the direct-link modal open, which bypasses the
- * report filtering of the table maps.
+ * relay). Used by the direct-link modal open, which bypasses the report
+ * filtering of the table maps.
  */
 async function isVerificationReported(verificationEventId) {
   if (!verificationEventId) {
     return false;
   }
   const ids = [verificationEventId];
-  const cached = await loadCachedReportedVerificationIds(ids, verificationEventsSinceTS);
-  if (cached.has(verificationEventId)) {
+  if (reportedIdsFromReports(await readCachedAdminReports(), ids).size > 0) {
     return true;
   }
-  const fromNetwork = await fetchReportsForVerificationIds(ids, { unscoped: false });
-  return fromNetwork.has(verificationEventId);
+  return reportedIdsFromReports(await fetchAdminReportsOnce(), ids).size > 0;
 }
 
 const createVerificationReport = async function ({
@@ -900,30 +881,6 @@ function verificationIdsFromEvents(events) {
   ).map(e => e.id);
 }
 
-/** Cached admin reports split into ids to hide and ids to label as self-attestations. */
-async function loadCachedVerificationReports(verificationEventIds, since) {
-  if (!verificationEventIds.length) {
-    return { hidden: new Set(), selfAttested: new Set() };
-  }
-  try {
-    const cachedReports = await getEventsFromIDB({
-      kinds: [verificationReportKind],
-      since
-    });
-    return {
-      hidden: reportedIdsFromReports(cachedReports, verificationEventIds),
-      selfAttested: selfAttestedIdsFromReports(cachedReports, verificationEventIds),
-    };
-  } catch (e) {
-    console.warn('Failed to load cached verification reports from IDB', e);
-    return { hidden: new Set(), selfAttested: new Set() };
-  }
-}
-
-async function loadCachedReportedVerificationIds(verificationEventIds, since) {
-  return (await loadCachedVerificationReports(verificationEventIds, since)).hidden;
-}
-
 const deletionRequestKind = 5;
 
 /*
@@ -1174,10 +1131,7 @@ const getAllAssetInformation = async function({
   }
   const hasCache = events.size > 0;
   if (hasCache && onCachedDataLoaded) {
-    const cachedReports = await loadCachedVerificationReports(
-      verificationIdsFromEvents(events.values()),
-      verificationEventsSinceTS
-    );
+    const cachedReports = applyAdminReports(await readCachedAdminReports(), verificationIdsFromEvents(events.values()));
     onCachedDataLoaded(processEventsToResult([...events.values()], cachedReports.hidden, cachedReports.selfAttested));
   }
 
@@ -1187,6 +1141,7 @@ const getAllAssetInformation = async function({
   const syncStartedAt = Math.floor(Date.now() / 1000);
   const lastFullSyncAt = siteWide && hasCache ? readFullSyncAt() : null;
   const deletedIds = syncDeletionRequestsOnce();
+  const relayReports = fetchAdminReportsOnce();
   let fetched = { events: new Set(), complete: false };
   try {
     fetched = siteWide
@@ -1224,15 +1179,12 @@ const getAllAssetInformation = async function({
     writeFullSyncAt(syncStartedAt);
   }
 
-  // 4. Admin reports, then the result
-  const verificationIds = verificationIdsFromEvents(events.values());
-  const cachedReports = await loadCachedVerificationReports(verificationIds, verificationEventsSinceTS);
-  const relayReports = await fetchVerificationReports(verificationIds, { unscoped: siteWide });
-  const result = processEventsToResult(
-    [...events.values()],
-    new Set([...cachedReports.hidden, ...relayReports.hidden]),
-    new Set([...cachedReports.selfAttested, ...relayReports.selfAttested])
+  // 4. Admin reports, then the result. The cached ones still count when the relay did not answer.
+  const reports = applyAdminReports(
+    [...await relayReports, ...await readCachedAdminReports()],
+    verificationIdsFromEvents(events.values())
   );
+  const result = processEventsToResult([...events.values()], reports.hidden, reports.selfAttested);
 
   console.log(`Final result: ${result.verifications.size} verifications, ${result.assets.size} assets`);
   return result;
@@ -2146,7 +2098,6 @@ export {
   reportedIdsFromReports,
   selfAttestedIdsFromReports,
   SELF_ATTESTATION_REPORT_REASON,
-  buildVerificationReportFilters,
   eventSanitize,
   isVerificationReported,
 };
