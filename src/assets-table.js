@@ -271,7 +271,6 @@ window.renderAssetsTable = async function({
   showOnlyRegisteredAssets = false,
   tableLoadedCallback = null,
   getDrafts = true,
-  months,
   filterAppIds = null,
   showSeen = false,
 }) {
@@ -372,7 +371,7 @@ window.renderAssetsTable = async function({
   }
 
   // Don't wait for the signer before painting: without a Nostr extension,
-  // waitNostr runs into its full timeout (about 3 s, the usual case on
+  // the wait for one runs into its full timeout (about 3 s, the usual case on
   // phones). The pubkey only marks the visitor's own rows and drafts, so
   // repaint once it is known.
   void getUserPubkey()
@@ -408,7 +407,6 @@ window.renderAssetsTable = async function({
     appId: effectiveAppId,
     sha256,
     getDrafts,
-    months,
     onCachedDataLoaded: (cachedData) => {
       if (globalCachedAssetInfo && fingerprintAllAssetInformation(cachedData) === cachePaintFingerprint) {
         return;

@@ -649,12 +649,6 @@ function getCreatedAt(createdAt) {
   return createdAt ? Math.floor(new Date(createdAt).getTime() / 1000) : Math.floor(new Date().getTime() / 1000);
 }
 
-const getTimestampMonthsAgo = function(months = 6) {
-  const date = new Date();
-  date.setMonth(date.getMonth() - months);
-  return Math.floor(date.getTime() / 1000); // Convert to Unix timestamp (seconds)
-}
-
 function isValidJSONObject(str) {
   try {
     const parsed = JSON.parse(str);
@@ -863,10 +857,6 @@ function buildRelayPaginationOptions(relayUrls) {
     relayPageLimits: relayPaginationPageLimits,
     pageLimit: defaultRelayPaginationPageLimit,
   };
-}
-
-function getMainRelayPageLimit() {
-  return relayPaginationPageLimits[mainRelayUrl] ?? defaultRelayPaginationPageLimit;
 }
 
 async function fetchVerificationEventsWithPagination(baseFilter, options) {
@@ -1480,17 +1470,18 @@ const backgroundSyncEvents = async function() {
   }
 };
 
-/**
- * Helper function to process raw Nostr events into our application structure
- * Applies deduplication: For verifications, keeps only newest per (hash, pubkey) pair
- */
 export function getVerificationHashList(event) {
   return (event.tags ?? [])
     .filter(tag => tag[0] === 'x' && isSha256Hex(tag[1]))
     .map(tag => tag[1]);
 }
 
-function processEventsToResult(events, oldestEventTimestamp, reportedVerificationIds = null, selfAttestedVerificationIds = null) {
+/**
+ * Groups events by file hash into the structure the pages read. Of the
+ * verifications only the newest per (hash, pubkey) pair is kept, and none
+ * that an admin report hides.
+ */
+function processEventsToResult(events, reportedVerificationIds = null, selfAttestedVerificationIds = null) {
   const reported = reportedVerificationIds?.size ? reportedVerificationIds : null;
 
   const assetsMap = new Map();
@@ -1498,9 +1489,13 @@ function processEventsToResult(events, oldestEventTimestamp, reportedVerificatio
   const draftVerificationsMap = new Map();
   const verificationDeduplicationMap = new Map();
   let verificationCount = 0;
+  let oldestEventTimestamp = null;
 
   for (const event of events) {
     eventSanitize(event);
+    if (event.created_at && (oldestEventTimestamp === null || event.created_at < oldestEventTimestamp)) {
+      oldestEventTimestamp = event.created_at;
+    }
     const kind = event.kind;
 
     if (assetRegistrationKinds.includes(kind)) {
@@ -1557,227 +1552,137 @@ function processEventsToResult(events, oldestEventTimestamp, reportedVerificatio
   };
 }
 
-const getAllAssetInformation = async function({ months,
-                                                pubkey,
-                                                appId,
-                                                sha256,
-                                                since,
-                                                until,
-                                                singleBatch = false,
-                                                kinds = null,
-                                                limit = null,
-                                                onCachedDataLoaded = null,
-                                                getDrafts = true
-                                              }) {
-  const randomNumber = Math.floor(Math.random() * 100);
-  console.time('getAllAssetInformation' + randomNumber);
-
-  const resolveVerificationReports = async (eventSet) => {
-    const verificationEventIds = verificationIdsFromEvents(eventSet);
-    const unscoped = !appId && !sha256 && !pubkey;
-    return fetchVerificationReports(verificationEventIds, { unscoped });
-  };
-
-  let events = new Set();
-  let loadedFromIDB = false;
-  let oldestEventTimestamp = null;
-
-  const targetKinds = kinds || (getDrafts
-    ? [...assetRegistrationKinds, verificationKind, verificationDraftKind]
-    : [...assetRegistrationKinds, verificationKind]);
-  let baseSince = verificationEventsSinceTS;
-  if (months) {
-    console.debug(`Getting events from last ${months} months`);
-    baseSince = getTimestampMonthsAgo(months);
-  } else if (since) {
-    console.debug(`Getting events from ${since} onwards`);
-    baseSince = since;
+/** Whether an event is about the app(s), the file hash and the author a load asks for. */
+function matchesScope(event, { appId, sha256, pubkey }) {
+  if (appId && ![].concat(appId).includes(event.tags?.find(t => t[0] === 'i')?.[1])) {
+    return false;
   }
+  if (sha256 && !event.tags?.some(t => t[0] === 'x' && t[1] === sha256)) {
+    return false;
+  }
+  return !pubkey || event.pubkey === pubkey;
+}
 
-  // 1. Load from IDB
+/** The cached events a load starts from. None when the cache cannot be read. */
+async function readCachedEvents(kinds, scope) {
   try {
-    const cachedEvents = await getEventsFromIDB({ kinds: targetKinds, since: baseSince });
-    if (cachedEvents && cachedEvents.length > 0) {
-      console.debug(`Loaded ${cachedEvents.length} events from IDB (since ${baseSince})`);
-
-      cachedEvents.forEach(eventData => {
-        // Filter relevant events based on request parameters
-        let includeEvent = true;
-
-        // Filter by appId if specified
-        if (appId) {
-          const appIds = Array.isArray(appId) ? appId : [appId];
-          const eventAppId = eventData.tags?.find(t => t[0] === 'i')?.[1];
-          if (!eventAppId || !appIds.includes(eventAppId)) {
-            includeEvent = false;
-          }
-        }
-
-        // Filter by sha256 if specified
-        if (includeEvent && sha256) {
-          const eventHashes = eventData.tags?.filter(t => t[0] === 'x').map(t => t[1]) || [];
-          if (!eventHashes.includes(sha256)) {
-            includeEvent = false;
-          }
-        }
-
-        // Filter by pubkey if specified
-        if (includeEvent && pubkey && eventData.pubkey !== pubkey) {
-          includeEvent = false;
-        }
-
-        if (includeEvent) {
-          events.add(eventData);
-
-          if (eventData.created_at
-              && (oldestEventTimestamp === null || eventData.created_at < oldestEventTimestamp)) {
-            oldestEventTimestamp = eventData.created_at;
-          }
-        }
-      });
-
-      loadedFromIDB = events.size > 0;
-
-      if (loadedFromIDB && onCachedDataLoaded) {
-        console.debug('Triggering onCachedDataLoaded callback with IDB data');
-        const reportsFromCache = await loadCachedVerificationReports(
-          verificationIdsFromEvents(events),
-          baseSince
-        );
-        const quickResult = processEventsToResult(
-          new Set(events),
-          oldestEventTimestamp,
-          reportsFromCache.hidden,
-          reportsFromCache.selfAttested
-        );
-        onCachedDataLoaded(quickResult);
-      }
-    }
+    const cached = await getEventsFromIDB({ kinds, since: verificationEventsSinceTS });
+    return cached.filter(event => matchesScope(event, scope));
   } catch (e) {
     console.warn("Failed to load from IDB", e);
+    return [];
   }
+}
 
-  // 2. Determine what to fetch from network
-  const filter = { kinds: targetKinds };
-
-  // Only the site-wide load (no scope, whole history) syncs incrementally, and only after
-  // a load like it fetched everything and the cache still holds events. A scoped query is
-  // small, so it asks for its whole history every time.
-  const scoped = Boolean(appId || sha256 || pubkey);
-  const siteWide = !scoped && !months && !since && !until && !limit && !kinds && !singleBatch;
-  const syncStartedAt = Math.floor(Date.now() / 1000);
-  const lastFullSyncAt = siteWide && loadedFromIDB ? readFullSyncAt() : null;
-  // Whether the relay answered every request of this load down to filter.since.
-  let fetchComplete = false;
-  if (lastFullSyncAt) {
-    filter.since = syncSince(lastFullSyncAt, baseSince);
-    console.debug(`Incremental sync: Fetching events since ${filter.since} (last full sync ${lastFullSyncAt})`);
-  } else {
-    filter.since = baseSince;
-  }
-
-  if (until) {
-    filter.until = until;
-  }
-  if (limit) {
-    filter.limit = limit;
-  }
+/**
+ * Everything the relay has for one app, file hash or author. That is a small
+ * answer, so it is asked for whole every time. `singleBatch` asks once with a
+ * short wait instead of paginating.
+ */
+async function fetchScopedEvents(kinds, { appId, sha256, pubkey }, singleBatch) {
+  const filter = { kinds, since: verificationEventsSinceTS };
   if (pubkey) {
     filter.authors = [pubkey];
   }
   if (appId) {
-    filter["#i"] = Array.isArray(appId) ? appId : [appId];
+    filter['#i'] = [].concat(appId);
   }
   if (sha256) {
-    filter["#x"] = [sha256];
+    filter['#x'] = [sha256];
+  }
+  return singleBatch
+    ? nostrFetchEvents(filter)
+    : fetchEventsWithPagination(filter, mainRelayPaginationOptions);
+}
+
+/**
+ * The verifications of every app since `since`, then the asset registrations
+ * of the apps that have one. `complete` says whether the relay answered all of it.
+ */
+async function fetchSiteWideEvents(since) {
+  const verifications = await fetchVerificationEventsWithPagination({ since }, mainRelayPaginationOptions);
+  const events = new Set(verifications.events);
+
+  const appIds = new Set();
+  for (const verification of verifications.events) {
+    const appId = verification.tags?.find(t => t[0] === 'i')?.[1];
+    if (appId) {
+      appIds.add(appId);
+    }
+  }
+  if (appIds.size === 0) {
+    return { events, complete: verifications.complete };
   }
 
-  // 3. Fetch from Network
-  let newEvents = new Set();
+  const assets = await fetchEventsWithPaginationStatus({
+    kinds: assetRegistrationKinds,
+    '#i': [...appIds],
+    since,
+  }, mainRelayPaginationOptions);
+  assets.events.forEach(event => events.add(event));
+
+  return { events, complete: verifications.complete && assets.complete };
+}
+
+/**
+ * Verifications, drafts and asset registrations, from the cache and the relay.
+ * With `appId`, `sha256` or `pubkey` only those of that app, file or author;
+ * without any of them it is the site-wide load.
+ * `onCachedDataLoaded` gets what the cache holds before the relay answers.
+ * `singleBatch`: see fetchScopedEvents. `getDrafts: false` leaves the drafts out.
+ */
+const getAllAssetInformation = async function({
+  pubkey,
+  appId,
+  sha256,
+  singleBatch = false,
+  onCachedDataLoaded = null,
+  getDrafts = true,
+} = {}) {
+  const scope = { pubkey, appId, sha256 };
+  const siteWide = !pubkey && !appId && !sha256;
+  const kinds = [...assetRegistrationKinds, verificationKind, ...(getDrafts ? [verificationDraftKind] : [])];
+
+  // 1. Cache. The events are kept by id: the relay sends most of them again.
+  const events = new Map();
+  for (const event of await readCachedEvents(kinds, scope)) {
+    events.set(event.id, event);
+  }
+  const hasCache = events.size > 0;
+  if (hasCache && onCachedDataLoaded) {
+    const cachedReports = await loadCachedVerificationReports(
+      verificationIdsFromEvents(events.values()),
+      verificationEventsSinceTS
+    );
+    onCachedDataLoaded(processEventsToResult([...events.values()], cachedReports.hidden, cachedReports.selfAttested));
+  }
+
+  // 2. Relay. Only the site-wide load syncs incrementally, and only after a load
+  // like it fetched everything and the cache still holds events.
   await ensureNostrConnected();
-
-  // Strategy: First fetch verifications, then fetch related assets and other events
-  // Only fetch assets for appIds that have verifications
-
-  // Step 3a: Fetch verifications first
-  if (!appId && !sha256 && !pubkey) {
-    // General query - fetch verifications first, then assets for those appIds only
-    const verificationFilter = {
-      kinds: [verificationKind, verificationDraftKind],
-      since: filter.since
-    };
-    if (filter.until) verificationFilter.until = filter.until;
-    if (filter.limit) verificationFilter.limit = filter.limit;
-
-    try {
-      const { events: newVerifications, complete: verificationsComplete } = singleBatch
-        ? { events: await nostrFetchEvents(verificationFilter), complete: false }
-        : await fetchVerificationEventsWithPagination(verificationFilter, mainRelayPaginationOptions);
-      fetchComplete = verificationsComplete;
-
-      newVerifications.forEach(e => newEvents.add(e));
-      console.log(`Fetched ${newVerifications.size} verifications from network`);
-
-      // Extract appIds from these verifications
-      const verificationAppIds = new Set();
-      newVerifications.forEach(v => {
-        const vAppId = v.tags?.find(t => t[0] === 'i')?.[1];
-        if (vAppId) verificationAppIds.add(vAppId);
-      });
-
-      // Now fetch assets only for these appIds
-      if (verificationAppIds.size > 0) {
-        const assetFilter = {
-          kinds: assetRegistrationKinds,
-          '#i': Array.from(verificationAppIds),
-          since: filter.since,
-        };
-        if (filter.until) assetFilter.until = filter.until;
-
-        const { events: newAssets, complete: assetsComplete } = singleBatch
-          ? { events: await nostrFetchEvents({ ...assetFilter, limit: getMainRelayPageLimit() }), complete: false }
-          : await fetchEventsWithPaginationStatus(assetFilter, mainRelayPaginationOptions);
-        fetchComplete = fetchComplete && assetsComplete;
-
-        newAssets.forEach(e => newEvents.add(e));
-        console.log(`Fetched ${newAssets.size} assets for ${verificationAppIds.size} appIds from network`);
-      }
-    } catch(e) {
-      fetchComplete = false;
-      console.error("Error fetching events:", e);
-      if (!loadedFromIDB) throw e;
-    }
-  } else {
-    // Specific query with appId/sha256/pubkey filters - use original filter
-    try {
-      if (singleBatch) {
-        console.debug(`Fetching single batch with filter:`, filter);
-        newEvents = await nostrFetchEvents(filter);
-      } else {
-        newEvents = await fetchEventsWithPagination(filter, mainRelayPaginationOptions);
-      }
-
-      console.log(`Fetched ${newEvents.size} new events from network`);
-    } catch(e) {
-      console.error("Error fetching events:", e);
-      if (!loadedFromIDB) throw e;
-    }
+  const syncStartedAt = Math.floor(Date.now() / 1000);
+  const lastFullSyncAt = siteWide && hasCache ? readFullSyncAt() : null;
+  let fetched = { events: new Set(), complete: false };
+  try {
+    fetched = siteWide
+      ? await fetchSiteWideEvents(syncSince(lastFullSyncAt))
+      : { events: await fetchScopedEvents(kinds, scope, singleBatch), complete: false };
+    console.log(`Fetched ${fetched.events.size} events from network`);
+  } catch (e) {
+    console.error("Error fetching events:", e);
+    if (!hasCache) throw e;
   }
 
-  // 4. Merge new events and update IDB
+  // 3. Merge and save (0 saved: there is no cache to save to)
   let savedToIDB = true;
-  if (newEvents.size > 0) {
-    newEvents.forEach(e => {
-      events.add(e);
-      if (oldestEventTimestamp === null || e.created_at < oldestEventTimestamp) {
-        oldestEventTimestamp = e.created_at;
+  if (fetched.events.size > 0) {
+    for (const event of fetched.events) {
+      if (kinds.includes(event.kind) && !events.has(event.id)) {
+        events.set(event.id, event);
       }
-    });
-
-    // Save to IDB (0 saved: the database could not be opened)
+    }
     try {
-      savedToIDB = await saveEventsToIDB(newEvents) > 0;
-      console.debug(`Saved ${newEvents.size} new events to IDB`);
+      savedToIDB = await saveEventsToIDB(fetched.events) > 0;
     } catch (e) {
       savedToIDB = false;
       console.warn("Failed to save to IDB", e);
@@ -1785,25 +1690,22 @@ const getAllAssetInformation = async function({ months,
   }
 
   // A fetch that stopped partway leaves the marker alone, so the next load asks again.
-  if (siteWide && fetchComplete && savedToIDB) {
+  if (siteWide && fetched.complete && savedToIDB) {
     writeFullSyncAt(syncStartedAt);
   }
 
-  console.debug(`Total unique events (IDB + Network): ${events.size}`);
-
-  const reportsFromCache = await loadCachedVerificationReports(
-    verificationIdsFromEvents(events),
-    baseSince
+  // 4. Admin reports, then the result
+  const verificationIds = verificationIdsFromEvents(events.values());
+  const cachedReports = await loadCachedVerificationReports(verificationIds, verificationEventsSinceTS);
+  const relayReports = await fetchVerificationReports(verificationIds, { unscoped: siteWide });
+  const result = processEventsToResult(
+    [...events.values()],
+    new Set([...cachedReports.hidden, ...relayReports.hidden]),
+    new Set([...cachedReports.selfAttested, ...relayReports.selfAttested])
   );
-  const reportsFromNetwork = await resolveVerificationReports(events);
-  const reportedVerificationIds = new Set([...reportsFromCache.hidden, ...reportsFromNetwork.hidden]);
-  const selfAttestedVerificationIds = new Set([...reportsFromCache.selfAttested, ...reportsFromNetwork.selfAttested]);
-  const finalResult = processEventsToResult(events, oldestEventTimestamp, reportedVerificationIds, selfAttestedVerificationIds);
 
-  console.log(`Final result: ${finalResult.verifications.size} verifications, ${finalResult.assets.size} assets`);
-  console.timeEnd('getAllAssetInformation' + randomNumber);
-
-  return finalResult;
+  console.log(`Final result: ${result.verifications.size} verifications, ${result.assets.size} assets`);
+  return result;
 }
 
 function getAppInfoFromEventInfo(eventInfo) {

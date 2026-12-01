@@ -222,6 +222,7 @@ export function fingerprintAllAssetInformation(info) {
     encodeMap(info.assets, 'a:'),
     encodeMap(info.verifications, 'v:'),
     encodeMap(info.draftVerifications, 'd:'),
+    's:' + [...(info.selfAttestedVerificationIds ?? [])].sort().join(','),
     String(info.oldestEventTimestamp ?? '')
   ].join('|');
 }

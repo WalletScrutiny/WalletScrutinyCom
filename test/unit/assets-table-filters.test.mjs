@@ -308,4 +308,16 @@ describe('fingerprintAllAssetInformation', () => {
     };
     assert.notEqual(fingerprintAllAssetInformation(base), fingerprintAllAssetInformation(other));
   });
+
+  test('changes when an admin report marks a verification as a self-attestation', () => {
+    const base = {
+      assets: new Map(),
+      verifications: new Map([['hash-a', [{ id: 'v1' }]]]),
+      draftVerifications: new Map(),
+      selfAttestedVerificationIds: new Set(),
+      oldestEventTimestamp: 1,
+    };
+    const labelled = { ...base, selfAttestedVerificationIds: new Set(['v1']) };
+    assert.notEqual(fingerprintAllAssetInformation(base), fingerprintAllAssetInformation(labelled));
+  });
 });

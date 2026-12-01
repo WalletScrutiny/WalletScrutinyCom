@@ -129,4 +129,33 @@ test.describe('Verification cache', () => {
     await waitForVerificationsUi(page);
     await expect(verifiedStones).toHaveCount(ZEUS_VERIFICATIONS);
   });
+
+  test('an app page reads its events from the cache, each of them once', async ({ page }) => {
+    await page.goto('/');
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(0);
+
+    // The cache now holds every app. Ask for one, the way its page does. A first
+    // time so that the admin reports for this app are cached too, then for the comparison.
+    const { cached, final } = await page.evaluate(async (appId) => {
+      const idsPerHash = (map) => [...map.entries()].map(([hash, events]) => [hash, events.map(event => event.id).sort()]).sort();
+      const summary = (info) => ({ assets: idsPerHash(info.assets), verifications: idsPerHash(info.verifications) });
+      await window.getAllAssetInformation({ appId });
+      let cached = null;
+      const final = await window.getAllAssetInformation({
+        appId,
+        onCachedDataLoaded: (info) => {
+          cached = summary(info);
+        },
+      });
+      return { cached, final: summary(final) };
+    }, 'app.zeusln.zeus');
+
+    expect(cached.verifications.flatMap(([, ids]) => ids)).toHaveLength(ZEUS_VERIFICATIONS);
+    expect(cached.assets.length).toBeGreaterThan(0);
+    // The relay sends the cached events again: the result must not list them twice.
+    expect(final).toEqual(cached);
+    for (const [, ids] of [...final.assets, ...final.verifications]) {
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
 });
