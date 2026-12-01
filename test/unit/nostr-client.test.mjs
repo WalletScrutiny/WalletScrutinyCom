@@ -12,6 +12,9 @@ import {
   summarizePublishResults,
   assertRequiredRelaysAccepted,
   assertAnyRelayAccepted,
+  connectNostr,
+  disconnectNostr,
+  fetchEventsWithPaginationStatus,
 } from '../../src/nostr-client.mjs';
 import { makeEvent } from './fixtures.mjs';
 
@@ -152,5 +155,119 @@ describe('assertAnyRelayAccepted', () => {
       assert.match(error.message, /wss:\/\/public-a\.example\/ \(rate-limited: slow down\)/);
       return true;
     });
+  });
+});
+
+describe('fetchEventsWithPaginationStatus', () => {
+  const relayUrl = 'wss://project.example/';
+  const stored = [30, 20, 10].map(created_at => makeEvent({
+    id: String(created_at).padStart(64, '0'),
+    pubkey: 'a'.repeat(64),
+    kind: 30301,
+    created_at,
+  }));
+
+  /** A WebSocket class whose relay answers each REQ through `onReq(socket, subId, filter)`. */
+  function fakeRelay(onReq, { reachable = true } = {}) {
+    return class FakeSocket {
+      static OPEN = 1;
+      readyState = 0;
+
+      constructor() {
+        queueMicrotask(() => {
+          if (!reachable) {
+            this.onerror?.();
+            return;
+          }
+          this.readyState = 1;
+          this.onopen?.();
+        });
+      }
+
+      send(raw) {
+        const [type, subId, filter] = JSON.parse(raw);
+        if (type === 'REQ') {
+          onReq(this, subId, filter);
+        }
+      }
+
+      /** Newest first, capped by the filter's limit, like a relay. */
+      answer(subId, filter, { eose = true } = {}) {
+        stored
+          .filter(event => filter.until === undefined || event.created_at <= filter.until)
+          .slice(0, filter.limit)
+          .forEach(event => this.onmessage?.({ data: JSON.stringify(['EVENT', subId, event]) }));
+        if (eose) {
+          this.onmessage?.({ data: JSON.stringify(['EOSE', subId]) });
+        }
+      }
+
+      close() {
+        this.readyState = 3;
+        this.onclose?.({});
+      }
+    };
+  }
+
+  async function paginate(websocketImplementation, options = {}) {
+    await disconnectNostr();
+    await connectNostr({
+      relayUrls: [relayUrl],
+      poolOptions: { websocketImplementation, verifyEvent: () => true },
+    });
+    try {
+      return await fetchEventsWithPaginationStatus(
+        { kinds: [30301], since: 0 },
+        { relayUrls: [relayUrl], pageLimit: 2, maxEmptyRetries: 0, maxWait: 300, ...options },
+      );
+    } finally {
+      await disconnectNostr();
+    }
+  }
+
+  test('is complete when the relay ends every page with EOSE', async () => {
+    const { events, complete } = await paginate(fakeRelay((socket, subId, filter) => socket.answer(subId, filter)));
+    assert.equal(events.size, 3);
+    assert.equal(complete, true);
+  });
+
+  test('is incomplete when the relay cannot be reached', async () => {
+    const { events, complete } = await paginate(fakeRelay(() => {}, { reachable: false }));
+    assert.equal(events.size, 0);
+    assert.equal(complete, false);
+  });
+
+  test('is incomplete when a page runs into maxWait without EOSE', async () => {
+    const { events, complete } = await paginate(
+      fakeRelay((socket, subId, filter) => socket.answer(subId, filter, { eose: false })),
+      { pageLimit: 5, maxWait: 200 },
+    );
+    assert.equal(events.size, 3);
+    assert.equal(complete, false);
+  });
+
+  test('with continueCutPages asks for the rest of a page that was cut off', async () => {
+    let requests = 0;
+    const cutFirstAnswer = fakeRelay((socket, subId, filter) => {
+      requests += 1;
+      socket.answer(subId, { ...filter, limit: requests === 1 ? 2 : filter.limit }, { eose: requests > 1 });
+    });
+    const { events, complete } = await paginate(cutFirstAnswer, { pageLimit: 5, maxWait: 200, continueCutPages: true });
+    assert.equal(events.size, 3);
+    assert.equal(complete, true);
+  });
+
+  test('is incomplete when the connection drops before the last page', async () => {
+    let requests = 0;
+    const { events, complete } = await paginate(fakeRelay((socket, subId, filter) => {
+      requests += 1;
+      if (requests === 1) {
+        socket.answer(subId, filter);
+      } else {
+        socket.close();
+      }
+    }));
+    assert.equal(events.size, 2);
+    assert.equal(complete, false);
   });
 });

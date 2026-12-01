@@ -1,4 +1,4 @@
-import { test, expect } from './relay-fixture.mjs';
+import { test, expect, relayIsReplayed } from './relay-fixture.mjs';
 
 import { waitForVerificationsUi } from './helpers.mjs';
 
@@ -30,7 +30,91 @@ function dropCachedVerifications(page, appId) {
   }), appId);
 }
 
+/** Distinct verifications and apps in the site-wide data (search, homepage grid, top verifiers). */
+function siteWideCounts(page) {
+  return page.evaluate(() => {
+    const verifications = new Set();
+    const apps = new Set();
+    for (const group of window.allAssetInformation?.verifications?.values() ?? []) {
+      for (const verification of group) {
+        verifications.add(verification.id);
+        apps.add(verification.tags.find(tag => tag[0] === 'i')?.[1]);
+      }
+    }
+    return { verifications: verifications.size, apps: apps.size };
+  });
+}
+
+function fullSyncAt(page) {
+  return page.evaluate(() => Number(localStorage.getItem('walletScrutinyFullSyncAt')));
+}
+
+/** The `since` of each site-wide verification REQ (one kind, no app, hash or author) in the log. */
+function siteWideVerificationSinces(relay, verificationKind) {
+  return relay.log
+    .filter(({ message }) => message[0] === 'REQ')
+    .map(({ message }) => message[2])
+    .filter(filter => filter.kinds?.length === 1 && filter.kinds[0] === verificationKind
+      && !filter['#i'] && !filter['#x'] && !filter.authors && !filter.ids)
+    .map(filter => filter.since);
+}
+
 test.describe('Verification cache', () => {
+  test('the site-wide load has every app after a first visit on an app page', async ({ page, context }) => {
+    await page.goto('/');
+    // A new browser has no cache to paint from, so the first value is the whole history.
+    await page.waitForFunction(() => window.allAssetInformation);
+    const everything = await siteWideCounts(page);
+    expect(everything.apps).toBeGreaterThan(50);
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
+
+    // The app page stores the app's own events in the empty cache.
+    await page.goto(ZEUS_PATH);
+    await waitForVerificationsUi(page);
+    await expect(page.locator('#buildVerifications-android .bv-stone--crystal')).not.toHaveCount(0);
+
+    await page.goto('/');
+    await expect.poll(() => siteWideCounts(page)).toEqual(everything);
+    await page.reload();
+    await expect.poll(() => siteWideCounts(page)).toEqual(everything);
+  });
+
+  test('a later visit asks the relay only for the time since the last full load', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'reads the requests the fake relay received');
+
+    await page.goto('/');
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(0);
+    const syncedAt = await fullSyncAt(page);
+    const verificationKind = await page.evaluate(() => window.verificationKind);
+    const firstVisit = siteWideVerificationSinces(relay, verificationKind);
+    expect(firstVisit).toHaveLength(1);
+    expect(firstVisit[0]).toBeLessThan(syncedAt - 365 * 86400);
+
+    relay.log.length = 0;
+    await page.reload();
+    await expect.poll(() => siteWideVerificationSinces(relay, verificationKind)).toEqual([syncedAt - 14 * 86400]);
+  });
+
+  test('a load the relay did not finish is not taken for a full one', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'makes the fake relay drop a request');
+
+    // The site-wide asset request is the one that names many apps.
+    relay.drop = (filters) => filters.some(filter => filter['#i']?.length > 1);
+    await page.goto('/');
+    await page.waitForFunction(() => window.allAssetInformation);
+    expect(await fullSyncAt(page)).toBe(0);
+
+    relay.drop = null;
+    relay.log.length = 0;
+    await page.reload();
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(0);
+    const verificationKind = await page.evaluate(() => window.verificationKind);
+    const [since] = siteWideVerificationSinces(relay, verificationKind);
+    expect(since).toBeLessThan(await fullSyncAt(page) - 365 * 86400);
+  });
+
   test('an app page fetches verifications older than what other pages cached for it', async ({ page }) => {
     const verifiedStones = page.locator('#buildVerifications-android .bv-stone--crystal');
 
