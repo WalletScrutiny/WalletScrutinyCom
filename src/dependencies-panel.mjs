@@ -20,7 +20,7 @@ import { treeElement } from './dependencies-tree.mjs';
 import { rebuildTile, rebuildsElement, rebuildIndex, withClaimUrls } from './dependencies-rebuilds.mjs';
 import { tipTrigger, refreshTip } from './dependencies-epss-tip.mjs';
 import { versionRiver, centerStone } from './build-verifications.mjs';
-import { versionCore, compareVersionNames, splitVersionName } from './build-verifications-model.mjs';
+import { versionCore, compareVersionNames, splitVersionName, withoutSupersededPrereleases } from './build-verifications-model.mjs';
 import { EXPORT_BASE, safeName } from './source-analysis-export.mjs';
 import { walletOf, walletItem } from './used-by-wallets.mjs';
 
@@ -1558,7 +1558,7 @@ export async function renderDependenciesPanel({ host, appId, platform = 'app', t
     host.hidden = true;
     return null;
   }
-  const versions = checkedVersions(app);
+  const versions = withoutSupersededPrereleases(checkedVersions(app), model.ref);
   const keys = new Set(versions.map(v => v.key));
   const river = versionRiver(versions, model.ref, {
     caption: 'Every checked version',

@@ -149,6 +149,17 @@ export function splitVersionName(name) {
   return { base: match[1], suffix: match[2] };
 }
 
+/**
+ * The versions a version row shows: every release, and the pre-releases (alpha, beta, rc)
+ * newer than the newest release. A pre-release a release has since overtaken is left out,
+ * unless it is [keepKey] (the one a link points at). [versions] must be oldest first.
+ */
+export function withoutSupersededPrereleases(versions, keepKey = null) {
+  let newestRelease = -1;
+  versions.forEach((v, i) => { if (!v.prerelease) newestRelease = i; });
+  return versions.filter((v, i) => !v.prerelease || i > newestRelease || v.key === keepKey);
+}
+
 /** The version the section opens on: the newest. */
 export function defaultVersionKey(timeline) {
   return timeline.length ? timeline[timeline.length - 1].key : null;

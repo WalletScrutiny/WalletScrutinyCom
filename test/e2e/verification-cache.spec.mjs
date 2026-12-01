@@ -5,6 +5,8 @@ import { waitForVerificationsUi } from './helpers.mjs';
 // The fixture has six reproducible ZEUS verifications, all from before its newest asset events.
 const ZEUS_PATH = '/mobile/app.zeusln.zeus/';
 const ZEUS_VERIFICATIONS = 6;
+// Two of them verify pre-releases a release has since overtaken, which get no stone.
+const ZEUS_VERIFIED_STONES = 4;
 
 /** Deletes the app's verifications from IndexedDB and keeps everything else, assets included. */
 function dropCachedVerifications(page, appId) {
@@ -120,13 +122,13 @@ test.describe('Verification cache', () => {
 
     await page.goto(ZEUS_PATH);
     await waitForVerificationsUi(page);
-    await expect(verifiedStones).toHaveCount(ZEUS_VERIFICATIONS);
+    await expect(verifiedStones).toHaveCount(ZEUS_VERIFIED_STONES);
 
     // What a browser holds after the site-wide sync stored the app's assets but not its verifications.
     expect(await dropCachedVerifications(page, 'app.zeusln.zeus')).toBe(ZEUS_VERIFICATIONS);
 
     await page.reload();
     await waitForVerificationsUi(page);
-    await expect(verifiedStones).toHaveCount(ZEUS_VERIFICATIONS);
+    await expect(verifiedStones).toHaveCount(ZEUS_VERIFIED_STONES);
   });
 });

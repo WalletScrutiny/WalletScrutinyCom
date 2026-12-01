@@ -18,6 +18,7 @@ import {
   buildVersionTimeline,
   defaultVersionKey,
   versionKeyOfVerification,
+  withoutSupersededPrereleases,
   headlineFor,
   ledeFor,
   fileVerdict,
@@ -316,7 +317,9 @@ export function renderBuildVerifications({
   if (!host) {
     return null;
   }
-  const timeline = buildVersionTimeline(rows);
+  const allVersions = buildVersionTimeline(rows);
+  const linkedKey = versionKeyOfVerification(allVersions, getVerificationIdFromHash());
+  const timeline = withoutSupersededPrereleases(allVersions, linkedKey);
   if (timeline.length === 0) {
     host.hidden = true;
     host.replaceChildren();
@@ -331,7 +334,7 @@ export function renderBuildVerifications({
   let selectedKey = host.dataset.selectedVersion;
   if (host.dataset.versionPicked !== 'true' || !keys.has(selectedKey)) {
     delete host.dataset.versionPicked;
-    selectedKey = versionKeyOfVerification(timeline, getVerificationIdFromHash()) || defaultVersionKey(timeline);
+    selectedKey = linkedKey || defaultVersionKey(timeline);
   }
   host.dataset.selectedVersion = selectedKey;
 
