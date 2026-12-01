@@ -56,6 +56,15 @@ import {
 } from './asset-utils.mjs';
 import { formatDate } from './format-utils.mjs';
 import { getNostrProfile } from './nostr-profile.mjs';
+import {
+  saveEventsToIDB,
+  deleteCachedEventById,
+  getEventsFromIDB,
+  getEventFromIDB,
+  getIDBEventRange,
+  readFullSyncAt,
+  writeFullSyncAt,
+} from './nostr-idb.mjs';
 import { isSha256Hex, stripHtmlTags } from './html-utils.mjs';
 
 // Configure DOMPurify to be more restrictive
@@ -888,237 +897,6 @@ const supplementalRelayPaginationOptions = buildRelayPaginationOptions(
   eventRelayUrls.filter(url => url !== mainRelayUrl)
 );
 
-// IndexedDB Helper Functions
-const dbName = 'WalletScrutinyDB';
-const dbVersion = 4;
-const eventsStoreName = 'events';
-const profilesStoreName = 'profiles';
-
-/*
- * When the site-wide load last fetched the whole history (unix seconds, taken
- * before the fetch started). The cache cannot tell by itself: wallet, verifier
- * and hash pages store their own events in it, so its oldest and newest event
- * say nothing about the other apps in between. Without the marker the
- * site-wide load asks for everything. Creating the events store clears it: when
- * the site-wide load has to fetch more than before, drop the store in a
- * dbVersion upgrade, as v4 did.
- */
-const FULL_SYNC_KEY = 'walletScrutinyFullSyncAt';
-
-function readFullSyncAt() {
-  try {
-    const at = Number(localStorage.getItem(FULL_SYNC_KEY));
-    return at > 0 ? at : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeFullSyncAt(at) {
-  try {
-    localStorage.setItem(FULL_SYNC_KEY, String(at));
-  } catch {
-    // No localStorage: the next site-wide load fetches everything again.
-  }
-}
-
-function clearFullSyncAt() {
-  try {
-    localStorage.removeItem(FULL_SYNC_KEY);
-  } catch {
-    // Nothing to clear.
-  }
-}
-
-let dbOpenPromise = null;
-
-const initDB = () => {
-  if (dbOpenPromise) {
-    return dbOpenPromise;
-  }
-
-  dbOpenPromise = new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      dbOpenPromise = null;
-      reject(new Error("IndexedDB is not available"));
-      return;
-    }
-    const request = window.indexedDB.open(dbName, dbVersion);
-    request.onerror = (event) => {
-      dbOpenPromise = null;
-      reject("IndexedDB error: " + event.target.errorCode);
-    };
-    request.onsuccess = (event) => resolve(event.target.result);
-    request.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      const oldVersion = event.oldVersion;
-
-      // v4: drop stale events from incomplete pre-pagination-fix syncs; profiles are kept.
-      if (oldVersion > 0 && oldVersion < 4 && db.objectStoreNames.contains(eventsStoreName)) {
-        db.deleteObjectStore(eventsStoreName);
-        console.log('Cleared events store for IDB v4 migration');
-      }
-
-      // Create events store with indexes
-      if (!db.objectStoreNames.contains(eventsStoreName)) {
-        const eventsStore = db.createObjectStore(eventsStoreName, { keyPath: 'id' });
-        eventsStore.createIndex('created_at', 'created_at', { unique: false });
-        eventsStore.createIndex('kind', 'kind', { unique: false });
-        eventsStore.createIndex('kind_createdAt', ['kind', 'created_at'], { unique: false });
-        eventsStore.createIndex('pubkey', 'pubkey', { unique: false });
-        clearFullSyncAt();
-        console.log('Created events object store with indexes');
-      }
-
-      // Create profiles store
-      if (!db.objectStoreNames.contains(profilesStoreName)) {
-        const profilesStore = db.createObjectStore(profilesStoreName, { keyPath: 'pubkey' });
-        profilesStore.createIndex('cached_at', 'cached_at', { unique: false });
-        console.log('Created profiles object store');
-      }
-    };
-  });
-
-  return dbOpenPromise;
-};
-
-/**
- * Save events to IDB - stores all events as-is
- * Deduplication is done application-side when reading (for verifications: by hash+pubkey)
- * @param {Array|Set} events - Events to save
- * @returns {Promise<number>} Number of events saved
- */
-const saveEventsToIDB = async (events) => {
-  const db = await initDB().catch(() => null);
-  if (!db) return 0;
-
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([eventsStoreName], "readwrite");
-    const objectStore = transaction.objectStore(eventsStoreName);
-
-    let savedCount = 0;
-    const eventsArray = Array.isArray(events) ? events : Array.from(events);
-
-    eventsArray.forEach(event => {
-      const rawEvent = event.rawEvent ? event.rawEvent() : (event.toNostrEvent ? event.toNostrEvent() : event);
-      const request = objectStore.put(rawEvent);
-      request.onsuccess = () => savedCount++;
-    });
-
-    transaction.oncomplete = () => {
-      console.debug(`Saved ${savedCount} events to IDB`);
-      resolve(savedCount);
-    };
-    transaction.onerror = () => reject("Error saving events to IDB");
-  });
-};
-
-/**
- * Removes a single Nostr event from the IndexedDB cache (events store keyPath: id).
- * Used after publishing a deletion (kind 5) so reload does not resurrect stale data.
- */
-const deleteCachedEventById = async (eventId) => {
-  if (!eventId) {
-    return;
-  }
-  const db = await initDB().catch(() => null);
-  if (!db) {
-    return;
-  }
-
-  return new Promise((resolve) => {
-    const transaction = db.transaction([eventsStoreName], 'readwrite');
-    const objectStore = transaction.objectStore(eventsStoreName);
-    const request = objectStore.delete(eventId);
-    request.onerror = () => {
-      console.warn('Failed to remove event from IDB cache:', eventId, request.error);
-    };
-    transaction.oncomplete = () => {
-      console.debug(`Removed event ${eventId} from IDB cache`);
-      resolve();
-    };
-    transaction.onerror = () => {
-      console.warn('IDB transaction error removing cached event:', eventId);
-      resolve();
-    };
-  });
-};
-
-/**
- * Get events from IDB with optional filtering
- * @param {Object} options - Filter options
- * @param {Array<number>} options.kinds - Event kinds to filter
- * @param {number} options.since - Timestamp to filter from (inclusive)
- * @param {number} options.until - Timestamp to filter until (inclusive)
- * @param {number} options.limit - Max number of events to return
- * @returns {Promise<Array>} Array of raw event objects sorted by created_at DESC (newest first)
- */
-const getEventsFromIDB = async ({ kinds = null, since = null, until = null, limit = null } = {}) => {
-  const db = await initDB().catch(() => null);
-  if (!db) return [];
-
-  const transaction = db.transaction([eventsStoreName], "readonly");
-  const objectStore = transaction.objectStore(eventsStoreName);
-
-  if (!kinds) {
-    // Build IDBKeyRange based on since/until
-    let range = null;
-    if (since !== null && until !== null) {
-      range = IDBKeyRange.bound(since, until);
-    } else if (since !== null) {
-      range = IDBKeyRange.lowerBound(since);
-    } else if (until !== null) {
-      range = IDBKeyRange.upperBound(until);
-    }
-    return readIndexNewestFirst(objectStore.index('created_at'), range, limit);
-  }
-
-  // One bounded cursor per kind on the (kind, created_at) index: the store also
-  // holds endorsements, comments, snippets and reports, so scanning every event
-  // and filtering kinds in JS grows with the whole cache instead of the request.
-  const perKind = await Promise.all(kinds.map(kind => readIndexNewestFirst(
-    objectStore.index('kind_createdAt'),
-    IDBKeyRange.bound([kind, since ?? 0], [kind, until ?? Number.MAX_SAFE_INTEGER]),
-    limit
-  )));
-
-  const results = perKind.flat().sort((a, b) => b.created_at - a.created_at);
-  return limit ? results.slice(0, limit) : results;
-};
-
-/** Reads an index range newest first (cursor direction 'prev'), stopping at limit. */
-function readIndexNewestFirst(index, range, limit) {
-  return new Promise((resolve, reject) => {
-    const results = [];
-    const request = index.openCursor(range, 'prev');
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (!cursor) {
-        resolve(results);
-        return;
-      }
-      results.push(cursor.value);
-      if (limit && results.length >= limit) {
-        resolve(results);
-        return;
-      }
-      cursor.continue();
-    };
-    request.onerror = () => reject("Error reading events from IDB");
-  });
-}
-
-/** Reads a single cached event by id, or null. */
-const getEventFromIDB = async (eventId) => {
-  const db = await initDB().catch(() => null);
-  if (!db || !eventId) return null;
-  return new Promise((resolve) => {
-    const request = db.transaction([eventsStoreName], "readonly").objectStore(eventsStoreName).get(eventId);
-    request.onsuccess = () => resolve(request.result ?? null);
-    request.onerror = () => resolve(null);
-  });
-};
-
 function verificationIdsFromEvents(events) {
   return [...events].filter(
     e => e.kind === verificationKind || e.kind === verificationDraftKind
@@ -1148,69 +926,6 @@ async function loadCachedVerificationReports(verificationEventIds, since) {
 async function loadCachedReportedVerificationIds(verificationEventIds, since) {
   return (await loadCachedVerificationReports(verificationEventIds, since)).hidden;
 }
-
-/**
- * Get timestamp range of cached events in IDB
- * @param {Array<number>} kinds - Optional kinds to check
- * @returns {Promise<{oldest: number|null, newest: number|null, count: number}>}
- */
-const getIDBEventRange = async (kinds = null) => {
-  const db = await initDB().catch(() => null);
-  if (!db) return { oldest: null, newest: null, count: 0 };
-
-  const transaction = db.transaction([eventsStoreName], "readonly");
-  const objectStore = transaction.objectStore(eventsStoreName);
-
-  const count = await new Promise((resolve, reject) => {
-    const countRequest = objectStore.count();
-    countRequest.onsuccess = () => resolve(countRequest.result);
-    countRequest.onerror = () => reject("Error counting events");
-  });
-
-  // First key of a cursor over an index range, or null when the range is empty.
-  const edgeCreatedAt = (index, range, direction) => new Promise((resolve, reject) => {
-    const request = index.openKeyCursor(range, direction);
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (!cursor) {
-        resolve(null);
-        return;
-      }
-      const key = cursor.key;
-      resolve(Array.isArray(key) ? key[1] : key);
-    };
-    request.onerror = () => reject("Error reading event range");
-  });
-
-  if (!kinds) {
-    const index = objectStore.index('created_at');
-    const [oldest, newest] = await Promise.all([
-      edgeCreatedAt(index, null, 'next'),
-      edgeCreatedAt(index, null, 'prev'),
-    ]);
-    return { oldest, newest, count };
-  }
-
-  // Bounded lookups on (kind, created_at): a rare kind no longer forces a scan
-  // over every cached event of the other kinds.
-  const index = objectStore.index('kind_createdAt');
-  let oldest = null;
-  let newest = null;
-  for (const kind of kinds) {
-    const range = IDBKeyRange.bound([kind, 0], [kind, Number.MAX_SAFE_INTEGER]);
-    const [kindOldest, kindNewest] = await Promise.all([
-      edgeCreatedAt(index, range, 'next'),
-      edgeCreatedAt(index, range, 'prev'),
-    ]);
-    if (kindOldest !== null && (oldest === null || kindOldest < oldest)) {
-      oldest = kindOldest;
-    }
-    if (kindNewest !== null && (newest === null || kindNewest > newest)) {
-      newest = kindNewest;
-    }
-  }
-  return { oldest, newest, count };
-};
 
 const deletionRequestKind = 5;
 
@@ -1566,7 +1281,12 @@ function matchesScope(event, { appId, sha256, pubkey }) {
 /** The cached events a load starts from. None when the cache cannot be read. */
 async function readCachedEvents(kinds, scope) {
   try {
-    const cached = await getEventsFromIDB({ kinds, since: verificationEventsSinceTS });
+    const cached = await getEventsFromIDB({
+      kinds,
+      since: verificationEventsSinceTS,
+      appId: scope.appId,
+      pubkey: scope.pubkey,
+    });
     return cached.filter(event => matchesScope(event, scope));
   } catch (e) {
     console.warn("Failed to load from IDB", e);
