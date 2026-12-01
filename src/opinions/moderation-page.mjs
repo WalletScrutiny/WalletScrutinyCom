@@ -47,7 +47,8 @@ import {
   fetchOpinionModeration,
   signAndPublish,
 } from './nostr.mjs';
-import { detectIdentity, EXTENSION_DECLINED_MESSAGE, getPubkey, hasExtension, onAuthChange } from './auth.mjs';
+import { detectIdentity, EXTENSION_DECLINED_MESSAGE, getPubkey, onAuthChange } from './auth.mjs';
+import { hasExtension } from '../nip07.mjs';
 
 function whenWalletsReady() {
   if (window.allWalletsLoaded && Array.isArray(window.wallets)) {

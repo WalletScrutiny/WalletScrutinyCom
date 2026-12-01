@@ -45,10 +45,10 @@ import {
   detectIdentity,
   EXTENSION_DECLINED_MESSAGE,
   getPubkey,
-  hasExtension,
   NO_EXTENSION_MESSAGE,
   onAuthChange,
 } from './auth.mjs';
+import { hasExtension } from '../nip07.mjs';
 import { renderCard, renderAuthor } from './card.mjs';
 import { createOpinionEditor } from './editor.mjs';
 import { confirmModal } from './modal.mjs';

@@ -98,9 +98,6 @@ export async function connectToNostr(nostrPrivateKey) {
     onRelayConnect: (relay) => {
       appLog.info(`Connected to relay: ${relay.url}`);
     },
-    onRelayDisconnect: (relay) => {
-      appLog.info(`Disconnected from relay: ${relay.url}`);
-    },
     onRelayError: (relay, error) => {
       appLog.error(`Relay error (${relay.url}):`, error);
     },

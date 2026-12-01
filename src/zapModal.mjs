@@ -1,4 +1,4 @@
-import { hasExtension } from './opinions/auth.mjs';
+import { hasExtension } from './nip07.mjs';
 
 let qrcodePromise;
 

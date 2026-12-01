@@ -3,10 +3,8 @@ import * as nip19 from 'nostr-tools/nip19';
 import { ensureConnected, getPool } from './nostr-client.mjs';
 import { eventRelayUrls } from './nostr-constants.mjs';
 import { el, htmlOf, isSha256Hex, sanitizeHttpUrl } from './html-utils.mjs';
+import { openDb, PROFILES_STORE } from './nostr-idb.mjs';
 
-const DB_NAME = 'WalletScrutinyDB';
-const DB_VERSION = 4;
-const PROFILES_STORE = 'profiles';
 const PROFILE_HIT_MAX_AGE = 24 * 60 * 60;
 const PROFILE_CACHE_VERSION = 6;
 const PROFILE_URL_KEYS = new Set(['image', 'picture', 'banner']);
@@ -25,7 +23,6 @@ const purifyConfig = {
 
 export const PROFILE_PLACEHOLDER_IMAGE = '/images/profile-placeholder.svg';
 
-let dbOpenPromise = null;
 const inFlightProfileFetches = new Map();
 // Profiles already resolved on this page, so a repaint can show the name at once
 // instead of painting the npub and swapping it a moment later.
@@ -43,38 +40,8 @@ function rememberProfile(pubkey, profile) {
   return profile;
 }
 
-function openProfilesDb() {
-  if (dbOpenPromise) {
-    return dbOpenPromise;
-  }
-
-  dbOpenPromise = new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      dbOpenPromise = null;
-      reject(new Error('IndexedDB is not available'));
-      return;
-    }
-
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
-    request.onerror = (event) => {
-      dbOpenPromise = null;
-      reject(`IndexedDB error: ${event.target.errorCode}`);
-    };
-    request.onsuccess = (event) => resolve(event.target.result);
-    request.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains(PROFILES_STORE)) {
-        const profilesStore = db.createObjectStore(PROFILES_STORE, { keyPath: 'pubkey' });
-        profilesStore.createIndex('cached_at', 'cached_at', { unique: false });
-      }
-    };
-  });
-
-  return dbOpenPromise;
-}
-
 async function saveProfileToIDB(pubkey, profile) {
-  const db = await openProfilesDb().catch(() => null);
+  const db = await openDb().catch(() => null);
   if (!db) {
     return;
   }
@@ -94,7 +61,7 @@ async function saveProfileToIDB(pubkey, profile) {
 }
 
 async function getProfileFromIDB(pubkey) {
-  const db = await openProfilesDb().catch(() => null);
+  const db = await openDb().catch(() => null);
   if (!db) {
     return null;
   }

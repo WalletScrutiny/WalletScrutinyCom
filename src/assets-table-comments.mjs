@@ -1,7 +1,7 @@
 import { wsIcon } from './icon.mjs';
 import { el, isSha256Hex } from './html-utils.mjs';
 import { getProfileImageUrl, PROFILE_PLACEHOLDER_IMAGE, profileImageFallback } from './nostr-profile.mjs';
-import { hasExtension } from './opinions/auth.mjs';
+import { hasExtension } from './nip07.mjs';
 
 let assetTableCommentsContainer = null;
 let assetTableCommentsVerificationKey = null;

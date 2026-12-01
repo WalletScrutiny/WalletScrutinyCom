@@ -13,8 +13,8 @@
 // it holds for every wallet instead. The dialog says which applies before
 // the visitor writes, and again whenever they change the subject.
 
-import { waitNostr } from 'nip07-awaiter';
 import { el } from './html-utils.mjs';
+import { hasExtension } from './nip07.mjs';
 import {
   dependencyTriageKind, triageTemplate, statementFromEvent, statementChoices, statementScope, triageSubject, evidenceUrl, viaVersionsOf,
   TRIAGE_STATUSES, TRIAGE_LABEL, TRIAGE_JUSTIFICATIONS, JUSTIFICATION_LABEL,
@@ -25,8 +25,6 @@ import { SEVERITY_LABEL } from './dependencies-panel-model.mjs';
 
 // Same set the command-line publisher and the build's pull use.
 export const TRIAGE_PUBLISH_RELAYS = [...new Set([mainRelayUrl, ...eventRelayUrls])];
-
-const NIP07_WAIT_MS = 3125;
 
 export const NO_EXTENSION_MESSAGE = 'Publishing a statement needs a Nostr browser extension (NIP-07), for example Alby, nos2x or Flamingo.';
 
@@ -40,7 +38,7 @@ const STATUS_HINT = {
 // The browser's signer and relays; tests pass their own.
 export function browserNostr() {
   return {
-    waitExtension: () => waitNostr(NIP07_WAIT_MS).then(Boolean, () => false),
+    waitExtension: hasExtension,
     getPubkey: getUserPubkeyFromSigner,
     signEvent,
     publish: async (event) => {

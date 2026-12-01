@@ -58,9 +58,4 @@ describe('read relay routing', () => {
     const { readRelayUrls, mainRelayUrl } = await import('../../src/nostr-constants.mjs');
     assert.deepEqual(readRelayUrls, [mainRelayUrl]);
   });
-
-  test('report reads go to the project relay like every other WalletScrutiny kind', async () => {
-    const { reportRelayUrls, readRelayUrls } = await import('../../src/nostr-constants.mjs');
-    assert.deepEqual(reportRelayUrls, readRelayUrls);
-  });
 });

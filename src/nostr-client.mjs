@@ -26,7 +26,6 @@ let connectionPromise = null;
 
 const relayListeners = {
   onConnect: null,
-  onDisconnect: null,
   onError: null,
 };
 
@@ -99,13 +98,11 @@ export async function connectNostr(options = {}) {
     connectTimeoutMs = 3000,
     privateKey = undefined,
     onRelayConnect,
-    onRelayDisconnect,
     onRelayError,
     poolOptions = {},
   } = options;
 
   relayListeners.onConnect = onRelayConnect ?? null;
-  relayListeners.onDisconnect = onRelayDisconnect ?? null;
   relayListeners.onError = onRelayError ?? null;
 
   if (privateKey !== undefined) {
@@ -186,19 +183,17 @@ export async function fetchEvents(filterOrFilters, options = {}) {
   await ensureConnected();
   const filters = Array.isArray(filterOrFilters) ? filterOrFilters : [filterOrFilters];
   const urls = options.relayUrls ?? getReadRelayUrls();
-  const eventMap = new Map();
   const maxWait = options.maxWait ?? 3000;
 
-  for (const filter of filters) {
-    const events = await pool.querySync(urls, filter, {
-      maxWait,
-      abort: options.abort,
-    });
-    for (const event of events) {
-      eventMap.set(event.id, event);
-    }
-  }
+  const batches = await Promise.all(filters.map(filter => pool.querySync(urls, filter, {
+    maxWait,
+    abort: options.abort,
+  })));
 
+  const eventMap = new Map();
+  for (const event of batches.flat()) {
+    eventMap.set(event.id, event);
+  }
   return new Set(eventMap.values());
 }
 
@@ -514,32 +509,6 @@ export async function publishEvent(event, urlsOverride, { requiredRelayUrls = []
   return summarizePublishResults(urls, results, requiredRelayUrls);
 }
 
-export async function publishToRelays(event, urls, timeoutMs = 5000, minSuccess = 1) {
-  const publishPromise = (async () => {
-    await ensureConnected();
-    const results = await Promise.allSettled(pool.publish(urls, event));
-    const fulfilled = results.filter(result => result.status === 'fulfilled').length;
-    if (fulfilled < minSuccess) {
-      const errors = results
-        .filter(result => result.status === 'rejected')
-        .map(result => result.reason?.message ?? String(result.reason));
-      throw new Error(`Published to ${fulfilled} relays, needed ${minSuccess}. Errors: ${errors.join('; ')}`);
-    }
-    return fulfilled;
-  })();
-
-  if (timeoutMs > 0) {
-    return Promise.race([
-      publishPromise,
-      new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('publish timeout')), timeoutMs);
-      }),
-    ]);
-  }
-
-  return publishPromise;
-}
-
 export function subscribeEvents(filter, { onevent, onclose, maxWait, relayUrls: urls } = {}) {
   if (!pool) {
     throw new Error('Pool not initialized');
@@ -689,18 +658,6 @@ export function createEventDraft({ kind, content, tags = [], created_at = null, 
   }
 
   return draft;
-}
-
-export async function signAndPublishEvent(template, eventType = 'event', urlsOverride) {
-  try {
-    const signed = await signEvent(template);
-    const { successful } = await publishEvent(signed, urlsOverride);
-    console.debug(`Published ${eventType} (id: ${signed.id}) to ${successful} relays`);
-    return signed;
-  } catch (error) {
-    console.error(`Error publishing ${eventType} to relays`, error);
-    return null;
-  }
 }
 
 export { nip19 };

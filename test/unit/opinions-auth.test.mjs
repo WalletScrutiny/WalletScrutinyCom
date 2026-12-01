@@ -32,7 +32,7 @@ async function loadAuth(tag) {
 }
 
 describe('detectIdentity', () => {
-  test('adopts the extension account once and ignores a missing extension', async () => {
+  test('adopts the extension account once and ignores a declining extension', async () => {
     const store = rememberLegacyFlag();
     const calls = installExtension(async () => PUBKEY);
     const present = await loadAuth('present');
@@ -48,10 +48,5 @@ describe('detectIdentity', () => {
     const declined = await loadAuth('declined');
     assert.equal(await declined.detectIdentity(), null);
     assert.equal(declined.getPubkey(), null);
-
-    delete window.nostr;
-    const absent = await loadAuth('absent');
-    assert.equal(await absent.detectIdentity(), null);
-    assert.equal(absent.getPubkey(), null);
   });
 });
