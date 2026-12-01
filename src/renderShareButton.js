@@ -1,5 +1,5 @@
 import { wsIcon } from './icon.mjs';
-import { waitNostr } from 'nip07-awaiter';
+import { hasExtension } from './nip07.mjs';
 (function(){
   function renderShareButton({
     container,
@@ -395,11 +395,10 @@ import { waitNostr } from 'nip07-awaiter';
     }
     if (shareNostrBtn) {
       // Sharing on Nostr signs with the browser extension (NIP-07), so the
-      // entry only shows once one is detected. Same wait as the opinions
-      // widget (src/opinions/auth.mjs): extensions inject window.nostr late.
+      // entry only shows once one is detected.
       shareNostrBtn.style.display = "none";
-      waitNostr(3125).then((nostr) => {
-        if (nostr) {
+      hasExtension().then((found) => {
+        if (found) {
           shareNostrBtn.style.display = "";
         }
       });

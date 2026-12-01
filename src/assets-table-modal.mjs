@@ -26,7 +26,7 @@ import { getRowDescription } from "./assets-table-paint.mjs";
 import { ensureConnected, fetchEvents } from "./nostr-client.mjs";
 import { checkFileExistsInBlossom } from "./blossom-utils.mjs";
 import { setupZapButton } from './zapModal.mjs';
-import { hasExtension } from './opinions/auth.mjs';
+import { hasExtension } from './nip07.mjs';
 
 export function buildEndorsementButtonHtml(verificationId, sha256Hash) {
   return htmlOf(el('button', {

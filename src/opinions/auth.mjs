@@ -4,10 +4,9 @@
  * present then is the identity for this page; one that is not present leaves
  * the page without an identity. Reading opinions needs no identity.
  */
-import { waitNostr } from 'nip07-awaiter';
+import { hasExtension } from '../nip07.mjs';
 import { getUserPubkeyFromSigner } from '../nostr-client.mjs';
 
-const NIP07_WAIT_MS = 3125;
 const LEGACY_SIGNED_IN_KEY = 'wsOpinionsSignedIn';
 
 export const NO_EXTENSION_MESSAGE =
@@ -18,7 +17,6 @@ export const EXTENSION_DECLINED_MESSAGE =
 
 let pubkey = null;
 const listeners = new Set();
-let extensionCheck = null;
 let detection = null;
 
 function notify() {
@@ -42,16 +40,6 @@ function storage() {
   } catch {
     return null;
   }
-}
-
-/**
- * Resolves to whether a NIP-07 extension is present. Extensions inject
- * `window.nostr` after the page starts, so this waits once and remembers the
- * answer for every widget on the page.
- */
-export function hasExtension() {
-  extensionCheck ??= waitNostr(NIP07_WAIT_MS).then(Boolean, () => false);
-  return extensionCheck;
 }
 
 /**

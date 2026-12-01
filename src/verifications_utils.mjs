@@ -1,7 +1,6 @@
 import * as nip19 from 'nostr-tools/nip19';
 import {
   connectNostr,
-  disconnectNostr,
   getPool,
   getRelayUrls,
   fetchEvents as nostrFetchEvents,
@@ -36,7 +35,6 @@ import {
   verificationReportKind,
   eventRelayUrls,
   readRelayUrls,
-  reportRelayUrls,
   verificationEventsSinceTS,
   mainRelayUrl,
   defaultRelayPaginationPageLimit,
@@ -47,7 +45,7 @@ import {
   siteAdminPubkeys,
   isWalletScrutinySiteAdmin,
 } from "./nostr-constants.mjs";
-import { waitNostr } from 'nip07-awaiter';
+import { hasExtension } from './nip07.mjs';
 import { getFirstTagValue, getStatusText, getVerificationReplaceableKey } from './verifications_common.mjs';
 import {
   assetRegistrationKinds,
@@ -80,18 +78,10 @@ const nostrConnectInitiatedPromise = new Promise(resolve => {
 });
 
 const connectTimeout = 5;
-const nip07WaitTimeoutMs = 3125;
 
 const assignSigner = async function() {
-  const nip07 = await waitNostr(nip07WaitTimeoutMs);
-  if (nip07) {
-    console.debug("Signer: Using browser extension");
-    hasNip07Signer = true;
-    return;
-  }
-
-  hasNip07Signer = false;
-  console.debug("Signer: No browser extension available");
+  hasNip07Signer = await hasExtension();
+  console.debug(hasNip07Signer ? "Signer: Using browser extension" : "Signer: No browser extension available");
 };
 
 const nostrConnect = function () {
@@ -108,9 +98,6 @@ const nostrConnect = function () {
         connectTimeoutMs: connectTimeout * 1000,
         onRelayConnect: (relay) => {
           console.debug(`Connected to relay: ${relay.url}`);
-        },
-        onRelayDisconnect: (relay) => {
-          console.debug(`Disconnected from relay: ${relay.url}`);
         },
         onRelayError: (relay, error) => {
           console.debug(`Relay error (${relay.url}):`, error);
@@ -562,7 +549,7 @@ async function fetchVerificationReports(verificationEventIds, { unscoped = false
   await ensureNostrConnected();
   for (const filter of filters) {
     try {
-      const batch = await nostrFetchEvents(filter, { relayUrls: reportRelayUrls });
+      const batch = await nostrFetchEvents(filter);
       if (batch.size > 0) {
         await saveEventsToIDB(batch).catch(e => {
           console.warn('Failed to save verification reports to IDB', e);
@@ -1481,7 +1468,7 @@ const backgroundSyncEvents = async function() {
       kinds: [verificationReportKind],
       authors: siteAdminPubkeys,
       since: syncSince(newestReport)
-    }, { relayUrls: reportRelayUrls });
+    });
     if (newReports.size > 0) {
       await saveEventsToIDB(newReports);
       console.log(`Background sync: Saved ${newReports.size} new verification reports`);
@@ -2464,18 +2451,6 @@ function getWeightForAppFromAssetInformation(appId, info = window.allAssetInform
   return result;
 }
 
-const cleanupNostrConnections = function() {
-  try {
-    disconnectNostr();
-    nostrConnectionPromise = null;
-    signerReadyPromise = null;
-    hasNip07Signer = false;
-    console.warn("Nostr cleanup completed");
-  } catch (error) {
-    console.error("Error during Nostr cleanup:", error);
-  }
-};
-
 /**
  * Build and sign a NIP-57 zap request.
  */
@@ -2686,7 +2661,6 @@ if (typeof window !== 'undefined') {
   window.getMaxAssetVersion = getMaxAssetVersion;
   window.getLastVerificationStatusForAppId = getLastVerificationStatusForAppId;
   window.getWeightForAppFromAssetInformation = getWeightForAppFromAssetInformation;
-  window.cleanupNostrConnections = cleanupNostrConnections;
   window.createNostrCommentToVerification = createNostrCommentToVerification;
   window.getCommentsForVerification = getCommentsForVerification;
   window.sendPrivateMessageToVerifier = sendPrivateMessageToVerifier;
@@ -2696,9 +2670,6 @@ if (typeof window !== 'undefined') {
   window.createAuthorizationEvent = createAuthorizationEvent;
   window.getTagValue = getTagValue;
   window.parseHashListInput = parseHashListInput;
-  window.addEventListener('beforeunload', () => {
-    cleanupNostrConnections();
-  });
 }
 
 export {

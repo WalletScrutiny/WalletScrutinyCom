@@ -21,21 +21,14 @@ export const eventRelayUrls = explicitRelayUrls.filter((url) => url !== profileR
 
 /**
  * Relays for reads of WalletScrutiny event kinds (verifications, assets,
- * endorsements, comments, snippets, deletions). Reads go to the project relay
- * only: nostr-tools resolves a query when every relay has sent EOSE, so adding
- * public relays makes each read as slow as the slowest of them. Writes still go
- * to every relay in explicitRelayUrls. Kind-0 profiles and zap receipts are the
- * exceptions (the project relay rejects those kinds) and read eventRelayUrls.
+ * endorsements, comments, snippets, deletions, admin reports). Reads go to the
+ * project relay only: nostr-tools resolves a query when every relay has sent
+ * EOSE, so adding public relays makes each read as slow as the slowest of them.
+ * Writes still go to every relay in explicitRelayUrls. Kind-0 profiles and zap
+ * receipts are the exceptions (the project relay rejects those kinds) and read
+ * eventRelayUrls.
  */
 export const readRelayUrls = [mainRelayUrl];
-
-/**
- * Relays for kind-1984 admin verification reports. The project relay accepts
- * kind 1984 since 2026-09-22 and the earlier reports were backfilled there, so
- * reports read like every other WalletScrutiny kind.
- */
-export const reportRelayUrls = readRelayUrls;
-
 
 /** Default LIMIT per paginated REQ when a relay has no entry in relayPaginationPageLimits. */
 export const defaultRelayPaginationPageLimit = 500;
