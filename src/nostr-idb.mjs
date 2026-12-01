@@ -5,7 +5,7 @@
  */
 
 const DB_NAME = 'WalletScrutinyDB';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 export const EVENTS_STORE = 'events';
 export const PROFILES_STORE = 'profiles';
 
@@ -46,9 +46,11 @@ function clearFullSyncAt() {
 }
 
 function upgrade(db, oldVersion) {
-  // v5 added the appId index. It reads the appId field that saveEventsToIDB
-  // writes, so events cached before are dropped and fetched again. Profiles are kept.
-  if (oldVersion < 5 && db.objectStoreNames.contains(EVENTS_STORE)) {
+  // Events cached by an older version are dropped and fetched again. Profiles are kept.
+  // v5 added the appId index, which reads the appId field that saveEventsToIDB writes.
+  // v6 clears what the removed background sync stored and nothing reads: endorsements,
+  // comments, attachments and other apps' events from the public relays.
+  if (oldVersion < 6 && db.objectStoreNames.contains(EVENTS_STORE)) {
     db.deleteObjectStore(EVENTS_STORE);
   }
 

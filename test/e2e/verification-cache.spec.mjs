@@ -90,28 +90,33 @@ async function gotoBlankPage(page) {
 }
 
 /**
- * The cache as the site left it before the appId index: version 4, here with one
- * event and one profile, and a marker that says the whole history was fetched a
- * minute ago. `keepOpen` holds the connection like a tab that still runs the older site.
+ * The cache as an older site left it: version 4 (before the appId index) or
+ * version 5, here with one event and one profile, and a marker that says the
+ * whole history was fetched a minute ago. `keepOpen` holds the connection like a
+ * tab that still runs the older site.
  */
-function createVersion4Cache(page, { keepOpen = false } = {}) {
-  return page.evaluate(({ name, eventId, pubkey, keepOpen }) => new Promise((resolve, reject) => {
+function createOlderCache(page, version, { keepOpen = false } = {}) {
+  return page.evaluate(({ name, version, eventId, pubkey, keepOpen }) => new Promise((resolve, reject) => {
     localStorage.setItem('walletScrutinyFullSyncAt', String(Math.floor(Date.now() / 1000) - 60));
-    const open = indexedDB.open(name, 4);
+    const open = indexedDB.open(name, version);
     open.onerror = () => reject(open.error);
     open.onupgradeneeded = () => {
       const events = open.result.createObjectStore('events', { keyPath: 'id' });
-      events.createIndex('created_at', 'created_at');
-      events.createIndex('kind', 'kind');
       events.createIndex('kind_createdAt', ['kind', 'created_at']);
       events.createIndex('pubkey', 'pubkey');
+      if (version === 4) {
+        events.createIndex('created_at', 'created_at');
+        events.createIndex('kind', 'kind');
+      } else {
+        events.createIndex('appId', 'appId');
+      }
       open.result.createObjectStore('profiles', { keyPath: 'pubkey' }).createIndex('cached_at', 'cached_at');
     };
     open.onsuccess = () => {
       const db = open.result;
       const transaction = db.transaction(['events', 'profiles'], 'readwrite');
       transaction.objectStore('events').put({
-        id: eventId, kind: 30301, pubkey, created_at: 1750000000, sig: '',
+        id: eventId, kind: 30301, pubkey, created_at: 1750000000, sig: '', appId: 'old.cache',
         tags: [['i', 'old.cache'], ['x', 'e'.repeat(64)], ['status', 'reproducible']],
         content: '{"description":"","content":""}',
       });
@@ -126,7 +131,7 @@ function createVersion4Cache(page, { keepOpen = false } = {}) {
         resolve();
       };
     };
-  }), { name: CACHE_NAME, eventId: OLD_EVENT_ID, pubkey: OLD_PROFILE_PUBKEY, keepOpen });
+  }), { name: CACHE_NAME, version, eventId: OLD_EVENT_ID, pubkey: OLD_PROFILE_PUBKEY, keepOpen });
 }
 
 /** Version and content of the cache: the events store's indexes, and whether the old event and profile are there. */
@@ -331,35 +336,38 @@ test.describe('Verification cache', () => {
     }
   });
 
-  test('a cache from before the appId index is dropped and filled again', async ({ page, context }) => {
-    await page.goto('/');
-    await page.waitForFunction(() => window.allAssetInformation);
-    const everything = await siteWideCounts(page);
+  // 4: before the appId index. 5: with what the removed background sync stored.
+  for (const version of [4, 5]) {
+    test(`a version ${version} cache is dropped and filled again`, async ({ page, context }) => {
+      await page.goto('/');
+      await page.waitForFunction(() => window.allAssetInformation);
+      const everything = await siteWideCounts(page);
 
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
-    await gotoBlankPage(page);
-    await createVersion4Cache(page);
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
+      await gotoBlankPage(page);
+      await createOlderCache(page, version);
 
-    // An app page first: it puts its own events into the new cache. The old
-    // marker must not make the site-wide load take that for the whole history.
-    await page.goto(ZEUS_PATH);
-    await waitForVerificationsUi(page);
-    await expect(page.locator('#buildVerifications-android .bv-stone--crystal')).not.toHaveCount(0);
+      // An app page first: it puts its own events into the new cache. The old
+      // marker must not make the site-wide load take that for the whole history.
+      await page.goto(ZEUS_PATH);
+      await waitForVerificationsUi(page);
+      await expect(page.locator('#buildVerifications-android .bv-stone--crystal')).not.toHaveCount(0);
 
-    await page.goto('/');
-    await expect.poll(() => siteWideCounts(page)).toEqual(everything);
-    const cache = await inspectCache(page);
-    expect(cache.version).toBe(5);
-    expect(cache.indexes).toContain('appId');
-    expect(cache.hasOldEvent).toBe(false);
-    expect(cache.hasOldProfile).toBe(true);
-  });
+      await page.goto('/');
+      await expect.poll(() => siteWideCounts(page)).toEqual(everything);
+      const cache = await inspectCache(page);
+      expect(cache.version).toBe(6);
+      expect(cache.indexes).toContain('appId');
+      expect(cache.hasOldEvent).toBe(false);
+      expect(cache.hasOldProfile).toBe(true);
+    });
+  }
 
   test('a tab of the older site that holds the cache open does not stall the page', async ({ page, context }) => {
     const olderTab = await context.newPage();
     await gotoBlankPage(olderTab);
-    await createVersion4Cache(olderTab, { keepOpen: true });
+    await createOlderCache(olderTab, 4, { keepOpen: true });
 
     // The upgrade has to wait for the other tab, so this page works without a cache.
     await page.goto('/');
@@ -371,6 +379,6 @@ test.describe('Verification cache', () => {
     const reloadedAt = Math.floor(Date.now() / 1000);
     await page.reload();
     await expect.poll(() => fullSyncAt(page)).toBeGreaterThanOrEqual(reloadedAt);
-    expect((await inspectCache(page)).version).toBe(5);
+    expect((await inspectCache(page)).version).toBe(6);
   });
 });
