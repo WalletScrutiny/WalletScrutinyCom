@@ -1,3 +1,5 @@
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
+
 import { test, expect, relayIsReplayed } from './relay-fixture.mjs';
 
 import { waitForVerificationsUi } from './helpers.mjs';
@@ -45,6 +47,32 @@ function siteWideCounts(page) {
     }
     return { verifications: verifications.size, apps: apps.size };
   });
+}
+
+/** Whether the site-wide data lists the verification; null while the page has no data yet. */
+function siteWideHas(page, verificationId) {
+  return page.evaluate((verificationId) => {
+    const groups = window.allAssetInformation?.verifications;
+    if (!groups) return null;
+    return [...groups.values()].some(group => group.some(verification => verification.id === verificationId));
+  }, verificationId);
+}
+
+/** Whether the cache holds the event. */
+function isCached(page, eventId) {
+  return page.evaluate((eventId) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('WalletScrutinyDB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('events', 'readonly').objectStore('events').get(eventId);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        db.close();
+        resolve(Boolean(request.result));
+      };
+    };
+  }), eventId);
 }
 
 function fullSyncAt(page) {
@@ -190,6 +218,73 @@ test.describe('Verification cache', () => {
     const verificationKind = await page.evaluate(() => window.verificationKind);
     const [since] = siteWideVerificationSinces(relay, verificationKind);
     expect(since).toBeLessThan(await fullSyncAt(page) - 365 * 86400);
+  });
+
+  test('a verification its author deleted leaves the cache and the result', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'adds events to the fake relay');
+
+    const author = generateSecretKey();
+    const now = Math.floor(Date.now() / 1000);
+    const verification = finalizeEvent({
+      kind: 30301,
+      created_at: now - 120,
+      tags: [
+        ['d', 'e2e-deleted-verification'], ['i', 'app.zeusln.zeus'], ['version', '0.0.1'], ['platform', 'android'],
+        ['x', 'd'.repeat(64)], ['status', 'reproducible'], ['client', 'WalletScrutiny.com'], ['c', 'walletscrutiny'],
+      ],
+      content: JSON.stringify({ description: '', content: '' }),
+    }, author);
+    relay.add.push(verification);
+
+    await page.goto('/');
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(true);
+    expect(await isCached(page, verification.id)).toBe(true);
+
+    // The author deletes it: the relay drops the event and keeps the request.
+    relay.gone.add(verification.id);
+    relay.add.unshift(finalizeEvent({
+      kind: 5, created_at: now - 60, tags: [['e', verification.id], ['k', '30301']], content: '',
+    }, author));
+
+    // The page paints from the cache, which still has it. The load that follows must not.
+    await page.reload();
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(false);
+    expect(await isCached(page, verification.id)).toBe(false);
+  });
+
+  test('a request to delete another author\'s verification changes nothing', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'adds events to the fake relay');
+
+    const now = Math.floor(Date.now() / 1000);
+    const verification = finalizeEvent({
+      kind: 30301,
+      created_at: now - 120,
+      tags: [
+        ['d', 'e2e-kept-verification'], ['i', 'app.zeusln.zeus'], ['version', '0.0.2'], ['platform', 'android'],
+        ['x', 'c'.repeat(64)], ['status', 'reproducible'], ['client', 'WalletScrutiny.com'], ['c', 'walletscrutiny'],
+      ],
+      content: JSON.stringify({ description: '', content: '' }),
+    }, generateSecretKey());
+    relay.add.push(verification);
+
+    await page.goto('/');
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(true);
+    const syncedAt = await fullSyncAt(page);
+    // The marker counts seconds: the next load has to start in a later one to show in it.
+    await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(syncedAt);
+
+    // The relay does not send the verification again, so only the cache can still have it.
+    relay.gone.add(verification.id);
+    relay.add.unshift(finalizeEvent({
+      kind: 5, created_at: now - 60, tags: [['e', verification.id], ['k', '30301']], content: '',
+    }, generateSecretKey()));
+    relay.log.length = 0;
+
+    // The marker is written after the deletion requests were applied.
+    await page.reload();
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(syncedAt);
+    expect(relay.log.filter(({ message }) => message[0] === 'REQ' && message[2].kinds?.includes(5))).toHaveLength(1);
+    expect(await isCached(page, verification.id)).toBe(true);
   });
 
   test('an app page fetches verifications older than what other pages cached for it', async ({ page }) => {

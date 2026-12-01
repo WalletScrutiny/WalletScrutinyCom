@@ -77,8 +77,12 @@ function publishAnswer(relayUrl, event) {
   return ['OK', event?.id, true, ''];
 }
 
+/** What the fake relay holds right now: the test's own events first, they are the newest. */
+function relayEvents(relay) {
+  return [...relay.add, ...loadEvents()].filter((event) => !relay.gone.has(event.id));
+}
+
 function replay(ws, relay) {
-  const events = loadEvents();
   ws.onMessage(async (raw) => {
     let message;
     try {
@@ -97,13 +101,13 @@ function replay(ws, relay) {
         ws.close();
         return;
       }
-      for (const event of queryEvents(events, filters)) {
+      for (const event of queryEvents(relayEvents(relay), filters)) {
         ws.send(JSON.stringify(['EVENT', subId, event]));
       }
       ws.send(JSON.stringify(['EOSE', subId]));
     } else if (type === 'COUNT') {
       const [subId, ...filters] = rest;
-      ws.send(JSON.stringify(['COUNT', subId, { count: queryEvents(events, filters).length }]));
+      ws.send(JSON.stringify(['COUNT', subId, { count: queryEvents(relayEvents(relay), filters).length }]));
     } else if (type === 'EVENT') {
       // Publishes are answered and dropped: nothing leaves the test.
       ws.send(JSON.stringify(publishAnswer(ws.url(), rest[0])));
@@ -138,9 +142,11 @@ export const test = base.extend({
    *   log   every message the pages sent, in order: { url, message }
    *   drop  set to `(filters) => boolean`: the relay closes the connection instead
    *         of answering a REQ it returns true for
+   *   add   events the relay holds on top of the checked-in ones
+   *   gone  ids of events the relay no longer holds
    */
   relay: async ({}, use) => {
-    await use({ log: [], drop: null });
+    await use({ log: [], drop: null, add: [], gone: new Set() });
   },
   context: async ({ context, relay }, use) => {
     if (mode !== 'live') {
