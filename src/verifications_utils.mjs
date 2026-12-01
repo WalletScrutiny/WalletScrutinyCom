@@ -2579,7 +2579,12 @@ const createZap = async function ({ event, amount, comment = '' }) {
   return invoice;
 }
 
-const subscribeToZapReceipts = async function(zapEvent, currentZapInvoice, receiptReceivedCallback) {
+/**
+ * Listens for zap receipts of `zapEvent`. With `currentZapInvoice` it closes itself
+ * once that invoice is paid. Returns the subscription (or null when subscribing
+ * failed): the caller closes it when it stops listening.
+ */
+const subscribeToZapReceipts = function(zapEvent, currentZapInvoice, receiptReceivedCallback) {
   try {
     const filter = {
       kinds: [9735],
@@ -2616,8 +2621,10 @@ const subscribeToZapReceipts = async function(zapEvent, currentZapInvoice, recei
         }
       },
     });
+    return sub;
   } catch (error) {
     console.warn("Unable to fetch zap receipt", error);
+    return null;
   }
 };
 

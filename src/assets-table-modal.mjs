@@ -310,6 +310,14 @@ function ensureVerificationModalHeading(modal, toolbar) {
   return heading;
 }
 
+/** The zap-receipt subscription of the verification the modal shows. */
+let zapReceiptSubscription = null;
+
+function closeZapReceiptSubscription() {
+  zapReceiptSubscription?.close();
+  zapReceiptSubscription = null;
+}
+
 function setupVerificationModalCloseHandlers(modal, modalBackdrop, content) {
   if (verificationModalClickHandler) {
     window.removeEventListener('click', verificationModalClickHandler);
@@ -332,6 +340,7 @@ function setupVerificationModalCloseHandlers(modal, modalBackdrop, content) {
       modalBackdrop.style.display = 'none';
     }
     window.currentVerification = null;
+    closeZapReceiptSubscription();
     if (verificationModalClickHandler) {
       window.removeEventListener('click', verificationModalClickHandler);
       verificationModalClickHandler = null;
@@ -1170,7 +1179,8 @@ export async function showVerificationModal(sha256Hash, verificationId, appId, p
   /* -------------------- Zap -------------------- */
   const zapReceipts = [];
 
-  subscribeToZapReceipts(verification, null, async (zapReceiptEvent) => {
+  closeZapReceiptSubscription();
+  zapReceiptSubscription = subscribeToZapReceipts(verification, null, async (zapReceiptEvent) => {
     if (zapReceiptEvent) {
       const zapReceiptInvoice = getTagValue(zapReceiptEvent, "bolt11");
       const descriptionJSON = getTagValue(zapReceiptEvent, "description");

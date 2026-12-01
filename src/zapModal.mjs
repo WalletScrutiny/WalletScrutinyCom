@@ -157,7 +157,11 @@ function showZapModal({ onClose, setZapped, zapEvent } = {}) {
   `;
   document.body.appendChild(modal);
 
+  // Waits for the receipt of the invoice on screen; a new invoice or closing the modal ends it.
+  let receiptSubscription = null;
+
   const closeZapModal = () => {
+    receiptSubscription?.close();
     document.getElementById('loadingSpinner').style.display = 'none';
     window.removeEventListener('keydown', zapModalKeyHandler, true);
     modal.remove();
@@ -242,10 +246,14 @@ function showZapModal({ onClose, setZapped, zapEvent } = {}) {
       };
 
       const currentInvoice = await createZap({ event: zapTarget, amount, comment: zapMessage });
+      if (!modal.isConnected) {
+        return;
+      }
 
       await lnPay({ pr: currentInvoice });
 
-      await subscribeToZapReceipts(zapTarget, currentInvoice, async (event) => {
+      receiptSubscription?.close();
+      receiptSubscription = subscribeToZapReceipts(zapTarget, currentInvoice, async (event) => {
         if (event) {
           modal.querySelector('#zap-modal-content-inner').style.display = 'none';
           modal.querySelector('#zap-modal-content-result').innerHTML = '<p style="color: green; font-weight: bold; font-size: 2.2em;">Zap sent!</p>';
