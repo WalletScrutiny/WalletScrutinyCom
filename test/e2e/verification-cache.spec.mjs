@@ -79,6 +79,8 @@ function fullSyncAt(page) {
   return page.evaluate(() => Number(localStorage.getItem('walletScrutinyFullSyncAt')));
 }
 
+// A site admin reported this Bitkey verification as incorrect; both events are in the fixture.
+const REPORTED_VERIFICATION = '6457c1196999b457aabd9899400dbd499a8e7f8bfd3525e8ddf42269fcc07b7a';
 const CACHE_NAME = 'WalletScrutinyDB';
 const OLD_EVENT_ID = 'f'.repeat(64);
 const OLD_PROFILE_PUBKEY = 'a'.repeat(64);
@@ -290,6 +292,43 @@ test.describe('Verification cache', () => {
     await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(syncedAt);
     expect(relay.log.filter(({ message }) => message[0] === 'REQ' && message[2].kinds?.includes(5))).toHaveLength(1);
     expect(await isCached(page, verification.id)).toBe(true);
+  });
+
+  test('a verification an admin reported is left out, with one request for the reports', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'reads what the pages asked the fake relay');
+
+    await page.goto('/');
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(0);
+    expect(await siteWideHas(page, REPORTED_VERIFICATION)).toBe(false);
+
+    // The way its app page asks: a second load on the same page.
+    const shown = await page.evaluate(async (appId) => {
+      const info = await window.getAllAssetInformation({ appId });
+      return [...info.verifications.values()].flat().map(verification => verification.id);
+    }, 'world.bitkey.app');
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).not.toContain(REPORTED_VERIFICATION);
+    // The relay did send it: it is the report that keeps it out.
+    expect(await isCached(page, REPORTED_VERIFICATION)).toBe(true);
+
+    // Opinion decisions are the same kind; the verification reports are asked for by reason.
+    const reportFilters = relay.log
+      .filter(({ message }) => message[0] === 'REQ')
+      .map(({ message }) => message[2])
+      .filter(filter => filter.kinds?.includes(1984) && filter['#r']?.includes('incorrect'));
+    expect(reportFilters).toHaveLength(1);
+    expect(reportFilters[0]['#e']).toBeUndefined();
+  });
+
+  test('a link to a verification an admin reported does not leave its modal open', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'reads what the pages asked the fake relay');
+
+    await page.goto(`/mobile/world.bitkey.app/#verificationId=${REPORTED_VERIFICATION}`);
+    // The link opens the modal from a fetch by id, before the tables have their data.
+    await expect.poll(() => relay.log.some(({ message }) => message[0] === 'REQ' && message[2].ids?.includes(REPORTED_VERIFICATION))).toBe(true);
+    await waitForVerificationsUi(page);
+    await page.waitForFunction(() => window.allAssetInformation);
+    await expect(page.locator('#verificationModal')).toBeHidden();
   });
 
   test('an app page fetches verifications older than what other pages cached for it', async ({ page }) => {

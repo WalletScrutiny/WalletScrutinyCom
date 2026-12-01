@@ -34,6 +34,7 @@ for (const name of readdirSync(recordDir)) {
 const MAX_CONTENT_BYTES = 4000;
 const KEEP_IDS = new Set([
   'e0d4f6afce7bff841dd6ed6a4d158baf9c98a5a547581e0969087202e6b248c9', // zeus-verification.spec.mjs
+  '6457c1196999b457aabd9899400dbd499a8e7f8bfd3525e8ddf42269fcc07b7a', // verification-cache.spec.mjs: reported by an admin
 ]);
 for (const id of [...KEEP_IDS]) {
   for (const tag of events.get(id)?.tags ?? []) {
