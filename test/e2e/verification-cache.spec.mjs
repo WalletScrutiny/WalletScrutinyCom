@@ -1,3 +1,5 @@
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
+
 import { test, expect, relayIsReplayed } from './relay-fixture.mjs';
 
 import { waitForVerificationsUi } from './helpers.mjs';
@@ -47,6 +49,32 @@ function siteWideCounts(page) {
   });
 }
 
+/** Whether the site-wide data lists the verification; null while the page has no data yet. */
+function siteWideHas(page, verificationId) {
+  return page.evaluate((verificationId) => {
+    const groups = window.allAssetInformation?.verifications;
+    if (!groups) return null;
+    return [...groups.values()].some(group => group.some(verification => verification.id === verificationId));
+  }, verificationId);
+}
+
+/** Whether the cache holds the event. */
+function isCached(page, eventId) {
+  return page.evaluate((eventId) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('WalletScrutinyDB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('events', 'readonly').objectStore('events').get(eventId);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        db.close();
+        resolve(Boolean(request.result));
+      };
+    };
+  }), eventId);
+}
+
 function fullSyncAt(page) {
   return page.evaluate(() => Number(localStorage.getItem('walletScrutinyFullSyncAt')));
 }
@@ -62,28 +90,33 @@ async function gotoBlankPage(page) {
 }
 
 /**
- * The cache as the site left it before the appId index: version 4, here with one
- * event and one profile, and a marker that says the whole history was fetched a
- * minute ago. `keepOpen` holds the connection like a tab that still runs the older site.
+ * The cache as an older site left it: version 4 (before the appId index) or
+ * version 5, here with one event and one profile, and a marker that says the
+ * whole history was fetched a minute ago. `keepOpen` holds the connection like a
+ * tab that still runs the older site.
  */
-function createVersion4Cache(page, { keepOpen = false } = {}) {
-  return page.evaluate(({ name, eventId, pubkey, keepOpen }) => new Promise((resolve, reject) => {
+function createOlderCache(page, version, { keepOpen = false } = {}) {
+  return page.evaluate(({ name, version, eventId, pubkey, keepOpen }) => new Promise((resolve, reject) => {
     localStorage.setItem('walletScrutinyFullSyncAt', String(Math.floor(Date.now() / 1000) - 60));
-    const open = indexedDB.open(name, 4);
+    const open = indexedDB.open(name, version);
     open.onerror = () => reject(open.error);
     open.onupgradeneeded = () => {
       const events = open.result.createObjectStore('events', { keyPath: 'id' });
-      events.createIndex('created_at', 'created_at');
-      events.createIndex('kind', 'kind');
       events.createIndex('kind_createdAt', ['kind', 'created_at']);
       events.createIndex('pubkey', 'pubkey');
+      if (version === 4) {
+        events.createIndex('created_at', 'created_at');
+        events.createIndex('kind', 'kind');
+      } else {
+        events.createIndex('appId', 'appId');
+      }
       open.result.createObjectStore('profiles', { keyPath: 'pubkey' }).createIndex('cached_at', 'cached_at');
     };
     open.onsuccess = () => {
       const db = open.result;
       const transaction = db.transaction(['events', 'profiles'], 'readwrite');
       transaction.objectStore('events').put({
-        id: eventId, kind: 30301, pubkey, created_at: 1750000000, sig: '',
+        id: eventId, kind: 30301, pubkey, created_at: 1750000000, sig: '', appId: 'old.cache',
         tags: [['i', 'old.cache'], ['x', 'e'.repeat(64)], ['status', 'reproducible']],
         content: '{"description":"","content":""}',
       });
@@ -98,7 +131,7 @@ function createVersion4Cache(page, { keepOpen = false } = {}) {
         resolve();
       };
     };
-  }), { name: CACHE_NAME, eventId: OLD_EVENT_ID, pubkey: OLD_PROFILE_PUBKEY, keepOpen });
+  }), { name: CACHE_NAME, version, eventId: OLD_EVENT_ID, pubkey: OLD_PROFILE_PUBKEY, keepOpen });
 }
 
 /** Version and content of the cache: the events store's indexes, and whether the old event and profile are there. */
@@ -192,6 +225,73 @@ test.describe('Verification cache', () => {
     expect(since).toBeLessThan(await fullSyncAt(page) - 365 * 86400);
   });
 
+  test('a verification its author deleted leaves the cache and the result', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'adds events to the fake relay');
+
+    const author = generateSecretKey();
+    const now = Math.floor(Date.now() / 1000);
+    const verification = finalizeEvent({
+      kind: 30301,
+      created_at: now - 120,
+      tags: [
+        ['d', 'e2e-deleted-verification'], ['i', 'app.zeusln.zeus'], ['version', '0.0.1'], ['platform', 'android'],
+        ['x', 'd'.repeat(64)], ['status', 'reproducible'], ['client', 'WalletScrutiny.com'], ['c', 'walletscrutiny'],
+      ],
+      content: JSON.stringify({ description: '', content: '' }),
+    }, author);
+    relay.add.push(verification);
+
+    await page.goto('/');
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(true);
+    expect(await isCached(page, verification.id)).toBe(true);
+
+    // The author deletes it: the relay drops the event and keeps the request.
+    relay.gone.add(verification.id);
+    relay.add.unshift(finalizeEvent({
+      kind: 5, created_at: now - 60, tags: [['e', verification.id], ['k', '30301']], content: '',
+    }, author));
+
+    // The page paints from the cache, which still has it. The load that follows must not.
+    await page.reload();
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(false);
+    expect(await isCached(page, verification.id)).toBe(false);
+  });
+
+  test('a request to delete another author\'s verification changes nothing', async ({ page, relay }) => {
+    test.skip(!relayIsReplayed, 'adds events to the fake relay');
+
+    const now = Math.floor(Date.now() / 1000);
+    const verification = finalizeEvent({
+      kind: 30301,
+      created_at: now - 120,
+      tags: [
+        ['d', 'e2e-kept-verification'], ['i', 'app.zeusln.zeus'], ['version', '0.0.2'], ['platform', 'android'],
+        ['x', 'c'.repeat(64)], ['status', 'reproducible'], ['client', 'WalletScrutiny.com'], ['c', 'walletscrutiny'],
+      ],
+      content: JSON.stringify({ description: '', content: '' }),
+    }, generateSecretKey());
+    relay.add.push(verification);
+
+    await page.goto('/');
+    await expect.poll(() => siteWideHas(page, verification.id)).toBe(true);
+    const syncedAt = await fullSyncAt(page);
+    // The marker counts seconds: the next load has to start in a later one to show in it.
+    await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(syncedAt);
+
+    // The relay does not send the verification again, so only the cache can still have it.
+    relay.gone.add(verification.id);
+    relay.add.unshift(finalizeEvent({
+      kind: 5, created_at: now - 60, tags: [['e', verification.id], ['k', '30301']], content: '',
+    }, generateSecretKey()));
+    relay.log.length = 0;
+
+    // The marker is written after the deletion requests were applied.
+    await page.reload();
+    await expect.poll(() => fullSyncAt(page)).toBeGreaterThan(syncedAt);
+    expect(relay.log.filter(({ message }) => message[0] === 'REQ' && message[2].kinds?.includes(5))).toHaveLength(1);
+    expect(await isCached(page, verification.id)).toBe(true);
+  });
+
   test('an app page fetches verifications older than what other pages cached for it', async ({ page }) => {
     const verifiedStones = page.locator('#buildVerifications-android .bv-stone--crystal');
 
@@ -236,35 +336,38 @@ test.describe('Verification cache', () => {
     }
   });
 
-  test('a cache from before the appId index is dropped and filled again', async ({ page, context }) => {
-    await page.goto('/');
-    await page.waitForFunction(() => window.allAssetInformation);
-    const everything = await siteWideCounts(page);
+  // 4: before the appId index. 5: with what the removed background sync stored.
+  for (const version of [4, 5]) {
+    test(`a version ${version} cache is dropped and filled again`, async ({ page, context }) => {
+      await page.goto('/');
+      await page.waitForFunction(() => window.allAssetInformation);
+      const everything = await siteWideCounts(page);
 
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
-    await gotoBlankPage(page);
-    await createVersion4Cache(page);
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
+      await gotoBlankPage(page);
+      await createOlderCache(page, version);
 
-    // An app page first: it puts its own events into the new cache. The old
-    // marker must not make the site-wide load take that for the whole history.
-    await page.goto(ZEUS_PATH);
-    await waitForVerificationsUi(page);
-    await expect(page.locator('#buildVerifications-android .bv-stone--crystal')).not.toHaveCount(0);
+      // An app page first: it puts its own events into the new cache. The old
+      // marker must not make the site-wide load take that for the whole history.
+      await page.goto(ZEUS_PATH);
+      await waitForVerificationsUi(page);
+      await expect(page.locator('#buildVerifications-android .bv-stone--crystal')).not.toHaveCount(0);
 
-    await page.goto('/');
-    await expect.poll(() => siteWideCounts(page)).toEqual(everything);
-    const cache = await inspectCache(page);
-    expect(cache.version).toBe(5);
-    expect(cache.indexes).toContain('appId');
-    expect(cache.hasOldEvent).toBe(false);
-    expect(cache.hasOldProfile).toBe(true);
-  });
+      await page.goto('/');
+      await expect.poll(() => siteWideCounts(page)).toEqual(everything);
+      const cache = await inspectCache(page);
+      expect(cache.version).toBe(6);
+      expect(cache.indexes).toContain('appId');
+      expect(cache.hasOldEvent).toBe(false);
+      expect(cache.hasOldProfile).toBe(true);
+    });
+  }
 
   test('a tab of the older site that holds the cache open does not stall the page', async ({ page, context }) => {
     const olderTab = await context.newPage();
     await gotoBlankPage(olderTab);
-    await createVersion4Cache(olderTab, { keepOpen: true });
+    await createOlderCache(olderTab, 4, { keepOpen: true });
 
     // The upgrade has to wait for the other tab, so this page works without a cache.
     await page.goto('/');
@@ -276,6 +379,6 @@ test.describe('Verification cache', () => {
     const reloadedAt = Math.floor(Date.now() / 1000);
     await page.reload();
     await expect.poll(() => fullSyncAt(page)).toBeGreaterThanOrEqual(reloadedAt);
-    expect((await inspectCache(page)).version).toBe(5);
+    expect((await inspectCache(page)).version).toBe(6);
   });
 });

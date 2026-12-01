@@ -82,10 +82,6 @@ const startVerificationsData = () => {
 
     window.dispatchEvent(new CustomEvent("allAssetInformationLoaded"));
     loadDraftVerificationsNotifications();
-
-    setTimeout(() => {
-      backgroundSyncEvents();
-    }, 7000);
   })();
 
   const onUiLoaded = () => {

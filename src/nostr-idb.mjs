@@ -5,7 +5,7 @@
  */
 
 const DB_NAME = 'WalletScrutinyDB';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 export const EVENTS_STORE = 'events';
 export const PROFILES_STORE = 'profiles';
 
@@ -46,9 +46,11 @@ function clearFullSyncAt() {
 }
 
 function upgrade(db, oldVersion) {
-  // v5 added the appId index. It reads the appId field that saveEventsToIDB
-  // writes, so events cached before are dropped and fetched again. Profiles are kept.
-  if (oldVersion < 5 && db.objectStoreNames.contains(EVENTS_STORE)) {
+  // Events cached by an older version are dropped and fetched again. Profiles are kept.
+  // v5 added the appId index, which reads the appId field that saveEventsToIDB writes.
+  // v6 clears what the removed background sync stored and nothing reads: endorsements,
+  // comments, attachments and other apps' events from the public relays.
+  if (oldVersion < 6 && db.objectStoreNames.contains(EVENTS_STORE)) {
     db.deleteObjectStore(EVENTS_STORE);
   }
 
@@ -177,6 +179,7 @@ export const deleteCachedEventById = async (eventId) => {
       console.warn('IDB transaction error removing cached event:', eventId);
       resolve();
     };
+    transaction.onabort = () => resolve();
   });
 };
 
@@ -220,24 +223,14 @@ export const getEventFromIDB = async (eventId) => {
   return record ? toEvent(record) : null;
 };
 
-/**
- * created_at of the oldest and the newest cached event of `kinds`, null when
- * the cache has none.
- */
-export const getIDBEventRange = async (kinds) => {
+/** created_at of the newest cached event of `kinds`, null when the cache has none. */
+export const getNewestCachedAt = async (kinds) => {
   const db = await openDb().catch(() => null);
-  if (!db) return { oldest: null, newest: null };
+  if (!db) return null;
 
   const index = db.transaction([EVENTS_STORE], 'readonly').objectStore(EVENTS_STORE).index('kind_createdAt');
-
-  // created_at of the first event of each kind from that end, without the kinds that have none.
-  const edges = async (direction) => (await Promise.all(kinds.map(kind => requestResult(
-    index.openKeyCursor(IDBKeyRange.bound([kind, 0], [kind, Number.MAX_SAFE_INTEGER]), direction)
+  const newest = (await Promise.all(kinds.map(kind => requestResult(
+    index.openKeyCursor(IDBKeyRange.bound([kind, 0], [kind, Number.MAX_SAFE_INTEGER]), 'prev')
   ).then(cursor => (cursor ? cursor.key[1] : null))))).filter(createdAt => createdAt !== null);
-
-  const [oldest, newest] = await Promise.all([edges('next'), edges('prev')]);
-  return {
-    oldest: oldest.length ? Math.min(...oldest) : null,
-    newest: newest.length ? Math.max(...newest) : null,
-  };
+  return newest.length ? Math.max(...newest) : null;
 };

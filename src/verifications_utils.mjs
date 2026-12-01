@@ -61,7 +61,7 @@ import {
   deleteCachedEventById,
   getEventsFromIDB,
   getEventFromIDB,
-  getIDBEventRange,
+  getNewestCachedAt,
   readFullSyncAt,
   writeFullSyncAt,
 } from './nostr-idb.mjs';
@@ -893,9 +893,6 @@ const mainRelayPaginationOptions = {
   ...buildRelayPaginationOptions(readRelayUrls),
   continueCutPages: true,
 };
-const supplementalRelayPaginationOptions = buildRelayPaginationOptions(
-  eventRelayUrls.filter(url => url !== mainRelayUrl)
-);
 
 function verificationIdsFromEvents(events) {
   return [...events].filter(
@@ -941,10 +938,10 @@ const syncSince = (newest, floor = verificationEventsSinceTS) =>
 
 /**
  * Removes cached events named by e tags of kind-5 deletion requests, when the
- * request was signed by the author of the cached event (NIP-09).
+ * request was signed by the author of the cached event (NIP-09). Returns their ids.
  */
 async function applyDeletionRequestsToCache(deletionEvents) {
-  let removed = 0;
+  const removed = new Set();
   for (const deletion of deletionEvents) {
     for (const tag of deletion.tags ?? []) {
       if (tag[0] !== 'e' || !EVENT_ID_HEX_RE.test(tag[1] ?? '')) {
@@ -955,7 +952,7 @@ async function applyDeletionRequestsToCache(deletionEvents) {
         continue;
       }
       await deleteCachedEventById(tag[1]);
-      removed++;
+      removed.add(tag[1]);
     }
   }
   return removed;
@@ -964,226 +961,33 @@ async function applyDeletionRequestsToCache(deletionEvents) {
 /**
  * The browser that deletes an event drops it from its own cache; every other
  * visitor's cache only learns about it through the kind-5 requests on the relay.
+ * Returns the ids of the cached events that the requests removed.
  */
 const syncDeletionRequests = async function() {
-  const { newest: newestDeletion } = await getIDBEventRange([deletionRequestKind]);
   const deletions = await fetchEventsWithPagination({
     kinds: [deletionRequestKind],
-    since: syncSince(newestDeletion),
+    since: syncSince(await getNewestCachedAt([deletionRequestKind])),
   }, mainRelayPaginationOptions);
   if (deletions.size === 0) {
-    return;
+    return new Set();
   }
   const removed = await applyDeletionRequestsToCache(deletions);
-  await saveEventsToIDB(deletions);
-  console.log(`Background sync: applied ${deletions.size} deletion request(s), removed ${removed} cached event(s)`);
+  await saveEventsToIDB(deletions).catch((e) => {
+    console.warn('Failed to save deletion requests to IDB', e);
+  });
+  console.log(`Applied ${deletions.size} deletion request(s), removed ${removed.size} cached event(s)`);
+  return removed;
 };
 
-
-/**
- * Background sync to keep IDB cache fresh - fetches ALL relevant event kinds
- * Runs in background after page is idle
- */
-const backgroundSyncEvents = async function() {
-  try {
-    await ensureNostrConnected();
-    console.log('🔄 Background sync starting...');
-
-    const SYNC_LIMIT = 500; // Max events per query (relay limit)
-
-    // 1. Sync verifications and drafts (newer events)
-    const { newest: newestVerification } = await getIDBEventRange([verificationKind, verificationDraftKind]);
-
-    if (newestVerification) {
-      const newVerifications = await fetchEventsWithPagination({
-        kinds: [verificationKind, verificationDraftKind],
-        since: syncSince(newestVerification),
-        limit: SYNC_LIMIT
-      }, supplementalRelayPaginationOptions);
-
-      if (newVerifications.size > 0) {
-        await saveEventsToIDB(newVerifications);
-        console.log(`✅ Background sync: Saved ${newVerifications.size} new verifications`);
-      }
-    } else {
-      // First time sync - fetch all verifications
-      const allVerifications = await fetchEventsWithPagination({
-        kinds: [verificationKind, verificationDraftKind],
-        since: verificationEventsSinceTS,
-        limit: SYNC_LIMIT
-      }, supplementalRelayPaginationOptions);
-
-      if (allVerifications.size > 0) {
-        await saveEventsToIDB(allVerifications);
-        console.log(`✅ Background sync: Initial load of ${allVerifications.size} verifications`);
-      }
-    }
-
-    // 2. Fill gaps (older events that might have been missed due to interruption)
-    const { oldest: oldestVerification } = await getIDBEventRange([verificationKind, verificationDraftKind]);
-
-    if (oldestVerification && oldestVerification > verificationEventsSinceTS) {
-      const olderVerifications = await fetchEventsWithPagination({
-        kinds: [verificationKind, verificationDraftKind],
-        since: verificationEventsSinceTS,
-        until: oldestVerification - 1,
-        limit: SYNC_LIMIT
-      }, supplementalRelayPaginationOptions);
-
-      if (olderVerifications.size > 0) {
-        await saveEventsToIDB(olderVerifications);
-        console.log(`✅ Background sync: Filled gap with ${olderVerifications.size} older verifications`);
-      }
-    }
-
-    // 3. Get all appIds and verification event IDs from cached verifications
-    const allCachedVerifications = await getEventsFromIDB({
-      kinds: [verificationKind, verificationDraftKind]
-    });
-
-    const appIds = new Set();
-    const verificationEventIds = [];
-    allCachedVerifications.forEach(v => {
-      const appId = v.tags?.find(t => t[0] === 'i')?.[1];
-      if (appId) {
-        appIds.add(appId);
-      }
-      verificationEventIds.push(v.id);
-    });
-
-    // 4. Sync asset registrations for these appIds only
-    if (appIds.size > 0) {
-      const { newest: newestAsset } = await getIDBEventRange(assetRegistrationKinds);
-
-      const newAssets = await fetchEventsWithPagination({
-        kinds: assetRegistrationKinds,
-        '#i': Array.from(appIds),
-        since: syncSince(newestAsset),
-        limit: SYNC_LIMIT
-      }, supplementalRelayPaginationOptions);
-
-      if (newAssets.size > 0) {
-        await saveEventsToIDB(newAssets);
-        console.log(`✅ Background sync: Saved ${newAssets.size} new asset registrations`);
-      }
-
-      // 5. Fill gaps for asset registrations
-      const { oldest: oldestAsset } = await getIDBEventRange(assetRegistrationKinds);
-
-      if (oldestAsset && oldestAsset > verificationEventsSinceTS) {
-        const olderAssets = await fetchEventsWithPagination({
-          kinds: assetRegistrationKinds,
-          '#i': Array.from(appIds),
-          since: verificationEventsSinceTS,
-          until: oldestAsset - 1,
-          limit: SYNC_LIMIT
-        }, supplementalRelayPaginationOptions);
-
-        if (olderAssets.size > 0) {
-          await saveEventsToIDB(olderAssets);
-          console.log(`✅ Background sync: Filled gap with ${olderAssets.size} older assets`);
-        }
-      }
-    }
-
-    // 6. Fetch and cache profiles for all verifiers
-    const uniquePubkeys = new Set();
-    allCachedVerifications.forEach(v => {
-      if (v.pubkey) uniquePubkeys.add(v.pubkey);
-    });
-
-    console.log(`🔄 Fetching profiles for ${uniquePubkeys.size} verifiers...`);
-    for (const pubkey of uniquePubkeys) {
-      try {
-        await getNostrProfile(pubkey);
-      } catch (e) {
-        console.warn(
-          `Failed to fetch profile for ${pubkey.substring(0, 8)}...`,
-          e && e.message ? e.message : e
-        );
-      }
-    }
-
-    // 7. Sync endorsements for cached verifications
-    if (verificationEventIds.length > 0) {
-      const { newest: newestEndorsement } = await getIDBEventRange([endorsementKind]);
-
-      // Fetch in batches of 100 verification IDs (relay limit)
-      const batchSize = 100;
-      for (let i = 0; i < verificationEventIds.length; i += batchSize) {
-        const batch = verificationEventIds.slice(i, i + batchSize);
-
-        const newEndorsements = await nostrFetchEvents({
-          kinds: [endorsementKind],
-          '#e': batch,
-          since: syncSince(newestEndorsement),
-          limit: SYNC_LIMIT
-        });
-
-        if (newEndorsements.size > 0) {
-          await saveEventsToIDB(newEndorsements);
-          console.log(`✅ Background sync: Saved ${newEndorsements.size} new endorsements (batch ${Math.floor(i/batchSize) + 1})`);
-        }
-      }
-    }
-
-    // 8. Sync comments for cached verifications (using 'v' tag)
-    if (verificationEventIds.length > 0) {
-      const { newest: newestComment } = await getIDBEventRange([verificationCommentKind]);
-
-      // Comments use 'v' tag, not 'e' tag
-      const batchSize = 100;
-      for (let i = 0; i < verificationEventIds.length; i += batchSize) {
-        const batch = verificationEventIds.slice(i, i + batchSize);
-
-        const newComments = await nostrFetchEvents({
-          kinds: [verificationCommentKind],
-          '#v': batch,
-          since: syncSince(newestComment),
-          limit: SYNC_LIMIT
-        });
-
-        if (newComments.size > 0) {
-          await saveEventsToIDB(newComments);
-          console.log(`✅ Background sync: Saved ${newComments.size} new comments (batch ${Math.floor(i/batchSize) + 1})`);
-        }
-      }
-    }
-
-    // 9. Sync code snippets (file attachments) - these are referenced by verifications
-    // We'll fetch them on-demand when verifications are loaded, but cache what we find
-    const { newest: newestSnippet } = await getIDBEventRange([codeSnippetKind]);
-
-    const newSnippets = await nostrFetchEvents({
-      kinds: [codeSnippetKind],
-      since: syncSince(newestSnippet),
-      limit: SYNC_LIMIT
-    });
-
-    if (newSnippets.size > 0) {
-      await saveEventsToIDB(newSnippets);
-      console.log(`✅ Background sync: Saved ${newSnippets.size} new code snippets`);
-    }
-
-    // 10. Apply deletion requests published since the last sync
-    await syncDeletionRequests();
-
-    const { newest: newestReport } = await getIDBEventRange([verificationReportKind]);
-    const newReports = await nostrFetchEvents({
-      kinds: [verificationReportKind],
-      authors: siteAdminPubkeys,
-      since: syncSince(newestReport)
-    });
-    if (newReports.size > 0) {
-      await saveEventsToIDB(newReports);
-      console.log(`Background sync: Saved ${newReports.size} new verification reports`);
-    }
-
-    console.log('✅ Background sync complete - ALL event kinds synced');
-  } catch (error) {
-    console.warn('Background sync error:', error);
-  }
-};
+/** One look for deletion requests per page, shared by the loads that run on it. */
+let deletionSync = null;
+function syncDeletionRequestsOnce() {
+  deletionSync ??= syncDeletionRequests().catch((e) => {
+    console.warn("Failed to sync deletion requests", e);
+    return new Set();
+  });
+  return deletionSync;
+}
 
 export function getVerificationHashList(event) {
   return (event.tags ?? [])
@@ -1382,6 +1186,7 @@ const getAllAssetInformation = async function({
   await ensureNostrConnected();
   const syncStartedAt = Math.floor(Date.now() / 1000);
   const lastFullSyncAt = siteWide && hasCache ? readFullSyncAt() : null;
+  const deletedIds = syncDeletionRequestsOnce();
   let fetched = { events: new Set(), complete: false };
   try {
     fetched = siteWide
@@ -1407,6 +1212,11 @@ const getAllAssetInformation = async function({
       savedToIDB = false;
       console.warn("Failed to save to IDB", e);
     }
+  }
+
+  // The cache was read before the deletion requests were applied to it.
+  for (const id of await deletedIds) {
+    events.delete(id);
   }
 
   // A fetch that stopped partway leaves the marker alone, so the next load asks again.
@@ -2258,7 +2068,6 @@ if (typeof window !== 'undefined') {
   window.createVerificationReport = createVerificationReport;
   window.createNostrNote = createNostrNote;
   window.getAllAssetInformation = getAllAssetInformation;
-  window.backgroundSyncEvents = backgroundSyncEvents;
   window.verificationKind = verificationKind;
   window.getUserPubkey = getUserPubkey;
   window.showToast = showToast;
