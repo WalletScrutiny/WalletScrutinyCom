@@ -14,6 +14,7 @@ import {
   assertAnyRelayAccepted,
   connectNostr,
   disconnectNostr,
+  fetchEvents,
   fetchEventsWithPaginationStatus,
 } from '../../src/nostr-client.mjs';
 import { makeEvent } from './fixtures.mjs';
@@ -158,57 +159,57 @@ describe('assertAnyRelayAccepted', () => {
   });
 });
 
+const relayUrl = 'wss://project.example/';
+const stored = [30, 20, 10].map(created_at => makeEvent({
+  id: String(created_at).padStart(64, '0'),
+  pubkey: 'a'.repeat(64),
+  kind: 30301,
+  created_at,
+}));
+
+/** A WebSocket class whose relay answers each REQ through `onReq(socket, subId, filter)`. */
+function fakeRelay(onReq, { reachable = true } = {}) {
+  return class FakeSocket {
+    static OPEN = 1;
+    readyState = 0;
+
+    constructor() {
+      queueMicrotask(() => {
+        if (!reachable) {
+          this.onerror?.();
+          return;
+        }
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+
+    send(raw) {
+      const [type, subId, filter] = JSON.parse(raw);
+      if (type === 'REQ') {
+        onReq(this, subId, filter);
+      }
+    }
+
+    /** Newest first, capped by the filter's limit, like a relay. */
+    answer(subId, filter, { eose = true } = {}) {
+      stored
+        .filter(event => filter.until === undefined || event.created_at <= filter.until)
+        .slice(0, filter.limit)
+        .forEach(event => this.onmessage?.({ data: JSON.stringify(['EVENT', subId, event]) }));
+      if (eose) {
+        this.onmessage?.({ data: JSON.stringify(['EOSE', subId]) });
+      }
+    }
+
+    close() {
+      this.readyState = 3;
+      this.onclose?.({});
+    }
+  };
+}
+
 describe('fetchEventsWithPaginationStatus', () => {
-  const relayUrl = 'wss://project.example/';
-  const stored = [30, 20, 10].map(created_at => makeEvent({
-    id: String(created_at).padStart(64, '0'),
-    pubkey: 'a'.repeat(64),
-    kind: 30301,
-    created_at,
-  }));
-
-  /** A WebSocket class whose relay answers each REQ through `onReq(socket, subId, filter)`. */
-  function fakeRelay(onReq, { reachable = true } = {}) {
-    return class FakeSocket {
-      static OPEN = 1;
-      readyState = 0;
-
-      constructor() {
-        queueMicrotask(() => {
-          if (!reachable) {
-            this.onerror?.();
-            return;
-          }
-          this.readyState = 1;
-          this.onopen?.();
-        });
-      }
-
-      send(raw) {
-        const [type, subId, filter] = JSON.parse(raw);
-        if (type === 'REQ') {
-          onReq(this, subId, filter);
-        }
-      }
-
-      /** Newest first, capped by the filter's limit, like a relay. */
-      answer(subId, filter, { eose = true } = {}) {
-        stored
-          .filter(event => filter.until === undefined || event.created_at <= filter.until)
-          .slice(0, filter.limit)
-          .forEach(event => this.onmessage?.({ data: JSON.stringify(['EVENT', subId, event]) }));
-        if (eose) {
-          this.onmessage?.({ data: JSON.stringify(['EOSE', subId]) });
-        }
-      }
-
-      close() {
-        this.readyState = 3;
-        this.onclose?.({});
-      }
-    };
-  }
-
   async function paginate(websocketImplementation, options = {}) {
     await disconnectNostr();
     await connectNostr({
@@ -269,5 +270,33 @@ describe('fetchEventsWithPaginationStatus', () => {
     }));
     assert.equal(events.size, 2);
     assert.equal(complete, false);
+  });
+});
+
+describe('fetchEvents', () => {
+  test('asks for every filter at once and merges the answers by id', async () => {
+    // This relay answers only once both requests are in: asked one after the
+    // other, the first would run into maxWait with nothing.
+    const waiting = [];
+    const answersWhenBothAsked = fakeRelay((socket, subId, filter) => {
+      waiting.push({ subId, filter });
+      if (waiting.length === 2) {
+        waiting.forEach(request => socket.answer(request.subId, request.filter));
+      }
+    });
+    await disconnectNostr();
+    await connectNostr({
+      relayUrls: [relayUrl],
+      poolOptions: { websocketImplementation: answersWhenBothAsked, verifyEvent: () => true },
+    });
+    try {
+      const events = await fetchEvents(
+        [{ kinds: [30301], until: 20 }, { kinds: [30301], limit: 2 }],
+        { relayUrls: [relayUrl], maxWait: 300 },
+      );
+      assert.deepEqual([...events].map(event => event.created_at).sort(), [10, 20, 30]);
+    } finally {
+      await disconnectNostr();
+    }
   });
 });

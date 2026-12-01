@@ -1938,16 +1938,10 @@ const getCommentsForVerification = async function(verificationKey) {
   const verificationKeyWithoutEventId = verificationKey.split(':').slice(0, -1).join(':');
 
   await ensureNostrConnected();
-  const comments = await nostrFetchEvents([
-    {
-      kinds: [verificationCommentKind],
-      '#v': [verificationKey]
-    },
-    {
-      kinds: [verificationCommentKind],
-      '#v': [verificationKeyWithoutEventId]
-    }
-  ]);
+  const comments = await nostrFetchEvents({
+    kinds: [verificationCommentKind],
+    '#v': [verificationKey, verificationKeyWithoutEventId]
+  });
 
   comments.forEach(comment => {
     comment.content = DOMPurify.sanitize(comment.content);

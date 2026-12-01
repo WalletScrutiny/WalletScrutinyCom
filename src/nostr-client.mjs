@@ -186,19 +186,17 @@ export async function fetchEvents(filterOrFilters, options = {}) {
   await ensureConnected();
   const filters = Array.isArray(filterOrFilters) ? filterOrFilters : [filterOrFilters];
   const urls = options.relayUrls ?? getReadRelayUrls();
-  const eventMap = new Map();
   const maxWait = options.maxWait ?? 3000;
 
-  for (const filter of filters) {
-    const events = await pool.querySync(urls, filter, {
-      maxWait,
-      abort: options.abort,
-    });
-    for (const event of events) {
-      eventMap.set(event.id, event);
-    }
-  }
+  const batches = await Promise.all(filters.map(filter => pool.querySync(urls, filter, {
+    maxWait,
+    abort: options.abort,
+  })));
 
+  const eventMap = new Map();
+  for (const event of batches.flat()) {
+    eventMap.set(event.id, event);
+  }
   return new Set(eventMap.values());
 }
 
