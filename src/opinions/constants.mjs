@@ -19,7 +19,6 @@ export const profileKind = 0;
 export const opinionRelayUrls = [...new Set([
   ...eventRelayUrls,
   'wss://offchain.pub/',
-  'wss://nostr-pub.wellorder.net/',
 ])];
 
 /**
