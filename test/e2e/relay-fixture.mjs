@@ -77,7 +77,7 @@ function publishAnswer(relayUrl, event) {
   return ['OK', event?.id, true, ''];
 }
 
-function replay(ws) {
+function replay(ws, relay) {
   const events = loadEvents();
   ws.onMessage(async (raw) => {
     let message;
@@ -86,12 +86,17 @@ function replay(ws) {
     } catch {
       return;
     }
+    relay.log.push({ url: ws.url(), message });
     const [type, ...rest] = message;
     if (REPLAY_DELAY_MS > 0 && type !== 'CLOSE') {
       await new Promise((resolve) => setTimeout(resolve, REPLAY_DELAY_MS));
     }
     if (type === 'REQ') {
       const [subId, ...filters] = rest;
+      if (relay.drop?.(filters)) {
+        ws.close();
+        return;
+      }
       for (const event of queryEvents(events, filters)) {
         ws.send(JSON.stringify(['EVENT', subId, event]));
       }
@@ -128,12 +133,27 @@ function record(ws) {
 }
 
 export const test = base.extend({
-  context: async ({ context }, use) => {
+  /**
+   * The fake relay, for tests that look at the traffic (only when relayIsReplayed).
+   *   log   every message the pages sent, in order: { url, message }
+   *   drop  set to `(filters) => boolean`: the relay closes the connection instead
+   *         of answering a REQ it returns true for
+   */
+  relay: async ({}, use) => {
+    await use({ log: [], drop: null });
+  },
+  context: async ({ context, relay }, use) => {
     if (mode !== 'live') {
-      await context.routeWebSocket(/^wss?:\/\/(?!(127\.0\.0\.1|localhost)[:/])/, mode === 'record' ? record : replay);
+      await context.routeWebSocket(
+        /^wss?:\/\/(?!(127\.0\.0\.1|localhost)[:/])/,
+        mode === 'record' ? record : (ws) => replay(ws, relay),
+      );
     }
     await use(context);
   },
 });
+
+/** False with E2E_RELAY=live or record: the `relay` fixture then sees no traffic. */
+export const relayIsReplayed = mode === 'replay';
 
 export { expect };

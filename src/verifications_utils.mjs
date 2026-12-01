@@ -7,6 +7,7 @@ import {
   fetchEvents as nostrFetchEvents,
   fetchEvent as nostrFetchEvent,
   fetchEventsWithPagination,
+  fetchEventsWithPaginationStatus,
   signEvent,
   publishEvent,
   assertRequiredRelaysAccepted,
@@ -888,19 +889,24 @@ async function fetchVerificationEventsWithPagination(baseFilter, options) {
   }));
 
   const pages = await Promise.all(
-    kindFilters.map(kindFilter => fetchEventsWithPagination(kindFilter, options))
+    kindFilters.map(kindFilter => fetchEventsWithPaginationStatus(kindFilter, options))
   );
 
   const merged = new Set();
   for (const page of pages) {
-    for (const event of page) {
+    for (const event of page.events) {
       merged.add(event);
     }
   }
-  return merged;
+  return { events: merged, complete: pages.every(page => page.complete) };
 }
 
-const mainRelayPaginationOptions = buildRelayPaginationOptions(readRelayUrls);
+// The project relay ends every answer with EOSE, so a page without one was cut
+// off by a slow connection and the rest of it is still worth asking for.
+const mainRelayPaginationOptions = {
+  ...buildRelayPaginationOptions(readRelayUrls),
+  continueCutPages: true,
+};
 const supplementalRelayPaginationOptions = buildRelayPaginationOptions(
   eventRelayUrls.filter(url => url !== mainRelayUrl)
 );
@@ -910,6 +916,42 @@ const dbName = 'WalletScrutinyDB';
 const dbVersion = 4;
 const eventsStoreName = 'events';
 const profilesStoreName = 'profiles';
+
+/*
+ * When the site-wide load last fetched the whole history (unix seconds, taken
+ * before the fetch started). The cache cannot tell by itself: wallet, verifier
+ * and hash pages store their own events in it, so its oldest and newest event
+ * say nothing about the other apps in between. Without the marker the
+ * site-wide load asks for everything. Creating the events store clears it: when
+ * the site-wide load has to fetch more than before, drop the store in a
+ * dbVersion upgrade, as v4 did.
+ */
+const FULL_SYNC_KEY = 'walletScrutinyFullSyncAt';
+
+function readFullSyncAt() {
+  try {
+    const at = Number(localStorage.getItem(FULL_SYNC_KEY));
+    return at > 0 ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeFullSyncAt(at) {
+  try {
+    localStorage.setItem(FULL_SYNC_KEY, String(at));
+  } catch {
+    // No localStorage: the next site-wide load fetches everything again.
+  }
+}
+
+function clearFullSyncAt() {
+  try {
+    localStorage.removeItem(FULL_SYNC_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
 
 let dbOpenPromise = null;
 
@@ -947,6 +989,7 @@ const initDB = () => {
         eventsStore.createIndex('kind', 'kind', { unique: false });
         eventsStore.createIndex('kind_createdAt', ['kind', 'created_at'], { unique: false });
         eventsStore.createIndex('pubkey', 'pubkey', { unique: false });
+        clearFullSyncAt();
         console.log('Created events object store with indexes');
       }
 
@@ -1195,8 +1238,8 @@ const getIDBEventRange = async (kinds = null) => {
 const deletionRequestKind = 5;
 
 /*
- * Incremental syncs re-ask for a window before the newest cached event. An event
- * can reach the relays after newer ones were cached, or a fetch can stop partway;
+ * Incremental syncs re-ask for a window before the last sync (or the newest
+ * cached event). An event can reach the relays after newer ones were cached;
  * asking only for "newer than newest" left such an event out of the cache for
  * good. The cache stores by id, so the overlap only re-saves what it already has.
  */
@@ -1551,7 +1594,6 @@ const getAllAssetInformation = async function({ months,
   let events = new Set();
   let loadedFromIDB = false;
   let oldestEventTimestamp = null;
-  let newestEventTimestamp = 0;
 
   const targetKinds = kinds || (getDrafts
     ? [...assetRegistrationKinds, verificationKind, verificationDraftKind]
@@ -1600,13 +1642,9 @@ const getAllAssetInformation = async function({ months,
         if (includeEvent) {
           events.add(eventData);
 
-          if (eventData.created_at) {
-            if (newestEventTimestamp < eventData.created_at) {
-              newestEventTimestamp = eventData.created_at;
-            }
-            if (oldestEventTimestamp === null || eventData.created_at < oldestEventTimestamp) {
-              oldestEventTimestamp = eventData.created_at;
-            }
+          if (eventData.created_at
+              && (oldestEventTimestamp === null || eventData.created_at < oldestEventTimestamp)) {
+            oldestEventTimestamp = eventData.created_at;
           }
         }
       });
@@ -1635,20 +1673,18 @@ const getAllAssetInformation = async function({ months,
   // 2. Determine what to fetch from network
   const filter = { kinds: targetKinds };
 
-  // Smart sync: fetch newer events. Only for the unscoped query: the cache holds whatever
-  // other pages stored for this app, hash or author, so its newest event says nothing
-  // about older ones it never got. A scoped query is small, so it asks for its whole history.
+  // Only the site-wide load (no scope, whole history) syncs incrementally, and only after
+  // a load like it fetched everything and the cache still holds events. A scoped query is
+  // small, so it asks for its whole history every time.
   const scoped = Boolean(appId || sha256 || pubkey);
-  if (loadedFromIDB && !until && !singleBatch && !scoped) {
-    // Fetch newer events (incremental sync)
-    filter.since = syncSince(newestEventTimestamp, baseSince);
-    console.debug(`Incremental sync: Fetching events since ${filter.since} (newest cached ${newestEventTimestamp})`);
-
-    // Also check if we need to fetch older events (gap filling)
-    const DAY_IN_SECONDS = 86400;
-    if (oldestEventTimestamp && oldestEventTimestamp > baseSince + DAY_IN_SECONDS) {
-      console.debug(`Gap detected: IDB oldest=${oldestEventTimestamp}, expected=${baseSince}. Will fetch older events after new ones.`);
-    }
+  const siteWide = !scoped && !months && !since && !until && !limit && !kinds && !singleBatch;
+  const syncStartedAt = Math.floor(Date.now() / 1000);
+  const lastFullSyncAt = siteWide && loadedFromIDB ? readFullSyncAt() : null;
+  // Whether the relay answered every request of this load down to filter.since.
+  let fetchComplete = false;
+  if (lastFullSyncAt) {
+    filter.since = syncSince(lastFullSyncAt, baseSince);
+    console.debug(`Incremental sync: Fetching events since ${filter.since} (last full sync ${lastFullSyncAt})`);
   } else {
     filter.since = baseSince;
   }
@@ -1687,9 +1723,10 @@ const getAllAssetInformation = async function({ months,
     if (filter.limit) verificationFilter.limit = filter.limit;
 
     try {
-      const newVerifications = singleBatch
-        ? await nostrFetchEvents(verificationFilter)
+      const { events: newVerifications, complete: verificationsComplete } = singleBatch
+        ? { events: await nostrFetchEvents(verificationFilter), complete: false }
         : await fetchVerificationEventsWithPagination(verificationFilter, mainRelayPaginationOptions);
+      fetchComplete = verificationsComplete;
 
       newVerifications.forEach(e => newEvents.add(e));
       console.log(`Fetched ${newVerifications.size} verifications from network`);
@@ -1707,21 +1744,19 @@ const getAllAssetInformation = async function({ months,
           kinds: assetRegistrationKinds,
           '#i': Array.from(verificationAppIds),
           since: filter.since,
-          limit: getMainRelayPageLimit(),
         };
         if (filter.until) assetFilter.until = filter.until;
 
-        const newAssets = singleBatch
-          ? await nostrFetchEvents(assetFilter)
-          : await nostrFetchEvents(assetFilter, {
-            relayUrls: [mainRelayUrl],
-            maxWait: 15_000,
-          });
+        const { events: newAssets, complete: assetsComplete } = singleBatch
+          ? { events: await nostrFetchEvents({ ...assetFilter, limit: getMainRelayPageLimit() }), complete: false }
+          : await fetchEventsWithPaginationStatus(assetFilter, mainRelayPaginationOptions);
+        fetchComplete = fetchComplete && assetsComplete;
 
         newAssets.forEach(e => newEvents.add(e));
         console.log(`Fetched ${newAssets.size} assets for ${verificationAppIds.size} appIds from network`);
       }
     } catch(e) {
+      fetchComplete = false;
       console.error("Error fetching events:", e);
       if (!loadedFromIDB) throw e;
     }
@@ -1742,47 +1777,29 @@ const getAllAssetInformation = async function({ months,
     }
   }
 
-  // 4. Fetch older events to fill gaps (if needed and not limited by params)
-  if (loadedFromIDB && !until && !singleBatch && !pubkey && !appId && !sha256 && !months && !since) {
-    const DAY_IN_SECONDS = 86400;
-    if (oldestEventTimestamp && oldestEventTimestamp > baseSince + DAY_IN_SECONDS) {
-      console.debug(`Filling gap: fetching events between ${baseSince} and ${oldestEventTimestamp - 1}`);
-
-      const gapFilter = {
-        kinds: targetKinds,
-        since: baseSince,
-        until: oldestEventTimestamp - 1
-      };
-
-      try {
-        const gapEvents = await fetchEventsWithPagination(gapFilter, mainRelayPaginationOptions);
-        console.log(`Gap fill: fetched ${gapEvents.size} older events`);
-        gapEvents.forEach(e => newEvents.add(e));
-      } catch(e) {
-        console.warn("Error fetching gap events:", e);
-      }
-    }
-  }
-
-  // 5. Merge new events and update IDB
+  // 4. Merge new events and update IDB
+  let savedToIDB = true;
   if (newEvents.size > 0) {
     newEvents.forEach(e => {
       events.add(e);
       if (oldestEventTimestamp === null || e.created_at < oldestEventTimestamp) {
         oldestEventTimestamp = e.created_at;
       }
-      if (newestEventTimestamp < e.created_at) {
-        newestEventTimestamp = e.created_at;
-      }
     });
 
-    // Save to IDB
+    // Save to IDB (0 saved: the database could not be opened)
     try {
-      await saveEventsToIDB(newEvents);
+      savedToIDB = await saveEventsToIDB(newEvents) > 0;
       console.debug(`Saved ${newEvents.size} new events to IDB`);
     } catch (e) {
+      savedToIDB = false;
       console.warn("Failed to save to IDB", e);
     }
+  }
+
+  // A fetch that stopped partway leaves the marker alone, so the next load asks again.
+  if (siteWide && fetchComplete && savedToIDB) {
+    writeFullSyncAt(syncStartedAt);
   }
 
   console.debug(`Total unique events (IDB + Network): ${events.size}`);

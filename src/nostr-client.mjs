@@ -212,6 +212,30 @@ const DEFAULT_PAGINATION_PAGE_LIMIT = 500;
 const DEFAULT_PAGINATION_MAX_WAIT_MS = 15_000;
 const DEFAULT_EMPTY_PAGE_RETRIES = 3;
 
+/** The reason nostr-tools' SimplePool.subscribeEose closes a subscription with after EOSE. */
+const CLOSED_ON_EOSE = 'closed automatically on eose';
+
+/**
+ * One REQ to one relay. `eose` is true only when the relay itself ended the
+ * answer: nostr-tools also resolves a query when the connection fails or drops
+ * and when maxWait runs out, and then the events are not known to be all of them.
+ */
+async function fetchPage(relayUrl, filter, maxWait) {
+  await ensureConnected();
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    const events = [];
+    pool.subscribeEose([relayUrl], filter, {
+      maxWait,
+      onevent: (event) => events.push(event),
+      onclose: (reasons) => resolve({
+        events,
+        eose: reasons.every(reason => reason === CLOSED_ON_EOSE) && Date.now() - startedAt < maxWait - 50,
+      }),
+    });
+  });
+}
+
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -247,21 +271,26 @@ async function fetchEventsWithPaginationFromRelay(relayUrl, filter, options = {}
   const relayEvents = new Map();
   let pageCount = 0;
   let emptyPageRetries = 0;
+  // Whether the relay ended the last page itself, so nothing older is left to ask for.
+  let complete = false;
   const pageFilter = { ...filter, limit: pageLimit };
 
   while (true) {
     pageCount++;
     let pageEvents;
     const pageStartedAt = Date.now();
+    complete = false;
 
     try {
-      pageEvents = await fetchEvents(pageFilter, { maxWait, relayUrls: [relayUrl] });
+      const page = await fetchPage(relayUrl, pageFilter, maxWait);
+      pageEvents = page.events;
+      complete = page.eose;
     } catch (error) {
       console.error(`Error fetching page ${pageCount} from ${relayUrl}${kindsLabel}:`, error);
       break;
     }
 
-    if (pageEvents.size === 0) {
+    if (pageEvents.length === 0) {
       const hasMoreHistory = since === undefined
         || pageFilter.until === undefined
         || pageFilter.until >= since;
@@ -290,20 +319,24 @@ async function fetchEventsWithPaginationFromRelay(relayUrl, filter, options = {}
       }
     }
 
-    const isFullPage = pageEvents.size >= pageLimit;
+    const isFullPage = pageEvents.length >= pageLimit;
+
+    // A short page means the relay has no older matching events left. One that
+    // was cut off (no EOSE) says nothing about that: with continueCutPages the
+    // rest is asked for from the oldest event that did arrive.
+    const isLastPage = !isFullPage && (complete || !options.continueCutPages);
 
     console.debug(
       `fetchEventsWithPaginationFromRelay(${relayUrl})${kindsLabel}:`
-      + ` page ${pageCount} returned ${pageEvents.size} events`
-      + (isFullPage ? ' (full page)' : ' (partial page, stopping)')
+      + ` page ${pageCount} returned ${pageEvents.length} events`
+      + (isFullPage ? ' (full page)' : isLastPage ? ' (partial page, stopping)' : ' (cut off, continuing)')
     );
 
     if (since !== undefined && oldestCreatedAt <= since) {
       break;
     }
 
-    // A short page means the relay has no older matching events left.
-    if (!isFullPage) {
+    if (isLastPage) {
       break;
     }
 
@@ -316,9 +349,10 @@ async function fetchEventsWithPaginationFromRelay(relayUrl, filter, options = {}
   console.debug(
     `fetchEventsWithPaginationFromRelay(${relayUrl})${kindsLabel}:`
     + ` ${relayEvents.size} events in ${pageCount} page(s), limit ${pageLimit}`
+    + (complete ? '' : ' (incomplete)')
   );
 
-  return relayEvents;
+  return { events: relayEvents, complete };
 }
 
 /**
@@ -326,16 +360,20 @@ async function fetchEventsWithPaginationFromRelay(relayUrl, filter, options = {}
  * Each relay is paginated independently (a single shared cursor would skip
  * events when relays each return their own limit-sized page) and results are
  * merged by event id.
+ *
+ * `complete` is true when every relay answered down to the end of the filter.
+ * It is false after a failed connection, a dropped one or a timeout: the
+ * events are then a part of what the relays hold.
  */
-export async function fetchEventsWithPagination(filter, options = {}) {
+export async function fetchEventsWithPaginationStatus(filter, options = {}) {
   const urls = options.relayUrls ?? getReadRelayUrls();
-  const relayEventMaps = await Promise.all(
+  const relayResults = await Promise.all(
     urls.map(relayUrl => fetchEventsWithPaginationFromRelay(relayUrl, filter, options))
   );
 
   const allEvents = new Map();
-  for (const relayEvents of relayEventMaps) {
-    relayEvents.forEach((event, id) => {
+  for (const { events } of relayResults) {
+    events.forEach((event, id) => {
       allEvents.set(id, event);
     });
   }
@@ -345,7 +383,15 @@ export async function fetchEventsWithPagination(filter, options = {}) {
     + (filter.since !== undefined ? ` (since ${filter.since})` : '')
   );
 
-  return new Set(allEvents.values());
+  return {
+    events: new Set(allEvents.values()),
+    complete: relayResults.every(result => result.complete),
+  };
+}
+
+/** The events of fetchEventsWithPaginationStatus, for callers that take what they get. */
+export async function fetchEventsWithPagination(filter, options = {}) {
+  return (await fetchEventsWithPaginationStatus(filter, options)).events;
 }
 
 export async function signEvent(template) {
