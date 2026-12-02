@@ -3,6 +3,7 @@ import {
   connectNostr,
   getPool,
   fetchEvents,
+  fetchEventsWithPaginationStatus,
   createEventDraft,
   signEvent,
   publishEvent,
@@ -21,6 +22,7 @@ import { BLOSSOM_SERVER_URL, WS_BOT_NOSTR_PUBKEY_HEX, isTrustedVerifierEvent } f
 import { appLog } from './logger.mjs';
 import { calculateFileHash, getFirstTagValue } from './utils.mjs';
 import { getVerificationReplaceableKey } from '../../src/verifications_common.mjs';
+import { relayPaginationPageLimits, defaultRelayPaginationPageLimit } from '../../src/nostr-constants.mjs';
 
 const purifyConfig = {
   ALLOWED_TAGS: [],
@@ -181,16 +183,58 @@ export async function uploadBlobToBlossomServer(file) {
   }
 }
 
-export async function getAllVerifications(authorPubkeys = []) {
+/**
+ * Every event for `filter` since its `since` (GitLab #1037). The project relay
+ * holds the whole history but caps one answer (2,000 events), so it is paged
+ * to its end, continuing pages a slow connection cut off. The public relays
+ * keep their single query: they hold the same events and cap far lower, and
+ * they only add what the project relay may lack.
+ * `complete` is the project relay's: false when it failed, timed out or
+ * stopped early, and then the events are only a part of the history.
+ */
+export async function fetchAllEventsSince(filter, {
+  fetchPagedFn = fetchEventsWithPaginationStatus,
+  fetchFn = fetchEvents,
+} = {}) {
+  const publicRelayUrls = eventRelayUrls.filter(url => url !== mainRelayUrl);
+  const [main, others] = await Promise.all([
+    fetchPagedFn(filter, {
+      relayUrls: [mainRelayUrl],
+      relayPageLimits: relayPaginationPageLimits,
+      pageLimit: defaultRelayPaginationPageLimit,
+      continueCutPages: true,
+    }),
+    publicRelayUrls.length > 0
+      ? fetchFn(filter, { relayUrls: publicRelayUrls }).catch(error => {
+        appLog.warn(`Public relays did not answer (${error.message}); using the project relay only.`);
+        return new Set();
+      })
+      : new Set(),
+  ]);
+
+  const byId = new Map();
+  for (const event of [...main.events, ...others]) {
+    byId.set(event.id, event);
+  }
+  return { events: [...byId.values()], complete: main.complete, fromMainRelay: main.events.size };
+}
+
+/**
+ * Trusted verifications by sha256. `complete` is false when the project relay's
+ * answer was incomplete: a scan must then not treat a missing verification as
+ * "never verified" (it would rebuild or alert on releases that have a verdict).
+ */
+export async function getAllVerifications(authorPubkeys = [], fetchOptions = {}) {
   appLog.info('Getting wallet information from Nostr...');
 
-  const events = await fetchEvents({
+  const { events, complete, fromMainRelay } = await fetchAllEventsSince({
     kinds: [verificationKind],
     since: verificationEventsSinceTS,
     authors: authorPubkeys,
-  });
+  }, fetchOptions);
+  appLog.info(`   ${events.length} verification events (${fromMainRelay} from ${mainRelayUrl}${complete ? '' : ', INCOMPLETE'})`);
 
-  const verifications = Array.from(events).filter(event =>
+  const verifications = events.filter(event =>
     getFirstTagValue(event, 'client') === 'WalletScrutiny.com' &&
     isTrustedVerifierEvent(event)
   );
@@ -211,28 +255,29 @@ export async function getAllVerifications(authorPubkeys = []) {
 
   appLog.info('Information retrieved successfully');
 
-  return verificationsMap;
+  return { verifications: verificationsMap, complete };
 }
 
-export async function getAllAssetsForTheseAppIds(appIds) {
+/** Asset registrations of these apps; `complete` as in getAllVerifications. */
+export async function getAllAssetsForTheseAppIds(appIds, fetchOptions = {}) {
   if (!appIds || appIds.length === 0) {
-    return [];
+    return { assets: [], complete: true };
   }
   appLog.info(`Getting assets for ${appIds.length} app ids...`);
 
-  const events = await fetchEvents({
+  const { events, complete, fromMainRelay } = await fetchAllEventsSince({
     kinds: [assetRegistrationKind, assetBundleRegistrationKind],
     since: verificationEventsSinceTS,
     '#i': appIds,
-  });
+  }, fetchOptions);
 
-  const assets = Array.from(events).filter(event =>
+  const assets = events.filter(event =>
     getFirstTagValue(event, 'client') === 'WalletScrutiny.com'
   );
   assets.forEach(asset => sanitizeNostrEvent(asset));
-  appLog.info(`   Found ${assets.length} assets`);
+  appLog.info(`   Found ${assets.length} assets (${fromMainRelay} events from ${mainRelayUrl}${complete ? '' : ', INCOMPLETE'})`);
 
-  return assets;
+  return { assets, complete };
 }
 
 export async function getEventsFromEventIds(eventIds) {

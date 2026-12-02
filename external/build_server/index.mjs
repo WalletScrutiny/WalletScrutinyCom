@@ -49,7 +49,13 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
     const appInfo = await fetchAppInfo();
 
     await connectToNostr(wsBotNostrPrivateKey);
-    const allVerificationsRaw = await getAllVerifications([WS_BOT_NOSTR_PUBKEY_HEX, ...APPROVED_VERIFIERS_PUBKEY_HEX]);
+    const { verifications: allVerificationsRaw, complete } = await getAllVerifications([WS_BOT_NOSTR_PUBKEY_HEX, ...APPROVED_VERIFIERS_PUBKEY_HEX]);
+    if (!complete) {
+      // With a part of the verifications, verified releases look unverified: they
+      // would be rebuilt and alerted on. The next round asks again.
+      appLog.warn('Verifications from the project relay are incomplete: skipping this round (GitLab #1037).');
+      return;
+    }
 
     await verifyAssetsFromRegistry(allVerificationsRaw, appInfo, githubToken);
 
