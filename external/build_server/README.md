@@ -244,6 +244,7 @@ With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a
 - One skipped-signer alert per app and signer, in the `skipped_signer_alerts` table: once one APK on that signer is verified, ABS picks the script up by itself.
 - One regression alert per app and version, recorded in the `regression_alerts` table of the service database. Each message lists every regression not delivered yet; a failed post stays pending and is retried at the start of the next cycle.
 - Signed with the WalletScrutiny Notification account, the same credential as the source analysis units (`source-analysis-alert-nsec`, loaded as `ALERT_NOSTR_NSEC_FILE`). That account must be a member of the channel.
+- At start ABS publishes the account's profile (kind 0, `REGRESSION_ALERT_PROFILE`) on the same relay, so Buzz shows a name instead of a bare npub: only when the relay has none or its name or about differ, keeping the profile's other fields. A failure is logged and tried again at the next start.
 - A post times out after `REGRESSION_ALERT_TIMEOUT_SECONDS`; any error is logged and never blocks or changes a verdict.
 
 ### Package-server outages

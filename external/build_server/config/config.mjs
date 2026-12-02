@@ -78,6 +78,13 @@ export const REGRESSION_ALERT_MENTION = {
   pubkey: 'fab90c1a5aa488fbabbac00cae04307429147f36af69930b72c1c6a53c4e9b26'
 };
 export const REGRESSION_ALERT_TIMEOUT_SECONDS = 10;
+// The profile (kind 0) ABS publishes at start for the alert account, so Buzz
+// shows a name instead of a bare npub (Danny, 2026-12-02). Published only when
+// the relay has none or its name or about differ; other fields are kept.
+export const REGRESSION_ALERT_PROFILE = {
+  name: 'WalletScrutiny Alerts',
+  about: 'Automated alerts from the WalletScrutiny build server (ABS): script regressions, skipped signers, package-server outages and stuck build users.'
+};
 // Apps whose regressions are alerted (empty = every app). One test app first
 // (Danny, Luis Miguel, 2026-11-17), the same one BitForBit is scoped to; Bitkey and
 // Unstoppable added (Danny, 2026-11-26); Bitkit, Tangem and Gem added with their

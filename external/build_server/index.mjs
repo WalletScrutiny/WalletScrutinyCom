@@ -23,7 +23,7 @@ import {
 } from './utils.mjs';
 import { verifyAssetsFromRegistry, processNewReleaseVerification, queue } from './verifications.mjs';
 import { closeDb, initDb, markStaleQueuedAttemptsAsInterrupted } from './ddbbUtils.mjs';
-import { retryPendingRegressionAlerts } from './regression-alert.mjs';
+import { publishAlertProfile, retryPendingRegressionAlerts } from './regression-alert.mjs';
 import { createAssetWatcher, createWakeDebounce } from './asset-watch.mjs';
 import {
   shouldProcessAppId,
@@ -196,6 +196,9 @@ for (const dir of [CAST_DIR, ASCIINEMA_CONFIG_DIR]) {
 if (runsAsBuildUsers()) {
   await Promise.all(BUILD_USERS.map(user => buildUserGate.resetIfIdle(user)));
 }
+
+// Gives the alert account a name in Buzz; any failure is only logged.
+await publishAlertProfile();
 
 const staleQueuedAttempts = markStaleQueuedAttemptsAsInterrupted();
 if (staleQueuedAttempts > 0) {
