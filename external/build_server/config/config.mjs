@@ -79,8 +79,9 @@ export const REGRESSION_ALERT_MENTION = {
 export const REGRESSION_ALERT_TIMEOUT_SECONDS = 10;
 // Apps whose regressions are alerted (empty = every app). One test app first
 // (Danny, Luis Miguel, 2026-11-17), the same one BitForBit is scoped to; Bitkey and
-// Unstoppable added (Danny, 2026-11-26).
-export const REGRESSION_ALERT_APP_IDS = ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet'];
+// Unstoppable added (Danny, 2026-11-26); Bitkit, Tangem and Gem added with their
+// move to the build users (Danny, 2026-12-02).
+export const REGRESSION_ALERT_APP_IDS = ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'to.bitkit', 'com.tangem.wallet', 'com.gemwallet.android'];
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).
@@ -155,8 +156,14 @@ export const runsAsBuildUsers = () => FEATURE_BUILD_USERS && !isDebugEnv() && pr
 // and no Windows VM key, and a script that fails over that writes ftbfs, which
 // ABS publishes, or ends as an 'error' row, which is never retried. Add an app
 // after a trial run of its newest script as its build user gave the verdict it
-// gets today.
-export const BUILD_USER_APP_IDS = [];
+// gets today. The four token apps below passed their trial run as abs-token
+// with the verdict they get today (Danny, 2026-12-02).
+export const BUILD_USER_APP_IDS = [
+  'to.bitkit',
+  'com.tangem.wallet',
+  'com.coinspace.app',
+  'com.gemwallet.android',
+];
 // Token apps that keep building as the ABS user, because their script needs
 // something the build users do not get: Bisq 1 Windows needs a docker daemon,
 // and the docker group is root-equal. The start check lets them stay
