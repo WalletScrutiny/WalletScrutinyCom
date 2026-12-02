@@ -84,11 +84,12 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('to.bitkit'), {}, scoped), false);
   });
 
-  test('scopes BitForBit to the apps whose alerts Carol triages, and Keystone', () => {
-    assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro']);
+  test('scopes BitForBit to the apps whose alerts Carol triages, Keystone and BlueWallet', () => {
+    assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
     assert.equal(isTrustedVerifierEvent(event('world.bitkey.app')), true);
     assert.equal(isTrustedVerifierEvent(event('keystone3.pro')), true);
+    assert.equal(isTrustedVerifierEvent(event('io.bluewallet.bluewallet')), true);
     assert.equal(isTrustedVerifierEvent(event('to.bitkit')), false);
   });
 });

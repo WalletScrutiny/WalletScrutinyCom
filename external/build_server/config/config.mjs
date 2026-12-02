@@ -26,9 +26,10 @@ export const PINNED_VERIFIER_EVENT_IDS = {
 // verifications ABS may use. Their verifications for other apps are ignored.
 export const SCOPED_VERIFIER_APP_IDS = {
   // BitForBit (Carol): one test app first (Danny, Luis Miguel, 2026-11-17),
-  // then the apps whose alerts Carol triages (Danny, 2026-11-26), and Keystone 3
-  // Pro so ABS runs the firmware scripts Carol publishes (Danny, 2026-11-27)
-  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro'],
+  // then the apps whose alerts Carol triages (Danny, 2026-11-26), Keystone 3
+  // Pro so ABS runs the firmware scripts Carol publishes (Danny, 2026-11-27),
+  // and BlueWallet for its v0.1.6 script (Danny, 2026-12-02)
+  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet'],
 };
 
 /**
