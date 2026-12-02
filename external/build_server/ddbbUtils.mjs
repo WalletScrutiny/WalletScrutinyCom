@@ -87,7 +87,7 @@ export function insert(row) {
  * Release builds (no assetKey) are also matched when they finished with a
  * verdict: their target is the version itself, so nothing new can turn up and
  * rebuilding it every cycle would only republish the same result. Only
- * 'interrupted' release attempts are retried.
+ * 'interrupted' and 'outage' release attempts are retried.
  * @param {Object} row - { appId, platform, version, arch, type, verificationId, buildScriptEventId, assetKey? }
  * @returns {Object|undefined}
  */
@@ -104,7 +104,7 @@ export function findQueuedOrErroredSimilarAttempt(row) {
       AND verificationId = @verificationId
       AND buildScriptEventId = @buildScriptEventId
       AND (endResult IN ('queued', 'error')
-        OR (@assetKey = '' AND endResult <> 'interrupted'))
+        OR (@assetKey = '' AND endResult NOT IN ('interrupted', 'outage')))
     ORDER BY id DESC
     LIMIT 1
   `);
@@ -135,6 +135,35 @@ export function findErroredAttemptForBuildScript(row) {
     LIMIT 1
   `);
   return stmt.get(withAssetKey(row));
+}
+
+/**
+ * How often in a row a build script's run on the same build target ended in a
+ * package-server outage (endResult 'outage', see outage-retry.mjs), and when
+ * the last of those runs ended. Runs still queued or interrupted by a restart
+ * neither count nor break the row; any other result does.
+ * @param {Object} row - { appId, platform, version, arch, type, buildScriptEventId, assetKey? }
+ * @returns {{ tries: number, lastOutageAt: number|null }} lastOutageAt in ms
+ */
+export function getOutageTries(row) {
+  const database = getDb();
+  const rows = database.prepare(`
+    SELECT endResult, updatedAt
+    FROM verifications
+    WHERE appId = @appId
+      AND platform = @platform
+      AND ${SAME_TARGET}
+      AND arch = @arch
+      AND type = @type
+      AND buildScriptEventId = @buildScriptEventId
+      AND endResult NOT IN ('queued', 'interrupted')
+    ORDER BY id DESC
+  `).all(withAssetKey(row));
+  const firstOther = rows.findIndex(found => found.endResult !== 'outage');
+  const tries = firstOther === -1 ? rows.length : firstOther;
+  // updatedAt is SQLite's datetime('now'): UTC, 'YYYY-MM-DD HH:MM:SS'.
+  const lastOutageAt = tries > 0 ? Date.parse(`${rows[0].updatedAt.replace(' ', 'T')}Z`) : null;
+  return { tries, lastOutageAt };
 }
 
 /**

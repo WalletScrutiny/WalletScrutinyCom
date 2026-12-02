@@ -19,6 +19,7 @@ import {
   findQueuedOrErroredSimilarAttempt,
   findErroredAttemptForBuildScript,
   markStaleQueuedAttemptsAsInterrupted,
+  getOutageTries,
   update,
   listByApp,
   getById,
@@ -107,6 +108,12 @@ describe('findQueuedOrErroredSimilarAttempt', () => {
     assert.equal(findQueuedOrErroredSimilarAttempt(baseRow()), undefined);
   });
 
+  test('a release build that hit an outage is retried', () => {
+    insert(baseRow({ endResult: 'outage' }));
+    assert.equal(findQueuedOrErroredSimilarAttempt(baseRow()), undefined);
+    assert.equal(findErroredAttemptForBuildScript(baseRow()), undefined);
+  });
+
   test('requires every key field to match', () => {
     insert(baseRow({ arch: 'arm64' }));
     assert.equal(findQueuedOrErroredSimilarAttempt(baseRow({ arch: 'x86_64' })), undefined);
@@ -151,6 +158,53 @@ describe('findErroredAttemptForBuildScript', () => {
     assert.equal(findErroredAttemptForBuildScript(baseRow({ buildScriptEventId: 'bs-1', platform: 'android' })), undefined);
     assert.equal(findErroredAttemptForBuildScript(baseRow({ buildScriptEventId: 'bs-1', arch: 'arm64' })), undefined);
     assert.equal(findErroredAttemptForBuildScript(baseRow({ buildScriptEventId: 'bs-1', type: 'debug' })), undefined);
+  });
+});
+
+describe('getOutageTries', () => {
+  const ASSET = 'e'.repeat(64);
+  const outageRow = (overrides = {}) => baseRow({ assetKey: ASSET, endResult: 'outage', ...overrides });
+
+  test('no run yet: no tries and no time', () => {
+    assert.deepEqual(getOutageTries(outageRow()), { tries: 0, lastOutageAt: null });
+  });
+
+  test('counts the outage runs in a row and gives the end of the last one', () => {
+    insert(outageRow());
+    const second = insert(outageRow());
+    initDb().prepare("UPDATE verifications SET updatedAt = '2026-12-02 06:30:00' WHERE id = ?").run(second);
+    assert.deepEqual(getOutageTries(outageRow()), { tries: 2, lastOutageAt: Date.parse('2026-12-02T06:30:00Z') });
+  });
+
+  test('the run being queued and a run interrupted by a restart neither count nor break the row', () => {
+    insert(outageRow());
+    insert(outageRow({ endResult: 'interrupted' }));
+    insert(outageRow({ endResult: 'queued' }));
+    assert.equal(getOutageTries(outageRow()).tries, 1);
+  });
+
+  test('any other result in between starts the count again', () => {
+    insert(outageRow());
+    insert(outageRow());
+    insert(outageRow({ endResult: 'not_reproducible' }));
+    assert.deepEqual(getOutageTries(outageRow()), { tries: 0, lastOutageAt: null });
+    insert(outageRow());
+    assert.equal(getOutageTries(outageRow()).tries, 1);
+  });
+
+  test('another script, file set, architecture or app has its own count', () => {
+    insert(outageRow());
+    for (const other of [{ buildScriptEventId: 'script-2' }, { assetKey: 'f'.repeat(64) }, { arch: 'arm64' }, { appId: 'org.other' }]) {
+      assert.equal(getOutageTries(outageRow(other)).tries, 0, JSON.stringify(other));
+    }
+    // The same script reached through another verification is the same build.
+    assert.equal(getOutageTries(outageRow({ verificationId: 'verif-2' })).tries, 1);
+  });
+
+  test('release builds are counted per version', () => {
+    insert(baseRow({ endResult: 'outage' }));
+    assert.equal(getOutageTries(baseRow()).tries, 1);
+    assert.equal(getOutageTries(baseRow({ version: '1.0.1' })).tries, 0);
   });
 });
 

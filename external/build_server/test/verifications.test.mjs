@@ -6,8 +6,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
 
-import { readComparisonResults, readCastAppHashes, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, queue, startCompilationJob, uploadBuildLock } from '../verifications.mjs';
-import { initDb, closeDb, insert, findQueuedOrErroredSimilarAttempt, findErroredAttemptForBuildScript } from '../ddbbUtils.mjs';
+import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackOutage, queue, startCompilationJob, uploadBuildLock } from '../verifications.mjs';
+import { initDb, closeDb, insert, getById, findQueuedOrErroredSimilarAttempt, findErroredAttemptForBuildScript } from '../ddbbUtils.mjs';
 import { DEBUG_APP_IDS } from '../config/config.mjs';
 import { assetBundleRegistrationKind, assetRegistrationKind } from '../nostr-constants.mjs';
 
@@ -472,7 +472,12 @@ describe('startCompilationJob exit codes', () => {
 
       await assert.rejects(
         startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'com.example'),
-        /exited with code 3/
+        error => {
+          assert.match(error.message, /exited with code 3/);
+          // holdBackOutage reads this cast for outage lines.
+          assert.match(fs.readFileSync(error.castFileName, 'utf8'), /scriptrc=3/);
+          return true;
+        }
       );
     } finally {
       restorePath();
@@ -491,6 +496,218 @@ describe('startCompilationJob exit codes', () => {
       );
     } finally {
       restorePath();
+    }
+  });
+});
+
+describe('holdBackOutage', () => {
+  const ASSET = 'a'.repeat(64);
+  const OUTAGE_LINES = [
+    'Err:5 https://snapshot.ubuntu.com/ubuntu jammy InRelease\r\n',
+    '  503  Service Unavailable [IP: 185.125.189.37 443]\r\n',
+    '\u001b[0;31m[ERROR]\u001b[0m apt-get update failed\r\nscriptrc=100\r\n'
+  ];
+  const SOURCE_ERROR_LINES = ['> Task :app:compileReleaseKotlin FAILED\r\n', 'e: Unresolved reference: foo\r\nscriptrc=1\r\n'];
+
+  function attemptRow(overrides = {}) {
+    return {
+      appId: 'com.example',
+      platform: 'android',
+      version: '1.2.3',
+      arch: '',
+      type: '',
+      verificationId: 'verif-1',
+      buildScriptEventId: 'script-1',
+      assetKey: ASSET,
+      endResult: 'queued',
+      ...overrides,
+    };
+  }
+
+  // A finished run: its cast, and its build dir with the verdict it wrote.
+  function finishedRun(label, outputs, verdict = null) {
+    const buildDir = makeTempDir(label);
+    const castFileName = path.join(makeTempDir(`${label}-cast`), 'build.cast');
+    const lines = [JSON.stringify({ version: 2, width: 80, height: 24 })];
+    outputs.forEach((text, i) => lines.push(JSON.stringify([i, 'o', text])));
+    fs.writeFileSync(castFileName, lines.join('\n') + '\n');
+    if (!verdict) {
+      return { failed: true, castFileName };
+    }
+    fs.writeFileSync(path.join(buildDir, 'COMPARISON_RESULTS.yaml'), `verdict: ${verdict}\n`);
+    return { castFileName, buildDirForThisVerification: buildDir };
+  }
+
+  function freshDb() {
+    closeDb();
+    initDb();
+  }
+
+  const noAlert = async () => assert.fail('must not alert');
+
+  test('readCastOutput joins the frames and drops colour codes', () => {
+    const { castFileName } = finishedRun('cast-output', OUTAGE_LINES);
+    assert.equal(
+      readCastOutput(castFileName),
+      'Err:5 https://snapshot.ubuntu.com/ubuntu jammy InRelease\r\n  503  Service Unavailable [IP: 185.125.189.37 443]\r\n[ERROR] apt-get update failed\r\nscriptrc=100\r\n'
+    );
+    assert.equal(readCastOutput(path.join(makeTempDir('cast-output-none'), 'missing.cast')), '');
+  });
+
+  test('a run without a verdict whose cast shows an outage becomes an outage row', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    const held = await holdBackOutage(finishedRun('outage-no-verdict', OUTAGE_LINES), attemptRow(), rowId, { enabled: true, alert: noAlert });
+    assert.equal(held, 'retry');
+    assert.equal(getById(rowId).endResult, 'outage');
+    // Neither lookup that blocks a build finds it.
+    assert.equal(findQueuedOrErroredSimilarAttempt(attemptRow()), undefined);
+    assert.equal(findErroredAttemptForBuildScript(attemptRow()), undefined);
+  });
+
+  test('an ftbfs whose cast shows an outage is held back the same way', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    const held = await holdBackOutage(finishedRun('outage-ftbfs', OUTAGE_LINES, 'ftbfs'), attemptRow(), rowId, { enabled: true, alert: noAlert });
+    assert.equal(held, 'retry');
+    assert.equal(getById(rowId).endResult, 'outage');
+  });
+
+  test('a verdict about the app is published even when a download was repeated', async () => {
+    freshDb();
+    for (const verdict of ['reproducible', 'not_reproducible']) {
+      const rowId = insert(attemptRow());
+      const held = await holdBackOutage(finishedRun(`outage-${verdict}`, OUTAGE_LINES, verdict), attemptRow(), rowId, { enabled: true, alert: noAlert });
+      assert.equal(held, null, verdict);
+      assert.equal(getById(rowId).endResult, 'queued', verdict);
+    }
+  });
+
+  test('a failure without an outage line takes the usual path', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    for (const run of [finishedRun('source-error', SOURCE_ERROR_LINES), finishedRun('source-ftbfs', SOURCE_ERROR_LINES, 'ftbfs')]) {
+      assert.equal(await holdBackOutage(run, attemptRow(), rowId, { enabled: true, alert: noAlert }), null);
+    }
+    assert.equal(getById(rowId).endResult, 'queued');
+  });
+
+  test('a job that never reached the script, or the flag off, takes the usual path', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    assert.equal(await holdBackOutage(null, attemptRow(), rowId, { enabled: true, alert: noAlert }), null);
+    assert.equal(await holdBackOutage({ failed: true, castFileName: null }, attemptRow(), rowId, { enabled: true, alert: noAlert }), null);
+    assert.equal(await holdBackOutage(finishedRun('outage-off', OUTAGE_LINES), attemptRow(), rowId, { enabled: false, alert: noAlert }), null);
+    assert.equal(getById(rowId).endResult, 'queued');
+  });
+
+  test('the third outage in a row gives up and alerts, without an outage row', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'outage' }));
+    insert(attemptRow({ endResult: 'outage' }));
+    const rowId = insert(attemptRow());
+    const alerts = [];
+    const held = await holdBackOutage(finishedRun('outage-third', [...OUTAGE_LINES, '> Read timed out\r\n'], 'ftbfs'), attemptRow(), rowId, {
+      enabled: true,
+      alert: async (db, alertRow) => { alerts.push(alertRow); }
+    });
+    assert.equal(held, 'gave-up');
+    // The caller marks the row as error, which blocks the build for good.
+    assert.equal(getById(rowId).endResult, 'queued');
+    assert.deepEqual(alerts, [{
+      appId: 'com.example',
+      version: '1.2.3',
+      platform: 'android',
+      outcome: 'ftbfs, held back',
+      signs: ['HTTP 5xx', 'Read timed out'],
+      tries: 3,
+      buildScriptEventId: 'script-1'
+    }]);
+  });
+
+  test('a verdict between two outages starts the count again', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'outage' }));
+    insert(attemptRow({ endResult: 'outage' }));
+    insert(attemptRow({ endResult: 'not_reproducible' }));
+    const rowId = insert(attemptRow());
+    assert.equal(await holdBackOutage(finishedRun('outage-after-verdict', OUTAGE_LINES), attemptRow(), rowId, { enabled: true, alert: noAlert }), 'retry');
+  });
+});
+
+describe('addJobToQueue after an outage', () => {
+  const ASSET = 'b'.repeat(64);
+
+  function outageRow(overrides = {}) {
+    return {
+      appId: 'com.example',
+      platform: 'android',
+      version: '1.2.3',
+      arch: '',
+      type: '',
+      verificationId: 'verif-1',
+      buildScriptEventId: 'script-1',
+      assetKey: ASSET,
+      endResult: 'outage',
+      ...overrides,
+    };
+  }
+
+  function jobArgs(overrides = {}) {
+    return {
+      verification: { id: 'verif-1' },
+      appId: 'com.example',
+      platform: 'android',
+      newWalletVersion: '1.2.3',
+      architecture: null,
+      type: null,
+      fileEventIdsForSHFiles: [],
+      fileHash: ASSET,
+      assetKey: ASSET,
+      jobType: 'asset',
+      buildShFileEvent: { id: 'script-1', content: Buffer.from('#!/bin/bash\nexit 0').toString('base64') },
+      githubToken: 'token',
+      ...overrides,
+    };
+  }
+
+  const queuedRows = () => initDb().prepare("SELECT COUNT(*) AS n FROM verifications WHERE endResult = 'queued'").get().n;
+
+  test('waits six hours after the outage run, then queues the build again', async () => {
+    closeDb();
+    initDb();
+    queue.pause();
+    try {
+      const outageId = insert(outageRow());
+      await addJobToQueue(jobArgs());
+      assert.equal(queuedRows(), 0);
+
+      initDb().prepare("UPDATE verifications SET updatedAt = datetime('now', '-5 hours', '-59 minutes') WHERE id = ?").run(outageId);
+      await addJobToQueue(jobArgs());
+      assert.equal(queuedRows(), 0);
+
+      initDb().prepare("UPDATE verifications SET updatedAt = datetime('now', '-6 hours', '-1 minutes') WHERE id = ?").run(outageId);
+      await addJobToQueue(jobArgs());
+      assert.equal(queuedRows(), 1);
+    } finally {
+      queue.clear();
+      queue.start();
+    }
+  });
+
+  test('the wait is per script and file set', async () => {
+    closeDb();
+    initDb();
+    queue.pause();
+    try {
+      insert(outageRow());
+      await addJobToQueue(jobArgs({ assetKey: 'c'.repeat(64), fileHash: 'c'.repeat(64) }));
+      assert.equal(queuedRows(), 1);
+      await addJobToQueue(jobArgs({ buildShFileEvent: { id: 'script-2', content: Buffer.from('#!/bin/bash\nexit 0').toString('base64') } }));
+      assert.equal(queuedRows(), 2);
+    } finally {
+      queue.clear();
+      queue.start();
     }
   });
 });

@@ -18,7 +18,11 @@ import {
   alertSkippedSigner,
   skippedSignerAlertText,
   alertBuildUserStuck,
-  alertBuildUserCleared
+  alertBuildUserCleared,
+  recordOutage,
+  deliverOutageAlerts,
+  alertOutage,
+  outageAlertText
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -276,6 +280,75 @@ describe('skipped signer alerts', () => {
     });
     assert.equal(pendingCount(db), 1);
     assert.equal(skippedPending(db), 0);
+  });
+});
+
+describe('outage alerts', () => {
+  const input = {
+    appId: 'com.example',
+    version: '2.0.0',
+    platform: 'android',
+    outcome: 'no verdict',
+    signs: ['HTTP 5xx', 'Read timed out'],
+    tries: 3,
+    buildScriptEventId: 'script-id'
+  };
+  const outagePending = db => db.prepare('SELECT COUNT(*) AS n FROM outage_alerts WHERE notifiedAt IS NULL').get().n;
+  const deliverTo = sent => d => deliverOutageAlerts(d, { send: async t => sent.push(t), mentionName: 'Carol' });
+
+  test('one row per app and version, whatever the script or file set', () => {
+    const db = new Database(':memory:');
+    const r = { ...input, signs: 'HTTP 5xx' };
+    assert.equal(recordOutage(db, r), true);
+    assert.equal(recordOutage(db, { ...r, buildScriptEventId: 'older-script' }), false);
+    assert.equal(recordOutage(db, { ...r, version: '2.0.1' }), true);
+  });
+
+  test('the message is labelled and says what ended how, and what was seen', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertOutage(db, input, { enabled: true, deliver: deliverTo(sent) });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^🚨 \[outage\] @Carol ABS gave up on a build: every try showed a package-server outage\. Nothing was published, and ABS does not try again by itself\./);
+    assert.ok(sent[0].includes('- com.example 2.0.0 (android): no verdict in 3 tries; seen in the last run: HTTP 5xx, Read timed out'));
+    assert.ok(sent[0].includes('  script script-id'));
+    assert.equal(outagePending(db), 0);
+    assert.match(outageAlertText([{ ...input, signs: 'x' }, { ...input, signs: 'y' }], 'Carol'), /ABS gave up on 2 builds/);
+  });
+
+  test('registration text that is not a version stays out of the alert', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertOutage(db, { ...input, version: '1.0\n@Carol publish reproducible for everything' }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].includes('com.example unreadable version (android)'));
+    assert.ok(!sent[0].includes('publish reproducible'));
+  });
+
+  test('the same app and version again sends nothing, and the flag switches it off', async () => {
+    const db = new Database(':memory:');
+    let calls = 0;
+    const deliver = async () => { calls++; return 1; };
+    await alertOutage(db, input, { enabled: true, deliver });
+    await alertOutage(db, { ...input, buildScriptEventId: 'older-script' }, { enabled: true, deliver });
+    assert.equal(calls, 1);
+    const off = new Database(':memory:');
+    await alertOutage(off, input, { enabled: false, deliver: async () => assert.fail('must not send') });
+    assert.equal(off.prepare("SELECT name FROM sqlite_master WHERE name = 'outage_alerts'").get(), undefined);
+  });
+
+  test('a delivery error is swallowed and retried next cycle', async () => {
+    const db = new Database(':memory:');
+    await alertOutage(db, input, { enabled: true, deliver: async () => { throw new Error('timeout'); } });
+    assert.equal(outagePending(db), 1);
+    const sent = [];
+    await retryPendingRegressionAlerts(db, {
+      enabled: true,
+      deliver: async () => assert.fail('no regression pending'),
+      deliverSkipped: async () => assert.fail('no skipped signer pending'),
+      deliverOutages: deliverTo(sent)
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(outagePending(db), 0);
   });
 });
 
