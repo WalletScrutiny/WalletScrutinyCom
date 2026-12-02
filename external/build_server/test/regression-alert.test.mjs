@@ -260,6 +260,18 @@ describe('ensureAlertProfile', () => {
   });
 });
 
+test('a mistyped nsec never appears in an error, for alerts and the profile', async () => {
+  const nsec = nip19.nsecEncode(generateSecretKey());
+  const typo = nsec.slice(0, 20) + (nsec[20] === 'q' ? 'p' : 'q') + nsec.slice(21);
+  const fetchImpl = async () => assert.fail('nothing is sent with a bad key');
+  for (const run of [() => postToBuzz('x', { secret: typo, fetchImpl }), () => ensureAlertProfile({ secret: typo, fetchImpl })]) {
+    await assert.rejects(run, error => {
+      assert.equal(error.message, 'alert key is not a valid nsec');
+      return true;
+    });
+  }
+});
+
 describe('publishAlertProfile', () => {
   test('returns the outcome, swallows errors, and does nothing with the flag off', async () => {
     assert.equal(await publishAlertProfile({ enabled: true, ensure: async () => 'published' }), 'published');

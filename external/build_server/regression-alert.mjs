@@ -208,7 +208,15 @@ export function outageAlertText(rows, mentionName) {
 
 function secretKeyBytes(secret, nip19) {
   const s = secret.trim();
-  if (s.startsWith('nsec1')) return nip19.decode(s).data;
+  if (s.startsWith('nsec1')) {
+    // nostr-tools puts the string in its error ("Invalid checksum in nsec1…"):
+    // a mistyped key must never reach a log line.
+    try {
+      return nip19.decode(s).data;
+    } catch {
+      throw new Error('alert key is not a valid nsec');
+    }
+  }
   if (/^[0-9a-f]{64}$/i.test(s)) return Uint8Array.from(Buffer.from(s, 'hex'));
   throw new Error('alert key is neither nsec nor 64-char hex');
 }
