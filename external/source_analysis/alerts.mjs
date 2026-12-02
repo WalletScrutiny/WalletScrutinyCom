@@ -83,6 +83,25 @@ export function recordMalwareAlerts(db, appId, version, findings = []) {
   return fresh;
 }
 
+/**
+ * The secret key bytes of the alert key (nsec or 64-char hex). nostr-tools
+ * puts the string it cannot decode in its error ("Invalid checksum in
+ * nsec1…"), and a failed delivery is logged, so a mistyped key gets a fixed
+ * message instead: it must never reach a log line (#1038).
+ */
+export function alertSecretKey(secret, nip19) {
+  const s = secret.trim();
+  if (s.startsWith('nsec1')) {
+    try {
+      return nip19.decode(s).data;
+    } catch {
+      throw new Error('alert key is not a valid nsec');
+    }
+  }
+  if (/^[0-9a-f]{64}$/i.test(s)) return Uint8Array.from(Buffer.from(s, 'hex'));
+  throw new Error('alert key is neither nsec nor 64-char hex');
+}
+
 /** The channels configured in `env`, as functions taking an alert. */
 export function alertChannels(env = process.env, { fetchImpl = globalThis.fetch } = {}) {
   const channels = [];
@@ -106,7 +125,7 @@ export function alertChannels(env = process.env, { fetchImpl = globalThis.fetch 
       name: 'nostr',
       async send(a) {
         const { nip19, nip17, SimplePool } = await import('nostr-tools');
-        const sk = nip19.decode(nsec).data;
+        const sk = alertSecretKey(nsec, nip19);
         const relays = (env.ALERT_NOSTR_RELAYS || DEFAULT_ALERT_RELAYS.join(',')).split(',').map(s => s.trim()).filter(Boolean);
         const pool = new SimplePool();
         try {
