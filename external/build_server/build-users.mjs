@@ -177,8 +177,9 @@ export async function resetBuildUser(user, { runCommand = run, uid = null, repor
  *
  * A user that ran since its last successful reset is dirty, and the other
  * user's builds wait until a reset clears it. A failed reset leaves it dirty
- * and is retried every retryMs while that user has no build running, so the
- * other user keeps waiting rather than running next to its leftovers. While a
+ * and is retried every retryMs, and until a reset succeeds no build of either
+ * user starts: the other user would run next to its leftovers, and the user
+ * itself next to a reset step that outlasted its time limit. While a
  * build of the other user waits, no build of the running user queued after it
  * starts, so neither user can starve the other.
  *
@@ -229,7 +230,10 @@ export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 *
     });
   };
   const canStart = (user, usersAhead) => {
-    if (resets.has(user)) return false;
+    // Nor while its last reset failed: the time limit kills only sudo, so the
+    // step itself may still run as the user (or wait in systemd) and would
+    // hit the new build: podman rm -fa, the restart of its user systemd.
+    if (resets.has(user) || count(failures, user) > 0) return false;
     for (const other of new Set([...running.keys(), ...dirty, ...resets.keys()])) {
       if (other === user) continue;
       if (count(running, other) > 0 || dirty.has(other) || resets.has(other)) return false;

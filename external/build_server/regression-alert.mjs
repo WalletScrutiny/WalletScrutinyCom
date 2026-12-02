@@ -17,7 +17,7 @@
 // `skipped_signer_alerts` and listed in its own message. The first line of each
 // message says which kind it is: [regression] or [skipped signer].
 //
-// A build user that cannot be cleared holds every build of the other user, so
+// A build user that cannot be cleared holds every build of both build users, so
 // build-users.mjs alerts that too: [build user stuck], and a follow-up once it
 // is cleared again. These are not stored: ABS clears both users at start.
 //
@@ -253,7 +253,7 @@ async function deliverSkippedWithConfiguredKey(db) {
 
 /**
  * Tell Carol that a build user could not be cleared alertAfter times in a row,
- * so builds of the other user wait until it is (see createBuildUserGate).
+ * so builds of both build users wait until it is (see createBuildUserGate).
  * reason is fixed text from resetBuildUser, never command output. Resolves to
  * whether the message went out; never throws.
  */
@@ -263,7 +263,7 @@ export async function alertBuildUserStuck(user, { failures, reason, retryMs }, {
     await send([
       `🚨 [build user stuck] @${mentionName} ABS could not clear ${user} ${failures} times in a row; the last time ${reason}.`,
       '',
-      `Builds of the other build user wait until ${user} is cleared. ABS retries every ${Math.round(retryMs / 60000)} minutes; the ABS log has the command output.`
+      `Builds of both build users wait until ${user} is cleared. ABS retries every ${Math.round(retryMs / 60000)} minutes; the ABS log has the command output.`
     ].join('\n'));
     appLog.info(`[BUILD_USER_ALERT] ${user}: stuck alert sent to Buzz`);
     return true;

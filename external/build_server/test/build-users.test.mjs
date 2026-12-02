@@ -208,6 +208,18 @@ describe('createBuildUserGate', () => {
     assert.equal(gate.tryClaim('abs-token'), true);
   });
 
+  test('a failed reset keeps the user itself out until a retry succeeds', async () => {
+    let resetOk = false;
+    const gate = createBuildUserGate({ retryMs: 30, reset: async () => resetOk });
+    assert.equal(gate.tryClaim('abs-token'), true);
+    assert.equal(await gate.release('abs-token'), false);
+    assert.equal(gate.tryClaim('abs-token'), false, 'a token build started next to a reset step that may still run');
+    resetOk = true;
+    await tick();
+    await tick();
+    assert.equal(gate.tryClaim('abs-token'), true);
+  });
+
   test('a build of the same user waits for its reset that is still running', async () => {
     let finishReset;
     const gate = createBuildUserGate({ reset: () => new Promise(resolve => { finishReset = resolve; }) });
