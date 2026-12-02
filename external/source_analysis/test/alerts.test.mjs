@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSecretKey, getPublicKey, nip19, nip17 } from 'nostr-tools';
 import { initDatabase } from '../ddbbUtils.mjs';
-import { recordMalwareAlerts, deliverAlerts, alertChannels, alertText, alertSecretKey } from '../alerts.mjs';
+import { createServer } from 'node:net';
+import { recordMalwareAlerts, deliverAlerts, alertChannels, alertText, alertSecretKey, relayAccepted } from '../alerts.mjs';
 
 const quiet = { warn: () => {}, log: () => {} };
 const mal = { id: 'MAL-2025-21003', severity: 'malicious', ecosystem: 'npm', name: 'fs', version: '0.0.2', summary: 'Malicious code in fs (npm)', scope: 'build', dependants: ['@starcoin/starcoin'], aliases: [] };
@@ -70,5 +71,25 @@ describe('alerts', () => {
     const sk = generateSecretKey();
     assert.deepEqual(alertSecretKey(nip19.nsecEncode(sk), nip19), sk);
     assert.deepEqual(alertSecretKey(Buffer.from(sk).toString('hex'), nip19), sk);
+  });
+  test('with every relay unreachable the alert stays pending and is retried (#1039)', async () => {
+    // a port nothing listens on: the connection is refused at once
+    const srv = createServer().listen(0, '127.0.0.1');
+    await new Promise(r => srv.once('listening', r));
+    const { port } = srv.address();
+    await new Promise(r => srv.close(r));
+    const dir = mkdtempSync(join(tmpdir(), 'alerts-test-'));
+    const keyFile = join(dir, 'source-analysis-alert-nsec');
+    writeFileSync(keyFile, nip19.nsecEncode(generateSecretKey()) + '\n');
+    const channels = alertChannels({ ALERT_NOSTR_NSEC_FILE: keyFile, ALERT_NOSTR_TO: nip19.npubEncode(getPublicKey(generateSecretKey())), ALERT_NOSTR_RELAYS: `ws://127.0.0.1:${port}/,ws://127.0.0.1:${port}/other` });
+    rmSync(dir, { recursive: true });
+    const db = initDatabase(':memory:');
+    recordMalwareAlerts(db, 'w.one', 'v1', [mal]);
+    assert.deepEqual(await deliverAlerts(db, { channels, log: quiet }), { sent: 0, failed: 1, pending: 1, channels: ['nostr'] });
+    assert.equal(db.prepare('SELECT notified_at FROM alerts').get().notified_at, null, 'not marked sent');
+    assert.equal((await deliverAlerts(db, { channels, log: quiet })).pending, 1, 'tried again next time');
+    // what pool.publish settles to: a relay's OK reason counts, a connection failure does not
+    assert.equal(relayAccepted([{ status: 'fulfilled', value: 'connection failure: Error: refused' }, { status: 'rejected', reason: 'blocked' }]), false);
+    assert.equal(relayAccepted([{ status: 'fulfilled', value: 'connection failure: x' }, { status: 'fulfilled', value: '' }]), true);
   });
 });

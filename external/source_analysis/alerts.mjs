@@ -102,6 +102,16 @@ export function alertSecretKey(secret, nip19) {
   throw new Error('alert key is neither nsec nor 64-char hex');
 }
 
+/**
+ * Whether any relay took the message, from the settled `pool.publish`
+ * promises. nostr-tools resolves, not rejects, the publish to a relay it
+ * cannot connect to ("connection failure: …"), so a fulfilled publish alone
+ * would mark an alert sent that reached no relay (#1039).
+ */
+export function relayAccepted(results) {
+  return results.some(r => r.status === 'fulfilled' && !String(r.value).startsWith('connection failure'));
+}
+
 /** The channels configured in `env`, as functions taking an alert. */
 export function alertChannels(env = process.env, { fetchImpl = globalThis.fetch } = {}) {
   const channels = [];
@@ -133,7 +143,7 @@ export function alertChannels(env = process.env, { fetchImpl = globalThis.fetch 
             const recipient = { publicKey: nip19.decode(npub).data, relayUrl: relays[0] };
             const wrap = nip17.wrapEvent(sk, recipient, alertText(a));
             const results = await Promise.allSettled(pool.publish(relays, wrap));
-            if (!results.some(r => r.status === 'fulfilled')) throw new Error(`nostr: no relay accepted the message to ${npub}`);
+            if (!relayAccepted(results)) throw new Error(`nostr: no relay accepted the message to ${npub}`);
           }
         } finally {
           pool.close(relays);
