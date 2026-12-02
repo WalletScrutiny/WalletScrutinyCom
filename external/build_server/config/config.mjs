@@ -148,6 +148,11 @@ export const BUILD_DIR_PREFIX = isDebugEnv() ? BUILD_DIR_DEBUG : BUILD_DIR;
 export const FEATURE_BUILD_USERS = true;
 export const BUILD_USER = 'abs-runner';
 export const TOKEN_BUILD_USER = 'abs-token';
+// A reset step that runs longer is killed and the reset counts as failed.
+export const BUILD_USER_RESET_STEP_TIMEOUT_MINUTES = 10;
+// Failed resets in a row before ABS alerts in Buzz that a build user is stuck:
+// until it is cleared, builds of the other user wait (Danny, 2026-12-02).
+export const BUILD_USER_STUCK_ALERT_AFTER = 3;
 // Not in tests either, which run without the users; they pass a user explicitly.
 export const runsAsBuildUsers = () => FEATURE_BUILD_USERS && !isDebugEnv() && process.env.BUILD_SERVER_TEST !== '1';
 // Apps whose builds already run as a build user. Every other app still runs as

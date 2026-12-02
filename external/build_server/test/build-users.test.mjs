@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForUser, resetBuildUser } from '../build-users.mjs';
+import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForUser, resetBuildUser, run } from '../build-users.mjs';
 import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS, ABS_USER_TOKEN_APP_IDS } from '../config/config.mjs';
 import { createVerificationQueue, startCompilationJob, readComparisonResults } from '../verifications.mjs';
 
@@ -365,6 +365,93 @@ describe('build user reset', () => {
     });
     assert.equal(ok, false);
     assert.equal(seen.length, 3);
+  });
+
+  test('reports the failed step in fixed words, never the command output', async () => {
+    const reasons = [];
+    const report = text => reasons.push(text);
+    await resetBuildUser('abs-token', {
+      uid: '116',
+      report,
+      runCommand: async (args) => (args.includes('/usr/bin/systemctl') ? { code: 1, output: 'planted words' } : { code: 0, output: '' }),
+    });
+    await resetBuildUser('abs-runner', {
+      uid: '115',
+      report,
+      runCommand: async (args) => (args.some(a => a.includes('chmod 700 ~')) ? { code: null, timedOut: true, output: 'timed out after 600s' } : { code: 0, output: '' }),
+    });
+    assert.deepEqual(reasons, ['"restart its user systemd" failed with code 1', '"delete its units and jobs" timed out']);
+  });
+
+  test('a step that hangs is killed after its time limit', async () => {
+    const started = Date.now();
+    const result = await run(['sleep', '30'], { timeoutMs: 200 });
+    assert.equal(result.timedOut, true);
+    assert.equal(result.code, null);
+    assert.ok(Date.now() - started < 5000, 'the hung step was not cut off');
+    assert.deepEqual(await run(['sh', '-c', 'echo done']), { code: 0, output: 'done' });
+  });
+});
+
+describe('stuck build user alert', () => {
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const waitFor = async (check) => {
+    for (let i = 0; i < 100 && !check(); i += 1) await tick();
+  };
+
+  test('alerts once after three failed resets in a row, then once when cleared', async () => {
+    let resetOk = false;
+    let resets = 0;
+    const events = [];
+    const gate = createBuildUserGate({
+      retryMs: 10,
+      reset: async (user, { report }) => { resets += 1; if (!resetOk) report('"restart its user systemd" failed with code 1'); return resetOk; },
+      onStuck: async (user, { failures, reason }) => { events.push(`stuck ${user} ${failures} ${reason}`); return true; },
+      onCleared: async user => { events.push(`cleared ${user}`); return true; },
+    });
+    await gate.resetIfIdle('abs-token');
+    await tick();
+    assert.equal(gate.tryClaim('abs-runner'), false);
+    await waitFor(() => resets >= 6);
+    assert.deepEqual(events, ['stuck abs-token 3 "restart its user systemd" failed with code 1']);
+    resetOk = true;
+    await waitFor(() => events.length === 2);
+    assert.deepEqual(events.slice(1), ['cleared abs-token']);
+    assert.equal(gate.tryClaim('abs-runner'), true);
+  });
+
+  test('stays quiet for fewer failures, and says nothing on clearing then', async () => {
+    let resetOk = false;
+    let resets = 0;
+    const events = [];
+    const gate = createBuildUserGate({
+      retryMs: 10,
+      reset: async () => { resets += 1; return resetOk || resets >= 2; },
+      onStuck: async user => { events.push(`stuck ${user}`); return true; },
+      onCleared: async user => { events.push(`cleared ${user}`); return true; },
+    });
+    await gate.resetIfIdle('abs-runner');
+    await waitFor(() => resets >= 2);
+    await tick();
+    assert.equal(gate.tryClaim('abs-token'), true);
+    assert.deepEqual(events, []);
+  });
+
+  test('a stuck alert that did not go out is sent with the next failed reset', async () => {
+    let attempts = 0;
+    let resets = 0;
+    const gate = createBuildUserGate({
+      retryMs: 10,
+      // Succeeds at the 7th try, which ends the retries.
+      reset: async () => { resets += 1; return resets >= 7; },
+      onStuck: async (user, { failures }) => { attempts += 1; return failures >= 4; },
+      onCleared: async () => true,
+    });
+    await gate.resetIfIdle('abs-token');
+    await waitFor(() => resets >= 7);
+    await tick();
+    // Failures 3 (not sent) and 4 (sent), then nothing more for 5 and 6.
+    assert.equal(attempts, 2);
   });
 });
 
