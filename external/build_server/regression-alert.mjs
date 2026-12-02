@@ -21,6 +21,10 @@
 // build-users.mjs alerts that too: [build user stuck], and a follow-up once it
 // is cleared again. These are not stored: ABS clears both users at start.
 //
+// A build ABS gave up on after a package-server outage in every try (see
+// outage-retry.mjs) has no verdict and is not tried again, so it is alerted
+// too: [outage], once per (app, version) in `outage_alerts`.
+//
 // Only while FEATURE_REGRESSION_ALERTS is true. The message is signed with the
 // WalletScrutiny Notification account, loaded like source_analysis/alerts.mjs:
 // ALERT_NOSTR_NSEC_FILE (LoadCredentialEncrypted=source-analysis-alert-nsec).
@@ -154,6 +158,50 @@ export function skippedSignerAlertText(rows, mentionName) {
   return lines.join('\n');
 }
 
+export function ensureOutageAlertsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS outage_alerts (
+      appId TEXT NOT NULL,
+      version TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      signs TEXT NOT NULL,
+      tries INTEGER NOT NULL,
+      buildScriptEventId TEXT,
+      createdAt TEXT DEFAULT (datetime('now')),
+      notifiedAt TEXT,
+      PRIMARY KEY (appId, version)
+    );
+  `);
+}
+
+/**
+ * Record one build given up after outages. Later architectures, file sets or
+ * scripts of the same app and version are ignored. Returns true when the row
+ * is new.
+ */
+export function recordOutage(db, row) {
+  ensureOutageAlertsTable(db);
+  const result = db.prepare(`
+    INSERT OR IGNORE INTO outage_alerts
+      (appId, version, platform, outcome, signs, tries, buildScriptEventId)
+    VALUES (@appId, @version, @platform, @outcome, @signs, @tries, @buildScriptEventId)
+  `).run({ buildScriptEventId: null, ...row });
+  return result.changes > 0;
+}
+
+export function outageAlertText(rows, mentionName) {
+  const lines = [
+    `🚨 [outage] @${mentionName} ABS gave up on ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: every try showed a package-server outage. Nothing was published, and ABS does not try again by itself.`,
+    ''
+  ];
+  for (const r of rows) {
+    lines.push(`- ${r.appId} ${r.version} (${r.platform}): ${r.outcome} in ${r.tries} tries; seen in the last run: ${r.signs}`);
+    lines.push(`  script ${r.buildScriptEventId ?? 'unknown'}`);
+  }
+  return lines.join('\n');
+}
+
 function secretKeyBytes(secret, nip19) {
   const s = secret.trim();
   if (s.startsWith('nsec1')) return nip19.decode(s).data;
@@ -233,6 +281,20 @@ export async function deliverSkippedSignerAlerts(db, { send, mentionName = REGRE
   return pending.length;
 }
 
+/**
+ * Send one message listing every given-up build not delivered yet, and mark
+ * them delivered when the relay accepts it. Returns the number of rows sent.
+ */
+export async function deliverOutageAlerts(db, { send, mentionName = REGRESSION_ALERT_MENTION.name } = {}) {
+  ensureOutageAlertsTable(db);
+  const pending = db.prepare(`SELECT * FROM outage_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, appId`).all();
+  if (!pending.length) return 0;
+  await send(outageAlertText(pending, mentionName));
+  const mark = db.prepare(`UPDATE outage_alerts SET notifiedAt = datetime('now') WHERE appId = ? AND version = ?`);
+  for (const r of pending) mark.run(r.appId, r.version);
+  return pending.length;
+}
+
 function loadAlertSecret() {
   return loadSecret({ name: 'ALERT_NOSTR_NSEC', fileEnv: 'ALERT_NOSTR_NSEC_FILE', argName: 'alertNostrNsec' });
 }
@@ -249,6 +311,11 @@ async function deliverWithConfiguredKey(db) {
 async function deliverSkippedWithConfiguredKey(db) {
   const secret = loadAlertSecret();
   return deliverSkippedSignerAlerts(db, { send: content => postToBuzz(content, { secret }) });
+}
+
+async function deliverOutagesWithConfiguredKey(db) {
+  const secret = loadAlertSecret();
+  return deliverOutageAlerts(db, { send: content => postToBuzz(content, { secret }) });
 }
 
 /**
@@ -347,10 +414,38 @@ export async function alertSkippedSigner(db, { appId, version, platform, signer,
 }
 
 /**
+ * Hook for a build ABS gave up on because every try showed a package-server
+ * outage. `outcome` says how the runs ended ('no verdict' or 'ftbfs, held
+ * back') and `signs` lists the labels of OUTAGE_PATTERNS seen in the last
+ * run: fixed text, since the cast itself is written by the build. The version
+ * comes from the asset registration and is filtered as for skipped signers.
+ * Never throws.
+ */
+export async function alertOutage(db, { appId, version, platform, outcome, signs, tries, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverOutagesWithConfiguredKey } = {}) {
+  if (!enabled) return;
+  try {
+    const fresh = recordOutage(db, {
+      appId,
+      version: PLAIN_VERSION.test(version ?? '') ? version : 'unreadable version',
+      platform,
+      outcome,
+      signs: signs.join(', '),
+      tries,
+      buildScriptEventId
+    });
+    if (!fresh) return;
+    const sent = await deliver(db);
+    appLog.info(`[OUTAGE_ALERT] ${appId} ${version}: sent ${sent} given-up build(s) to Buzz`);
+  } catch (error) {
+    appLog.error(`[OUTAGE_ALERT] ${appId} ${version}: alert not sent, retried with the next one or next cycle: ${error?.message ?? error}`);
+  }
+}
+
+/**
  * Retry regressions whose alert failed earlier. Called once per main cycle.
  * Never throws.
  */
-export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey } = {}) {
+export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey, deliverOutages = deliverOutagesWithConfiguredKey } = {}) {
   if (!enabled) return;
   try {
     ensureRegressionAlertsTable(db);
@@ -371,5 +466,15 @@ export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRE
     }
   } catch (error) {
     appLog.error(`[SKIPPED_SIGNER_ALERT] retry failed: ${error?.message ?? error}`);
+  }
+  try {
+    ensureOutageAlertsTable(db);
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM outage_alerts WHERE notifiedAt IS NULL`).get();
+    if (n) {
+      const sent = await deliverOutages(db);
+      appLog.info(`[OUTAGE_ALERT] retried: sent ${sent} pending given-up build(s) to Buzz`);
+    }
+  } catch (error) {
+    appLog.error(`[OUTAGE_ALERT] retry failed: ${error?.message ?? error}`);
   }
 }

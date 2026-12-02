@@ -237,7 +237,7 @@ So an F-Droid re-signed APK goes to a script verified on an F-Droid build, howev
 
 ### Regression alerts to Buzz
 
-With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published `ftbfs` or `not_reproducible` verdict for a version newer than the reproducible verification whose script was used posts a message in the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way. The first line says which kind it is, `[regression]` or `[skipped signer]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
+With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published `ftbfs` or `not_reproducible` verdict for a version newer than the reproducible verification whose script was used posts a message in the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way, and so does a build given up after package-server outages (next section). The first line says which kind it is, `[regression]`, `[skipped signer]` or `[outage]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
 
 - Regressions are alerted only for apps in `REGRESSION_ALERT_APP_IDS`; skipped signers for apps in `SKIPPED_SIGNER_ALERT_APP_IDS` (empty = every app, the default).
 - A build user whose reset fails `BUILD_USER_STUCK_ALERT_AFTER` times in a row (3) is alerted once as `[build user stuck]`, with a follow-up once it is cleared again: until then no build of either build user starts. Each reset step is killed after `BUILD_USER_RESET_STEP_TIMEOUT_MINUTES` (10), so a hung step counts as a failed reset.
@@ -245,6 +245,16 @@ With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a
 - One regression alert per app and version, recorded in the `regression_alerts` table of the service database. Each message lists every regression not delivered yet; a failed post stays pending and is retried at the start of the next cycle.
 - Signed with the WalletScrutiny Notification account, the same credential as the source analysis units (`source-analysis-alert-nsec`, loaded as `ALERT_NOSTR_NSEC_FILE`). That account must be a member of the channel.
 - A post times out after `REGRESSION_ALERT_TIMEOUT_SECONDS`; any error is logged and never blocks or changes a verdict.
+
+### Package-server outages
+
+With `FEATURE_OUTAGE_RETRY` on (config), a run that hit an outage of a package server is not final. ABS reads the outage from the recording: the run ended without a verdict, or wrote `ftbfs`, and its output has an HTTP 500, 502, 503 or 504 answer, a timeout, a refused or reset connection, or a host name that did not resolve (the patterns are in `outage-retry.mjs`). No script reports an outage by itself.
+
+- Such a run gets `endResult` `outage` in the service database and nothing is published, not even the `ftbfs`. The next scan that comes `OUTAGE_RETRY_HOURS` (6) or more after the run ended builds it again with the same script.
+- After `OUTAGE_MAX_TRIES` (3) such runs in a row ABS gives up: the row becomes `error`, nothing is published, and Carol gets an `[outage]` alert, one per app and version (`outage_alerts` table). To build it once more, delete the `error` row as described under "Retry a build the ABS already attempted".
+- `reproducible` and `not_reproducible` are published as before, whatever the recording shows: a tool that repeats a download with success leaves the same lines.
+- A run that was killed, or that failed before the script started, is an `error` as before.
+- Every match is logged with `[OUTAGE_RETRY]` and the first matching line, so a pattern that holds back real failures shows up in the ABS log.
 
 ## Technical notes
 

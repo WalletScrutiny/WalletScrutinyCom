@@ -31,12 +31,13 @@ import { appLog, verificationsLog } from './logger.mjs';
 import { buildVerificationContent } from '../../src/build-server-report.mjs';
 
 export { buildVerificationContent };
-import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor } from './config/config.mjs';
+import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
 import { readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
-import { findErroredAttemptForBuildScript, initDb, findQueuedOrErroredSimilarAttempt, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
-import { alertIfRegression, alertSkippedSigner } from './regression-alert.mjs';
+import { findErroredAttemptForBuildScript, initDb, findQueuedOrErroredSimilarAttempt, getOutageTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
+import { alertIfRegression, alertOutage, alertSkippedSigner } from './regression-alert.mjs';
+import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import {
   getAssetFileEntries,
   pickScriptBinaryEntry,
@@ -721,6 +722,17 @@ export async function addJobToQueue({
     return;
   }
 
+  if (FEATURE_OUTAGE_RETRY && !forceRebuild) {
+    const waitMs = outageRetryWaitMs(getOutageTries(verificationAttemptRow).lastOutageAt, OUTAGE_RETRY_HOURS);
+    if (waitMs > 0) {
+      appLog.info(
+        `[OUTAGE_RETRY] appId=${appId} version=${newWalletVersion} platform=${platform}: the last run showed a ` +
+        `package-server outage; next try in ${Math.ceil(waitMs / 60000)} min.`
+      );
+      return;
+    }
+  }
+
   const dbVerificationRowId = insertVerificationRow(verificationAttemptRow);
   appLog.info(`[QUEUE_INFO] Added verification row to database before queueing job: rowId=${dbVerificationRowId}, verificationId=${verification.id}, buildScriptEventId=${buildShFileEvent?.id ?? ''}, assetKey=${assetKey ?? ''}`);
 
@@ -737,7 +749,8 @@ export async function addJobToQueue({
     () => runJobWithPreparation(jobPayload).catch(err => {
       appLog.error('Script execution job failed:', err);
       verificationsLog.info(`--- ${appId} ${newWalletVersion} | Script execution job failed: ${architecture ? architecture : ''} ${type ? type : ''} ${err?.message ?? String(err)}`);
-      return null;
+      // A script that ran to its end leaves a cast, which holdBackOutage reads.
+      return { failed: true, castFileName: err?.castFileName ?? null };
     }),
     {
       appId,
@@ -746,7 +759,15 @@ export async function addJobToQueue({
     }
   );
   job.then(async returnParamsFromCompilationJob => {
-    if (!returnParamsFromCompilationJob) {
+    // An outage run is never published, whether it is tried again or given up.
+    const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId);
+    if (heldBack) {
+      if (heldBack === 'gave-up') {
+        markVerificationAttemptAsError();
+      }
+      return;
+    }
+    if (!returnParamsFromCompilationJob || returnParamsFromCompilationJob.failed) {
       markVerificationAttemptAsError();
       return;
     }
@@ -775,6 +796,63 @@ export async function addJobToQueue({
     markVerificationAttemptAsError();
     appLog.error(`[QUEUE_INFO] Queued compilation job failed before returning a result: rowId=${dbVerificationRowId}`, error);
   });
+}
+
+/**
+ * Holds a finished run back when it hit a package-server outage (see
+ * outage-retry.mjs). `result` is what the job returned: the compilation
+ * result, or { failed: true, castFileName } for a script that ended without a
+ * publishable verdict. A run counts when it has no verdict or wrote ftbfs,
+ * and its cast shows an outage line. Runs that were killed, or never reached
+ * the script, have no cast here and take the usual path.
+ *
+ * Returns 'retry' when the row is now 'outage' and the build is tried again
+ * later, 'gave-up' when this was the last try (Carol is alerted; the caller
+ * marks the row as error and publishes nothing), and null for any other run.
+ */
+export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { enabled = FEATURE_OUTAGE_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertOutage } = {}) {
+  if (!enabled || !result?.castFileName) {
+    return null;
+  }
+  const { appId, platform, version, arch, type } = attemptRow;
+  let outcome = 'no verdict';
+  if (!result.failed) {
+    const verdict = readComparisonResults(result.buildDirForThisVerification, arch, appId, version, type)?.verdict;
+    if (PUBLISHABLE_VERDICTS.includes(verdict)) {
+      if (verdict !== 'ftbfs') {
+        return null;
+      }
+      outcome = 'ftbfs, held back';
+    }
+  }
+  const signs = findOutageSigns(readCastOutput(result.castFileName));
+  if (signs.length === 0) {
+    return null;
+  }
+
+  const jobInfo = `appId=${appId} version=${version} platform=${platform} arch=${arch || 'n/a'} type=${type || 'n/a'} rowId=${dbVerificationRowId}`;
+  for (const sign of signs) {
+    appLog.info(`[OUTAGE_RETRY] ${jobInfo}: ${sign.label} on ${sign.count} line(s), first: ${sign.firstLine}`);
+  }
+  const tries = getOutageTries(attemptRow).tries + 1;
+  if (tries < maxTries) {
+    updateVerificationRow(dbVerificationRowId, { endResult: 'outage' });
+    appLog.info(`[OUTAGE_RETRY] ${jobInfo}: ${outcome} with a package-server outage, try ${tries} of ${maxTries}; row set to outage, next try in ${OUTAGE_RETRY_HOURS} h`);
+    verificationsLog.info(`--- ${appId} ${version} | Package-server outage (${outcome}), try ${tries} of ${maxTries}; next try in ${OUTAGE_RETRY_HOURS} h`);
+    return 'retry';
+  }
+  appLog.warn(`[OUTAGE_RETRY] ${jobInfo}: ${outcome} with a package-server outage, try ${tries} of ${maxTries}; giving up`);
+  verificationsLog.info(`--- ${appId} ${version} | Package-server outage (${outcome}) in ${tries} tries; given up, nothing published`);
+  await alert(initDb(), {
+    appId,
+    version,
+    platform,
+    outcome,
+    signs: signs.map(sign => sign.label),
+    tries,
+    buildScriptEventId: attemptRow.buildScriptEventId || null
+  });
+  return 'gave-up';
 }
 
 async function runJobWithPreparation({
@@ -877,16 +955,14 @@ function readReportedHashes(value) {
   return [...new Set(hashes)];
 }
 
-// sha256 of the official binary from the "appHash:" line of the results
-// block, for scripts that do not write hashes to COMPARISON_RESULTS.yaml.
-// The block is printed to the terminal, so it is read back from the cast.
-// The last one printed wins.
-export function readCastAppHashes(castFileName) {
+// What a cast printed to the terminal, without colour codes. Empty when the
+// cast cannot be read.
+export function readCastOutput(castFileName) {
   let castContent;
   try {
     castContent = readBuildFileSync(path.dirname(castFileName), castFileName, { encoding: 'utf8' });
   } catch {
-    return [];
+    return '';
   }
   let output = '';
   for (const line of castContent.split('\n')) {
@@ -899,7 +975,15 @@ export function readCastAppHashes(castFileName) {
       // header or partial line
     }
   }
-  const plain = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+}
+
+// sha256 of the official binary from the "appHash:" line of the results
+// block, for scripts that do not write hashes to COMPARISON_RESULTS.yaml.
+// The block is printed to the terminal, so it is read back from the cast.
+// The last one printed wins.
+export function readCastAppHashes(castFileName) {
+  const plain = readCastOutput(castFileName);
   const matches = [...plain.matchAll(/^\s*appHash:\s+([0-9a-fA-F]{64})\s*$/gm)];
   return matches.length ? [matches[matches.length - 1][1].toLowerCase()] : [];
 }
@@ -1101,12 +1185,12 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
         done(
           Object.assign(
             new Error(`Recorded script exited with code ${recordedScriptExitCode}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`),
-            { code: recordedScriptExitCode, signal: null }
+            { code: recordedScriptExitCode, signal: null, castFileName }
           ),
           null
         );
       } else if (code !== 0) {
-        done(Object.assign(new Error(`Process exited with code ${code}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`), { code, signal: null }), null);
+        done(Object.assign(new Error(`Process exited with code ${code}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`), { code, signal: null, castFileName }), null);
       } else {
         done(null, compilationResult);
       }
