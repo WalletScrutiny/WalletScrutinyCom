@@ -356,8 +356,13 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
   const appIds = getAppIdsFromVerifications(verificationsWithBuildShFiles);
   appLog.debug(`appIds: ${appIds}`);
 
-  const assets = await getAllAssetsForTheseAppIds(appIds);
+  const { assets, complete } = await getAllAssetsForTheseAppIds(appIds);
   appLog.debug(`# assets for appIds with build scripts: ${assets.length}`);
+  if (!complete) {
+    // A part of the registry says nothing about which assets are new; the next round asks again.
+    appLog.warn('Asset registrations from the project relay are incomplete: skipping this round (GitLab #1037).');
+    return;
+  }
 
   const assetsWithoutVerification = filterAssetsWithoutVerification(assets, verifications);
   appLog.debug(`# assetsWithoutVerification: ${assetsWithoutVerification.length}`);
