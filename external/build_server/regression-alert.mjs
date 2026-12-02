@@ -25,6 +25,9 @@
 // outage-retry.mjs) has no verdict and is not tried again, so it is alerted
 // too: [outage], once per (app, version) in `outage_alerts`.
 //
+// At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
+// on the same relay, so the alerts show a name in Buzz.
+//
 // Only while FEATURE_REGRESSION_ALERTS is true. The message is signed with the
 // WalletScrutiny Notification account, loaded like source_analysis/alerts.mjs:
 // ALERT_NOSTR_NSEC_FILE (LoadCredentialEncrypted=source-analysis-alert-nsec).
@@ -38,6 +41,7 @@ import {
   REGRESSION_ALERT_RELAY_URL,
   REGRESSION_ALERT_CHANNEL_ID,
   REGRESSION_ALERT_MENTION,
+  REGRESSION_ALERT_PROFILE,
   REGRESSION_ALERT_TIMEOUT_SECONDS,
   REGRESSION_ALERT_APP_IDS,
   SKIPPED_SIGNER_ALERT_APP_IDS
@@ -210,25 +214,14 @@ function secretKeyBytes(secret, nip19) {
 }
 
 /**
- * Post `content` as a kind 9 message in the Buzz channel through the relay's
- * HTTP API (POST /events with a NIP-98 Authorization header).
+ * POST `body` to `path` on the relay's HTTP API, signed for `sk` with a NIP-98
+ * Authorization header. Throws on a non-2xx answer; returns the response.
  */
-export async function postToBuzz(content, { secret, relayUrl = REGRESSION_ALERT_RELAY_URL, channelId = REGRESSION_ALERT_CHANNEL_ID, mentionPubkey = REGRESSION_ALERT_MENTION.pubkey, timeoutMs = REGRESSION_ALERT_TIMEOUT_SECONDS * 1000, fetchImpl = globalThis.fetch } = {}) {
-  const { finalizeEvent, nip19 } = await import('nostr-tools');
-  const sk = secretKeyBytes(secret, nip19);
-  const now = Math.floor(Date.now() / 1000);
-  const message = finalizeEvent({
-    kind: 9,
-    created_at: now,
-    tags: [['h', channelId], ['p', mentionPubkey]],
-    content
-  }, sk);
-
-  const url = `${relayUrl.replace(/\/+$/, '')}/events`;
-  const body = JSON.stringify(message);
+async function postSigned(path, body, { sk, finalizeEvent, relayUrl, timeoutMs, fetchImpl }) {
+  const url = `${relayUrl.replace(/\/+$/, '')}${path}`;
   const auth = finalizeEvent({
     kind: 27235,
-    created_at: now,
+    created_at: Math.floor(Date.now() / 1000),
     tags: [
       ['u', url],
       ['method', 'POST'],
@@ -250,7 +243,82 @@ export async function postToBuzz(content, { secret, relayUrl = REGRESSION_ALERT_
   if (!res.ok) {
     throw new Error(`buzz: HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
   }
+  return res;
+}
+
+/**
+ * Post `content` as a kind 9 message in the Buzz channel through the relay's
+ * HTTP API (POST /events with a NIP-98 Authorization header).
+ */
+export async function postToBuzz(content, { secret, relayUrl = REGRESSION_ALERT_RELAY_URL, channelId = REGRESSION_ALERT_CHANNEL_ID, mentionPubkey = REGRESSION_ALERT_MENTION.pubkey, timeoutMs = REGRESSION_ALERT_TIMEOUT_SECONDS * 1000, fetchImpl = globalThis.fetch } = {}) {
+  const { finalizeEvent, nip19 } = await import('nostr-tools');
+  const sk = secretKeyBytes(secret, nip19);
+  const message = finalizeEvent({
+    kind: 9,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [['h', channelId], ['p', mentionPubkey]],
+    content
+  }, sk);
+  await postSigned('/events', JSON.stringify(message), { sk, finalizeEvent, relayUrl, timeoutMs, fetchImpl });
   return message.id;
+}
+
+/**
+ * Make sure the alert account has `profile` (name, about) as its kind 0 on the
+ * relay. Reads the newest kind 0 of the account (POST /query); when there is
+ * none, or its name, display_name or about differ, publishes a new one with
+ * the other fields of the old one kept. Resolves to 'published' or
+ * 'unchanged'; throws on a relay error.
+ */
+export async function ensureAlertProfile({ secret, profile = REGRESSION_ALERT_PROFILE, relayUrl = REGRESSION_ALERT_RELAY_URL, timeoutMs = REGRESSION_ALERT_TIMEOUT_SECONDS * 1000, fetchImpl = globalThis.fetch } = {}) {
+  const { finalizeEvent, getPublicKey, nip19 } = await import('nostr-tools');
+  const sk = secretKeyBytes(secret, nip19);
+  const pubkey = getPublicKey(sk);
+  const opts = { sk, finalizeEvent, relayUrl, timeoutMs, fetchImpl };
+
+  const res = await postSigned('/query', JSON.stringify([{ kinds: [0], authors: [pubkey], limit: 1 }]), opts);
+  const events = await res.json();
+  if (!Array.isArray(events)) throw new Error('buzz: /query did not answer with a list');
+  const newest = events
+    .filter(e => e?.kind === 0 && e.pubkey === pubkey)
+    .sort((a, b) => b.created_at - a.created_at)[0];
+  let current = {};
+  if (newest) {
+    try {
+      const parsed = JSON.parse(newest.content);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) current = parsed;
+    } catch {
+      // Not JSON: replaced as if there were none.
+    }
+  }
+
+  const wanted = { name: profile.name, display_name: profile.name, about: profile.about };
+  if (newest && Object.entries(wanted).every(([k, v]) => current[k] === v)) return 'unchanged';
+
+  const event = finalizeEvent({
+    kind: 0,
+    created_at: Math.max(Math.floor(Date.now() / 1000), (newest?.created_at ?? 0) + 1),
+    tags: [],
+    content: JSON.stringify({ ...current, ...wanted })
+  }, sk);
+  await postSigned('/events', JSON.stringify(event), opts);
+  return 'published';
+}
+
+/**
+ * At start: publish the alert account's profile if needed. Logs the outcome,
+ * never the key; never throws.
+ */
+export async function publishAlertProfile({ enabled = FEATURE_REGRESSION_ALERTS, ensure = () => ensureAlertProfile({ secret: loadAlertSecret() }) } = {}) {
+  if (!enabled) return null;
+  try {
+    const outcome = await ensure();
+    appLog.info(`[ALERT_PROFILE] ${outcome === 'published' ? 'published the alert account profile' : 'alert account profile is up to date'}`);
+    return outcome;
+  } catch (error) {
+    appLog.error(`[ALERT_PROFILE] profile not published, tried again at the next start: ${error?.message ?? error}`);
+    return null;
+  }
 }
 
 /**

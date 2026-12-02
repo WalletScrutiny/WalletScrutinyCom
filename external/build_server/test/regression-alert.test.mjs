@@ -12,6 +12,8 @@ import {
   alertIfRegression,
   retryPendingRegressionAlerts,
   postToBuzz,
+  ensureAlertProfile,
+  publishAlertProfile,
   regressionAlertText,
   recordSkippedSigner,
   deliverSkippedSignerAlerts,
@@ -181,6 +183,88 @@ describe('postToBuzz', () => {
     const hex = Buffer.from(generateSecretKey()).toString('hex');
     const fetchImpl = async () => ({ ok: false, status: 403, text: async () => 'not a member' });
     await assert.rejects(postToBuzz('x', { secret: hex, fetchImpl }), /HTTP 403 not a member/);
+  });
+});
+
+describe('ensureAlertProfile', () => {
+  const profile = { name: 'WS Alerts', about: 'Automated alerts.' };
+
+  // A fake relay: answers /query with `stored` and records every request.
+  function relay(stored) {
+    const requests = [];
+    const fetchImpl = async (url, opts) => {
+      requests.push({ url, body: JSON.parse(opts.body), auth: JSON.parse(Buffer.from(opts.headers.Authorization.replace(/^Nostr /, ''), 'base64').toString()) });
+      return { ok: true, json: async () => (url.endsWith('/query') ? stored : {}) };
+    };
+    return { requests, fetchImpl };
+  }
+
+  function kind0(sk, content, createdAt = 1000) {
+    return { kind: 0, pubkey: getPublicKey(sk), created_at: createdAt, tags: [], content: JSON.stringify(content) };
+  }
+
+  test('publishes a signed kind 0 when the relay has none', async () => {
+    const sk = generateSecretKey();
+    const { requests, fetchImpl } = relay([]);
+    assert.equal(await ensureAlertProfile({ secret: nip19.nsecEncode(sk), profile, relayUrl: 'https://relay.example/', fetchImpl }), 'published');
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].url, 'https://relay.example/query');
+    assert.deepEqual(requests[0].body, [{ kinds: [0], authors: [getPublicKey(sk)], limit: 1 }]);
+    assert.equal(requests[1].url, 'https://relay.example/events');
+    const event = requests[1].body;
+    assert.equal(event.kind, 0);
+    assert.equal(event.pubkey, getPublicKey(sk));
+    assert.equal(verifyEvent(event), true);
+    assert.deepEqual(JSON.parse(event.content), { name: 'WS Alerts', display_name: 'WS Alerts', about: 'Automated alerts.' });
+    for (const r of requests) {
+      assert.equal(verifyEvent(r.auth), true);
+      assert.equal(r.auth.pubkey, getPublicKey(sk));
+      assert.equal(r.auth.tags.find(t => t[0] === 'u')[1], r.url);
+    }
+  });
+
+  test('publishes nothing when the stored profile already matches', async () => {
+    const sk = generateSecretKey();
+    const { requests, fetchImpl } = relay([kind0(sk, { name: 'WS Alerts', display_name: 'WS Alerts', about: 'Automated alerts.', picture: 'https://x/p.png' })]);
+    assert.equal(await ensureAlertProfile({ secret: Buffer.from(sk).toString('hex'), profile, fetchImpl }), 'unchanged');
+    assert.deepEqual(requests.map(r => r.url.replace(/^.*\//, '')), ['query']);
+  });
+
+  test('replaces a differing profile, keeps its other fields and is newer than it', async () => {
+    const sk = generateSecretKey();
+    const future = Math.floor(Date.now() / 1000) + 3600;
+    const { requests, fetchImpl } = relay([
+      kind0(sk, { name: 'old', about: 'Automated alerts.', picture: 'https://x/p.png' }, future),
+      kind0(generateSecretKey(), { name: 'someone else' }, future + 5)
+    ]);
+    assert.equal(await ensureAlertProfile({ secret: nip19.nsecEncode(sk), profile, fetchImpl }), 'published');
+    const event = requests[1].body;
+    assert.deepEqual(JSON.parse(event.content), { name: 'WS Alerts', display_name: 'WS Alerts', about: 'Automated alerts.', picture: 'https://x/p.png' });
+    assert.equal(event.created_at, future + 1);
+  });
+
+  test('a stored profile that is not JSON is replaced', async () => {
+    const sk = generateSecretKey();
+    const { requests, fetchImpl } = relay([{ kind: 0, pubkey: getPublicKey(sk), created_at: 1, tags: [], content: 'not json' }]);
+    assert.equal(await ensureAlertProfile({ secret: nip19.nsecEncode(sk), profile, fetchImpl }), 'published');
+    assert.deepEqual(JSON.parse(requests[1].body.content), { name: 'WS Alerts', display_name: 'WS Alerts', about: 'Automated alerts.' });
+  });
+
+  test('a rejected query publishes nothing and throws', async () => {
+    const sk = generateSecretKey();
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return { ok: false, status: 403, text: async () => 'relay_membership_required' }; };
+    await assert.rejects(ensureAlertProfile({ secret: nip19.nsecEncode(sk), profile, fetchImpl }), /HTTP 403 relay_membership_required/);
+    assert.equal(calls, 1);
+  });
+});
+
+describe('publishAlertProfile', () => {
+  test('returns the outcome, swallows errors, and does nothing with the flag off', async () => {
+    assert.equal(await publishAlertProfile({ enabled: true, ensure: async () => 'published' }), 'published');
+    assert.equal(await publishAlertProfile({ enabled: true, ensure: async () => { throw new Error('down'); } }), null);
+    assert.equal(await publishAlertProfile({ enabled: false, ensure: async () => assert.fail('flag off') }), null);
   });
 });
 
