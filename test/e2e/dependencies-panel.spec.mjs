@@ -53,7 +53,9 @@ test.describe('Dependencies panel', () => {
     expect(asked.filter(path => path.includes('/dist/dependencies-panel.'))).toHaveLength(1);
     // styled by the stylesheet linked with the chunk
     expect(asked.filter(path => path.endsWith('/dependencies-steps.css'))).toHaveLength(1);
-    await expect(panel.locator('.dp-panel')).toHaveCSS('border-radius', '14px');
+    // one card: the version row inside it has no box of its own
+    await expect(panel).toHaveCSS('border-radius', '14px');
+    await expect(panel.locator('.bv-versions')).toHaveCSS('border-top-width', '0px');
     // both steps read one copy of the app file, which brings its signals and names no other file
     // the severity lines are in each row twice: under the advisory link (desktop) and in the phone card's own cell
     await expect(panel.locator('.dp-td-advisory .dp-published')).toHaveText('public since 2026-10-01');
