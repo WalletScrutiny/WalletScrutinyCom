@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { generateSecretKey, getPublicKey, nip19, nip17 } from 'nostr-tools';
 import { initDatabase } from '../ddbbUtils.mjs';
 import { createServer } from 'node:net';
-import { recordMalwareAlerts, deliverAlerts, alertChannels, alertText, relayAccepted } from '../alerts.mjs';
+import { recordMalwareAlerts, deliverAlerts, alertChannels, alertText, alertSecretKey, relayAccepted } from '../alerts.mjs';
 
 const quiet = { warn: () => {}, log: () => {} };
 const mal = { id: 'MAL-2025-21003', severity: 'malicious', ecosystem: 'npm', name: 'fs', version: '0.0.2', summary: 'Malicious code in fs (npm)', scope: 'build', dependants: ['@starcoin/starcoin'], aliases: [] };
@@ -51,6 +51,26 @@ describe('alerts', () => {
     // what the nostr channel sends, opened with the recipient's key
     const wrap = nip17.wrapEvent(sk, { publicKey: getPublicKey(to) }, alertText(a));
     assert.match(nip17.unwrapEvent(wrap, to).content, /^WalletScrutiny dependency check: possible malware in w\.one v1/);
+  });
+  test('a mistyped key never reaches the log: the nostr channel fails with a fixed reason (#1038)', async () => {
+    const nsec = nip19.nsecEncode(generateSecretKey());
+    const typo = nsec.slice(0, 20) + (nsec[20] === 'q' ? 'p' : 'q') + nsec.slice(21);
+    const dir = mkdtempSync(join(tmpdir(), 'alerts-test-'));
+    const keyFile = join(dir, 'source-analysis-alert-nsec');
+    writeFileSync(keyFile, typo + '\n');
+    const channels = alertChannels({ ALERT_NOSTR_NSEC_FILE: keyFile, ALERT_NOSTR_TO: nip19.npubEncode(getPublicKey(generateSecretKey())) });
+    rmSync(dir, { recursive: true });
+    const db = initDatabase(':memory:');
+    recordMalwareAlerts(db, 'w.one', 'v1', [mal]);
+    const lines = [];
+    const log = { warn: (...a) => lines.push(a.join(' ')), log: (...a) => lines.push(a.join(' ')) };
+    assert.deepEqual(await deliverAlerts(db, { channels, log }), { sent: 0, failed: 1, pending: 1, channels: ['nostr'] });
+    assert.ok(lines.some(l => l.includes('alert key is not a valid nsec')), lines.join('\n'));
+    for (const l of lines) assert.ok(!l.includes(typo.slice(5, 25)), 'no part of the key in the log');
+    // a valid key in either form still decodes
+    const sk = generateSecretKey();
+    assert.deepEqual(alertSecretKey(nip19.nsecEncode(sk), nip19), sk);
+    assert.deepEqual(alertSecretKey(Buffer.from(sk).toString('hex'), nip19), sk);
   });
   test('with every relay unreachable the alert stays pending and is retried (#1039)', async () => {
     // a port nothing listens on: the connection is refused at once
