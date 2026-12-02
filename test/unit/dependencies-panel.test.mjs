@@ -87,12 +87,12 @@ describe('dependencies panel', () => {
     assert.equal(host.hidden, false);
     assert.equal(step.hidden, false);
     const values = [...host.querySelectorAll('.dp-tile__value')].map(e => e.textContent);
-    assert.deepEqual(values, ['412', '13', '0'], 'the vulnerability tile counts app, build and test matches alike');
-    assert.equal(host.querySelector('.dp-tile .dp-tile__sub').textContent, '40 direct · 372 transitive');
+    assert.deepEqual(values, ['13', '412', '0'], 'the vulnerability tile counts app, build and test matches alike');
+    assert.equal(host.querySelectorAll('.dp-tile')[1].querySelector('.dp-tile__sub').textContent, '40 direct · 372 transitive');
     assert.match(host.querySelector('.dp-notices').textContent, /14 of the 412 packages could not be checked for advisories \(14 version range, not an exact version\); that is not the same as "no problems"\./);
     assert.deepEqual([...host.querySelectorAll('.dp-tally')].map(e => e.textContent), ['1 critical · none cleared', '2 high · none cleared', '10 medium · none cleared'], 'one line per severity, build and tests included');
     assert.ok(host.querySelector('.dp-tile--sev-critical'), 'the count takes the worst open severity\'s colour');
-    const vulnTile = host.querySelectorAll('.dp-tile')[1];
+    const vulnTile = host.querySelectorAll('.dp-tile')[0];
     assert.equal(vulnTile.querySelector('.dp-tile__label').textContent, 'advisory matches');
     assert.deepEqual([...vulnTile.querySelectorAll('.dp-tile__line')].map(e => e.textContent), ['1 in the app · 2 in build tooling · 10 unclear'], 'the split is a muted line; the headline stays the total');
     assert.doesNotMatch(vulnTile.textContent, /only/, 'nothing is played down as "only" build or tests');
@@ -156,7 +156,7 @@ describe('dependencies panel', () => {
     const notices = [...host.querySelectorAll('.dp-notices li')].map(e => e.textContent);
     assert.ok(notices.includes('A re-check of v1.4.0 on 2026-11-06 failed (git clone timed out); what is shown is from the check that worked, on 2026-10-01.'));
     assert.doesNotMatch(host.textContent, /ended with status/);
-    assert.deepEqual([...host.querySelectorAll('.dp-tile__value')].map(e => e.textContent), ['412', '13', '0'], 'the kept numbers stay');
+    assert.deepEqual([...host.querySelectorAll('.dp-tile__value')].map(e => e.textContent), ['13', '412', '0'], 'the kept numbers stay');
 
     const plain = document.createElement('div');
     document.body.appendChild(plain);
@@ -352,7 +352,7 @@ describe('dependencies panel', () => {
   test('packages whose files do not say direct or transitive are counted apart (issue 1027)', () => {
     const unknown = { ...APP, releases: [{ ...APP.releases[0], dependencies: { ...APP.releases[0].dependencies, directUnknown: 72 } }] };
     const node = panelElement(panelModel(unknown), { appId: 'app.android', base: '/x', triageBase: '/xt', liveEvents: noLive, fetchImpl: async () => null });
-    assert.equal(node.querySelector('.dp-tile .dp-tile__sub').textContent, '40 direct · 300 transitive · 72 unknown');
+    assert.equal(node.querySelectorAll('.dp-tile')[1].querySelector('.dp-tile__sub').textContent, '40 direct · 300 transitive · 72 unknown');
     assert.match(node.textContent, /For 72 packages the files do not say whether the wallet imports them/);
   });
 
@@ -799,7 +799,7 @@ describe('dependencies panel: which app a file belongs to (issue 994)', () => {
     const node = panel({ unlisted: ['webapp/package-lock.json'] }, 'hardware');
     assert.match(node.querySelector('.dp-notices').textContent, /Unchecked guess: webapp\/package-lock\.json may belong to another product, judging by the name\. Nobody has checked, so it is still counted here\./);
     assert.equal(node.querySelector('.dp-notices b').textContent, 'Unchecked guess: ');
-    assert.equal(node.querySelector('.dp-tile__value').textContent, '3');
+    assert.equal(node.querySelectorAll('.dp-tile__value')[1].textContent, '3');
     assert.equal(node.querySelector('.dp-not-in-app'), null);
   });
 

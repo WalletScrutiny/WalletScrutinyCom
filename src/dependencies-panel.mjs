@@ -1212,8 +1212,8 @@ function actions(model, { appId, base, fetchImpl }) {
 export function panelElement(model, { appId, wallet = appId, base = EXPORT_BASE, fetchImpl = globalThis.fetch, onJudge = null, flash = null, freshId = null, showAll = false, trusted = [], expanded = false, onToggle = null, triageFailed = false } = {}) {
   // No lockfile was read (a C/C++ release with only submodules, or a Flutter one): zeros here would read as clean.
   const tiles = !model.packages && (model.submodules || model.status === 'unsupported' || model.notInApp) ? null : el('div', { className: 'dp-tiles' },
-    tile(model.packages, 'dependencies', { sub: `${model.direct} direct · ${model.transitive} transitive${model.directUnknown ? ` · ${model.directUnknown} unknown` : ''}`, extra: historyChart(model.history) }),
     vulnerabilityTile(model),
+    tile(model.packages, 'dependencies', { sub: `${model.direct} direct · ${model.transitive} transitive${model.directUnknown ? ` · ${model.directUnknown} unknown` : ''}`, extra: historyChart(model.history) }),
     // rebuilds before malware: the malware count is almost always 0
     rebuildTile(model.rebuilds, model.repoPackages ?? model.packages, tile),
     model.malware
