@@ -6,31 +6,39 @@
    that src/source-analysis-export.mjs links on the listings the export covers. What
    keeps the step hidden until then is in assets/css/site-styles.scss. */
 
+// The card: the version row and the panel share one box.
 .dependencies-panel {
   margin-top: 8px;
   min-width: 0;
-}
-
-// the version row (versionRiver, styled by _build-verifications.scss) above the panel
-.dependencies-panel > .bv-versions {
-  margin-bottom: 14px;
-}
-
-.dp-panel {
   border: 1px solid var(--neutral-5);
   border-radius: 14px;
   background: var(--neutral-6);
   padding: 14px 16px 12px;
+}
+
+body.dark .dependencies-panel {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--neutral-4); // as .bv-panel: neutral-5 is barely off the dark page
+}
+
+// the version row (versionRiver, styled by _build-verifications.scss) at the top of the card, without a box of its own
+.dependencies-panel > .bv-versions,
+body.dark .dependencies-panel > .bv-versions {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  width: auto;
+  margin-bottom: 14px;
+}
+
+.dp-panel {
   min-width: 0;
   display: grid;
   // one column no wider than the panel: without it the track grows to the
   // table's min-content width and the tiles run off a narrow screen
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-}
-
-body.dark .dp-panel {
-  background: rgba(255, 255, 255, 0.03);
 }
 
 .dp-top {
@@ -85,8 +93,8 @@ body.dark .dp-panel {
   }
 
   // the platform box around the step is frame enough: no second box between it and the tiles
-  .dp-panel,
-  body.dark .dp-panel {
+  .dependencies-panel,
+  body.dark .dependencies-panel {
     border: 0;
     border-radius: 0;
     background: none;
