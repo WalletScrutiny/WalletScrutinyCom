@@ -1,7 +1,8 @@
 import { execFileSync, spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import { appLog } from './logger.mjs';
-import { BUILD_USER, TOKEN_BUILD_USER } from './config/config.mjs';
+import { BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_RESET_STEP_TIMEOUT_MINUTES, BUILD_USER_STUCK_ALERT_AFTER } from './config/config.mjs';
+import { alertBuildUserCleared, alertBuildUserStuck } from './regression-alert.mjs';
 
 // POSIX-safe single-quote escaping: wrap in '...' and turn embedded ' into '\''.
 export const shQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -68,14 +69,20 @@ export function buildUserCommand({ user, buildDir, scriptInvocation, envPath, pa
   ].map(shQuote).join(' ');
 }
 
-function run(args) {
+// A command that outlasts timeoutMs is killed and counts as failed, so a hung
+// reset ends and is retried instead of holding both users forever.
+export function run(args, { timeoutMs = BUILD_USER_RESET_STEP_TIMEOUT_MINUTES * 60 * 1000 } = {}) {
   return new Promise(resolve => {
     const child = spawn(args[0], args.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve({ code: null, timedOut: true, output: `timed out after ${Math.round(timeoutMs / 1000)}s` });
+    }, timeoutMs);
     child.stdout.on('data', chunk => { output += chunk; });
     child.stderr.on('data', chunk => { output += chunk; });
-    child.on('error', error => resolve({ code: null, output: error.message }));
-    child.on('close', code => resolve({ code, output: output.trim() }));
+    child.on('error', error => { clearTimeout(timer); resolve({ code: null, output: error.message }); });
+    child.on('close', code => { clearTimeout(timer); resolve({ code, output: output.trim() }); });
   });
 }
 
@@ -99,13 +106,14 @@ export function buildUserResetCommands(user, uid) {
     // Everything the user can signal, its user systemd included. That covers
     // processes in user namespaces it created (containers under its sub-uids):
     // their owner holds CAP_KILL in them.
-    { args: asUser('/usr/bin/kill', '-KILL', '--', '-1'), mayFail: true },
+    { step: 'kill its processes', args: asUser('/usr/bin/kill', '-KILL', '--', '-1'), mayFail: true },
     // What would start again: units, quadlets and their environment, cron and
     // at jobs. A folder owned by one of its sub-uids (podman unshare) needs
     // podman unshare to delete; whatever is left fails the reset. The home goes
     // back to 0700: adduser --system makes it 0755, which would let the other
     // build user read files a token build leaves there.
     {
+      step: 'delete its units and jobs',
       args: asUser('/bin/sh', '-c', [
         'chmod 700 ~',
         `export XDG_RUNTIME_DIR=${runtimeDir}`,
@@ -118,11 +126,11 @@ export function buildUserResetCommands(user, uid) {
       ].join('; ')),
     },
     // Starts a fresh manager: rootless podman needs it for the next build.
-    { args: ['sudo', '-n', '/usr/bin/systemctl', 'restart', `user@${uid}.service`] },
+    { step: 'restart its user systemd', args: ['sudo', '-n', '/usr/bin/systemctl', 'restart', `user@${uid}.service`] },
     // podman still lists the killed containers as running, and on 4.9.3 its
     // rm fails after the kill and leaves podman broken until a migrate (Dan's
     // lab, 2026-11-27).
-    { args: asUser('/bin/sh', '-c', `cd ~ && if command -v podman >/dev/null; then export XDG_RUNTIME_DIR=${runtimeDir} && podman system migrate && podman rm -fa; fi`) },
+    { step: 'remove its podman containers', args: asUser('/bin/sh', '-c', `cd ~ && if command -v podman >/dev/null; then export XDG_RUNTIME_DIR=${runtimeDir} && podman system migrate && podman rm -fa; fi`) },
   ];
 }
 
@@ -131,9 +139,10 @@ const uidOf = (user) => execFileSync('id', ['-u', user], { encoding: 'utf8' }).t
 /**
  * Stop everything a build user left behind and start its user systemd afresh.
  * Resolves to true on success; never rejects, because a failed reset must not
- * fail the build that ended.
+ * fail the build that ended. On a failure, report gets a short reason made
+ * only of fixed text, never the command output, which a build can write.
  */
-export async function resetBuildUser(user, { runCommand = run, uid = null } = {}) {
+export async function resetBuildUser(user, { runCommand = run, uid = null, report = () => {} } = {}) {
   // kill -1 as any other user would be a disaster.
   if (![BUILD_USER, TOKEN_BUILD_USER].includes(user)) {
     appLog.error(`[BUILD_USERS] refusing to reset ${user}: not a build user`);
@@ -143,12 +152,14 @@ export async function resetBuildUser(user, { runCommand = run, uid = null } = {}
     uid ??= uidOf(user);
   } catch (error) {
     appLog.warn(`[BUILD_USERS] could not reset ${user}: ${error.message}`);
+    report('its uid could not be read');
     return false;
   }
-  for (const { args, mayFail } of buildUserResetCommands(user, uid)) {
-    const { code, output } = await runCommand(args);
+  for (const { step, args, mayFail } of buildUserResetCommands(user, uid)) {
+    const { code, timedOut, output } = await runCommand(args);
     if (code !== 0 && !mayFail) {
       appLog.warn(`[BUILD_USERS] reset ${user} failed at "${args.join(' ')}" with code ${code}: ${output}`);
+      report(timedOut ? `"${step}" timed out` : `"${step}" failed with code ${code}`);
       return false;
     }
   }
@@ -166,8 +177,9 @@ export async function resetBuildUser(user, { runCommand = run, uid = null } = {}
  *
  * A user that ran since its last successful reset is dirty, and the other
  * user's builds wait until a reset clears it. A failed reset leaves it dirty
- * and is retried every retryMs while that user has no build running, so the
- * other user keeps waiting rather than running next to its leftovers. While a
+ * and is retried every retryMs, and until a reset succeeds no build of either
+ * user starts: the other user would run next to its leftovers, and the user
+ * itself next to a reset step that outlasted its time limit. While a
  * build of the other user waits, no build of the running user queued after it
  * starts, so neither user can starve the other.
  *
@@ -175,15 +187,41 @@ export async function resetBuildUser(user, { runCommand = run, uid = null } = {}
  * picks a job, and leaves the job queued when the claim fails. So the wait
  * neither runs on the job's timeout nor holds one of the queue's slots (Bob,
  * 2026-11-27). onChange tells the queue when a claim may succeed again.
+ *
+ * A user whose reset failed alertAfter times in a row gets one onStuck alert,
+ * and one onCleared once a reset succeeds again (Danny, 2026-12-02). Both
+ * resolve to whether the message went out; a stuck alert that did not go out
+ * is tried again with the next failed reset.
  */
-export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 * 1000 } = {}) {
+export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 * 1000, alertAfter = BUILD_USER_STUCK_ALERT_AFTER, onStuck = async () => false, onCleared = async () => false } = {}) {
   const running = new Map();
   const dirty = new Set();
   const resets = new Map();
   const retryTimers = new Map();
   const listeners = new Set();
+  const failures = new Map();
+  const alerted = new Set();
 
   const count = (map, user) => map.get(user) ?? 0;
+  // Alerts go out on the side, so a slow relay never holds the gate.
+  const noteResult = async (user, ok, reason) => {
+    if (ok) {
+      failures.delete(user);
+      if (alerted.delete(user)) {
+        await onCleared(user).catch(() => false);
+      }
+      return;
+    }
+    const n = count(failures, user) + 1;
+    failures.set(user, n);
+    if (n >= alertAfter && !alerted.has(user)) {
+      alerted.add(user);
+      if (!await onStuck(user, { failures: n, reason, retryMs }).catch(() => false)) {
+        // Not sent: the next failed reset tries again.
+        alerted.delete(user);
+      }
+    }
+  };
   // On a microtask: a listener restarts the queue, which must not happen from
   // inside the queue's own dequeue.
   const changed = () => {
@@ -192,7 +230,10 @@ export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 *
     });
   };
   const canStart = (user, usersAhead) => {
-    if (resets.has(user)) return false;
+    // Nor while its last reset failed: the time limit kills only sudo, so the
+    // step itself may still run as the user (or wait in systemd) and would
+    // hit the new build: podman rm -fa, the restart of its user systemd.
+    if (resets.has(user) || count(failures, user) > 0) return false;
     for (const other of new Set([...running.keys(), ...dirty, ...resets.keys()])) {
       if (other === user) continue;
       if (count(running, other) > 0 || dirty.has(other) || resets.has(other)) return false;
@@ -213,10 +254,12 @@ export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 *
     retryTimers.delete(user);
     // Dirty until the reset succeeds: it may already have run (ABS restarted).
     dirty.add(user);
+    let reason = 'the reset failed';
     const pending = Promise.resolve()
-      .then(() => reset(user))
+      .then(() => reset(user, { report: text => { reason = text; } }))
       .catch(() => false)
       .then(ok => {
+        void noteResult(user, ok, reason);
         resets.delete(user);
         if (ok) {
           dirty.delete(user);
@@ -264,6 +307,6 @@ export function createBuildUserGate({ reset = resetBuildUser, retryMs = 5 * 60 *
   };
 }
 
-export const buildUserGate = createBuildUserGate();
+export const buildUserGate = createBuildUserGate({ onStuck: alertBuildUserStuck, onCleared: alertBuildUserCleared });
 
 export const BUILD_USERS = [BUILD_USER, TOKEN_BUILD_USER];

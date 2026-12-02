@@ -17,6 +17,10 @@
 // `skipped_signer_alerts` and listed in its own message. The first line of each
 // message says which kind it is: [regression] or [skipped signer].
 //
+// A build user that cannot be cleared holds every build of both build users, so
+// build-users.mjs alerts that too: [build user stuck], and a follow-up once it
+// is cleared again. These are not stored: ABS clears both users at start.
+//
 // Only while FEATURE_REGRESSION_ALERTS is true. The message is signed with the
 // WalletScrutiny Notification account, loaded like source_analysis/alerts.mjs:
 // ALERT_NOSTR_NSEC_FILE (LoadCredentialEncrypted=source-analysis-alert-nsec).
@@ -233,6 +237,10 @@ function loadAlertSecret() {
   return loadSecret({ name: 'ALERT_NOSTR_NSEC', fileEnv: 'ALERT_NOSTR_NSEC_FILE', argName: 'alertNostrNsec' });
 }
 
+function sendWithConfiguredKey(content) {
+  return postToBuzz(content, { secret: loadAlertSecret() });
+}
+
 async function deliverWithConfiguredKey(db) {
   const secret = loadAlertSecret();
   return deliverRegressionAlerts(db, { send: content => postToBuzz(content, { secret }) });
@@ -241,6 +249,43 @@ async function deliverWithConfiguredKey(db) {
 async function deliverSkippedWithConfiguredKey(db) {
   const secret = loadAlertSecret();
   return deliverSkippedSignerAlerts(db, { send: content => postToBuzz(content, { secret }) });
+}
+
+/**
+ * Tell Carol that a build user could not be cleared alertAfter times in a row,
+ * so builds of both build users wait until it is (see createBuildUserGate).
+ * reason is fixed text from resetBuildUser, never command output. Resolves to
+ * whether the message went out; never throws.
+ */
+export async function alertBuildUserStuck(user, { failures, reason, retryMs }, { enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name } = {}) {
+  if (!enabled) return false;
+  try {
+    await send([
+      `🚨 [build user stuck] @${mentionName} ABS could not clear ${user} ${failures} times in a row; the last time ${reason}.`,
+      '',
+      `Builds of both build users wait until ${user} is cleared. ABS retries every ${Math.round(retryMs / 60000)} minutes; the ABS log has the command output.`
+    ].join('\n'));
+    appLog.info(`[BUILD_USER_ALERT] ${user}: stuck alert sent to Buzz`);
+    return true;
+  } catch (error) {
+    appLog.error(`[BUILD_USER_ALERT] ${user}: stuck alert not sent, tried again with the next failed reset: ${error?.message ?? error}`);
+    return false;
+  }
+}
+
+/**
+ * Follow-up to alertBuildUserStuck once a reset clears the user. Never throws.
+ */
+export async function alertBuildUserCleared(user, { enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey } = {}) {
+  if (!enabled) return false;
+  try {
+    await send(`✅ [build user stuck] ${user} is cleared again; builds of both build users run.`);
+    appLog.info(`[BUILD_USER_ALERT] ${user}: cleared message sent to Buzz`);
+    return true;
+  } catch (error) {
+    appLog.error(`[BUILD_USER_ALERT] ${user}: cleared message not sent: ${error?.message ?? error}`);
+    return false;
+  }
 }
 
 /**

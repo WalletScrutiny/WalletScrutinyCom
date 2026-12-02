@@ -16,7 +16,9 @@ import {
   recordSkippedSigner,
   deliverSkippedSignerAlerts,
   alertSkippedSigner,
-  skippedSignerAlertText
+  skippedSignerAlertText,
+  alertBuildUserStuck,
+  alertBuildUserCleared
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -274,5 +276,35 @@ describe('skipped signer alerts', () => {
     });
     assert.equal(pendingCount(db), 1);
     assert.equal(skippedPending(db), 0);
+  });
+});
+
+describe('build user stuck alerts', () => {
+  test('tags Carol with the user, the count and the reason', async () => {
+    const sent = [];
+    const ok = await alertBuildUserStuck('abs-token', { failures: 3, reason: '"restart its user systemd" timed out', retryMs: 300000 }, { send: async c => { sent.push(c); }, mentionName: 'Carol' });
+    assert.equal(ok, true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^🚨 \[build user stuck\] @Carol ABS could not clear abs-token 3 times in a row; the last time "restart its user systemd" timed out\./);
+    assert.match(sent[0], /retries every 5 minutes/);
+  });
+
+  test('a failed send resolves to false instead of throwing', async () => {
+    assert.equal(await alertBuildUserStuck('abs-runner', { failures: 3, reason: 'x', retryMs: 300000 }, { send: async () => { throw new Error('relay down'); } }), false);
+    assert.equal(await alertBuildUserCleared('abs-runner', { send: async () => { throw new Error('relay down'); } }), false);
+  });
+
+  test('sends nothing while alerts are off', async () => {
+    let calls = 0;
+    const send = async () => { calls += 1; };
+    assert.equal(await alertBuildUserStuck('abs-runner', { failures: 3, reason: 'x', retryMs: 300000 }, { enabled: false, send }), false);
+    assert.equal(await alertBuildUserCleared('abs-runner', { enabled: false, send }), false);
+    assert.equal(calls, 0);
+  });
+
+  test('the cleared message names the user', async () => {
+    const sent = [];
+    assert.equal(await alertBuildUserCleared('abs-token', { send: async c => { sent.push(c); } }), true);
+    assert.match(sent[0], /abs-token is cleared again/);
   });
 });
