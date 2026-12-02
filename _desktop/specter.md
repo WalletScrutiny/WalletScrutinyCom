@@ -26,6 +26,10 @@ builds:
     - specterd-v*-x86_64-linux-gnu.zip
     electron-gui:
     - specter_desktop-v*-x86_64-linux-gnu.tar.gz
+- arch: x86_64-windows
+  types:
+    tarball:
+    - specterd-v*-win64.zip
 features:
 - companion
 - hd
