@@ -20,7 +20,7 @@
     "@babel/preset-env": "^8.1.4",
     "@napi-rs/canvas": "^1.2.1",
     "@perttu/app-store-scraper": "^2.1.0",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "babel-loader": "^10.1.1",
     "cssnano": "^8.0.10",
     "file-type": "^22.2.0",
@@ -75,7 +75,7 @@
     "app-info-parser": "^1.1.6",
     "dompurify": "^3.5.0",
     "fflate": "^0.8.3",
-    "marked": "^18.3.0",
+    "marked": "^18.4.0",
     "nip07-awaiter": "^1.1.0",
     "nostr-tools": "2.23.8",
     "qrcode": "^1.5.4"
