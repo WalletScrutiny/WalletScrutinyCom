@@ -1,0 +1,122 @@
+# iOS verifications
+
+Checks App Store apps the way ABS checks every other app: an approved verifier publishes a verification with a build script attached, and from then on ABS rebuilds every new version with that script and compares the result with what the store delivers.
+
+Two things differ from the other platforms, and this folder is what handles them:
+
+- **The store copy** is tied to an Apple account, so nobody can register it as an asset. ABS downloads it itself with [ipatool](https://github.com/majd/ipatool) and keeps it on the build server. It is never uploaded anywhere.
+- **The build** needs Xcode, so the build script does not run on the build server. ABS sends it to a GitHub-hosted Mac (the workflow of `WalletScrutiny/ios-builds`), fetches the unsigned app it leaves and compares on the build server.
+
+The comparison needs no decryption: the store copy's code is encrypted, but its signature keeps a SHA-256 of every page of the code as it was before encryption, and the rebuild is checked against those.
+
+Everything is off until `FEATURE_IOS` in `config.mjs` is `true`.
+
+## What happens in a cycle
+
+1. ABS takes the verifications with platform `ios` that have a file ending in `build.sh` attached. Their `i` tags are the App Store bundle ids to watch.
+2. `store-watch/ios_store_watch.py` asks the App Store for the current version of each and downloads the ones not on disk yet, to `<store folder>/<bundle id>/<version>/` with a `record.json` (version, build number, Xcode build, hashes).
+3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script.
+4. The job runs `verify.mjs` under asciinema, like a build script. It:
+   - starts the workflow with the script, the version, the build number and the Xcode build of the store copy;
+   - waits for the run and prints the Mac's log into the recording;
+   - downloads the unsigned app and compares it with the store copy;
+   - writes `COMPARISON_RESULTS.yaml`.
+5. ABS posts the result in Buzz and, with `IOS_PUBLISH_VERIFICATIONS` on, publishes it as a WS Bot verification.
+
+## Results
+
+| Result | When | Published |
+| --- | --- | --- |
+| `reproducible` | Every difference is one the App Store or code signing makes | yes |
+| `not_reproducible` | Anything else differs; the notes name the files | yes |
+| `ftbfs` | The build script failed on the Mac (the step named `Build`) | yes |
+| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` (see Limits), or a store copy without pre-encryption hashes | never |
+| none | Anything else: no such Xcode on the runner, a cancelled run, GitHub down, a missing token. The database row becomes `error` | never |
+
+"Published" needs `IOS_PUBLISH_VERIFICATIONS`. While it is `false`, a result only reaches the database and Buzz, so the first ones can be checked by hand.
+
+A verification is filed under the SHA-256 of the store copy's main executable (`executable_sha256` in `record.json`). The IPA cannot serve: it carries the Apple account it was downloaded with. The executable should be the same for every account; that has not been checked with a second account yet.
+
+## Setup, once
+
+1. **ipatool** on the build server, logged in as the service user with an Apple account that "bought" each app (free apps too; `--purchase` does that on first download). See `store-watch/README.md`. Put the keychain passphrase in a file only the service user can read.
+2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`. ABS never pushes to that repository.
+3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read.
+4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file has the lines, commented out, to load both secrets from the credential store like the others.
+5. Set `FEATURE_IOS = true` in `config.mjs` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
+6. Publish the first verification of an app with platform `ios`, its build script attached, like for any other app (next section).
+
+## A wallet's build script
+
+One file whose name ends in `build.sh`, attached to a verification with platform `ios`. It runs on the Mac only, in an empty folder, with the Xcode of the store copy already selected:
+
+```
+<script> --version <version> --build <build number> --output <folder>
+```
+
+- It must leave exactly one unsigned `.app` folder in `<folder>`.
+- A non-zero exit is `ftbfs`.
+- It gets no secret and no token, and the hosted Mac is thrown away after the run.
+- Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
+- At most about 60,000 characters after gzip and base64 (GitHub's limit for a workflow's inputs).
+
+A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape; it has not been run.
+
+The verification that carries the script needs a hash like any other. Use the `executable_sha256` of the store copy it was tried on. ABS then leaves that version alone and builds the next ones.
+
+## Trying a script by hand
+
+On the build server, in a shell of the service user (`sudo -u build-server -H bash`), with a store copy on disk:
+
+```bash
+cd /opt/build-server/walletScrutinyCom/external/build_server
+# Only if the store copy is not there yet; needs IPATOOL_KEYCHAIN_PASSPHRASE set.
+python3 ios/store-watch/ios_store_watch.py download com.example.wallet --state ~/ios-store-copies
+mkdir /tmp/ios-try && node ios/verify.mjs \
+  --app-id com.example.wallet \
+  --recipe /path/to/example_build.sh \
+  --binary ~/ios-store-copies/com.example.wallet/1.2.3/com.example.wallet-1.2.3.ipa \
+  --out /tmp/ios-try
+```
+
+It prints what ABS would record and writes `COMPARISON_RESULTS.yaml` to `--out`. Nothing is published and the database is not touched.
+
+## Day to day
+
+- Every result is posted in the channel of the regression alerts, first line `📱 [ios]` (`IOS_BUZZ_RESULTS`). A build without a result names the step it stopped at and the Mac run; the reason is in the ABS log and the recording.
+- A build that ended in `error` is not tried again with the same script. Remove its row ("Retry a build the ABS already attempted" in the main README) or publish a newer script.
+- A GitHub outage (an HTTP 5xx answer, a reset connection) in the recording is retried later, like a package-server outage.
+- A store copy made with an Xcode that the runner image no longer has cannot be rebuilt: the run fails in the step `Xcode`, which is no verdict. GitHub replaces old Xcode patch versions, so old store copies go first.
+- An iOS job holds one of the queue's slots while it waits for the Mac, up to `IOS_BUILD_TIMEOUT_MINUTES`.
+- ipatool's login expires now and then; the store watch then logs an auth error and `ipatool auth login` has to be repeated by hand.
+
+## Limits
+
+- **Asset catalogs.** Comparing `Assets.car` needs Xcode's `assetutil`, which the build server does not have. A rebuild whose only uncompared file is `Assets.car` is `inconclusive`, never `reproducible`. Nearly every app has one, so today the best result is "the code matches, the images were not compared". Closing this means comparing the catalogs on the Mac, which means sending the store's `Assets.car` there: a decision, not a detail.
+- **The comparer** is Gem Wallet's `compare.py` (GPL-3.0) at a commit of a pull request that is not merged yet (`IOS_COMPARER` in `config.mjs`). It is not copied into this repository: ABS downloads it once, checks every file's SHA-256 and refuses any change. It runs as the ABS user on a file that comes from the Mac build.
+- **The signature is not verified.** The comparison trusts the page hashes in the store copy's signature; that the copy is Apple's rests on ABS downloading it itself.
+- **Not covered by a match:** entitlements and the provisioning profile (they live in the signature), and whatever an IPA holds outside the app.
+- **The passphrase** is passed to ipatool on its command line (it has no other way), so other users of the build server can see it while a download runs. It only unlocks ipatool's session file in the service user's home.
+- **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on GitHub's Macs in the organization's name, and nothing else.
+
+## Files
+
+| File | Does |
+| --- | --- |
+| `config.mjs` | The flags and every setting |
+| `ios.mjs` | The iOS part of a cycle: which apps, store watch, queueing, what happens with a result |
+| `store-watch.mjs`, `store-watch/` | Runs the store watch and reads the store copies it leaves |
+| `verify.mjs` | The driver a job runs: Mac build, download, comparison, result |
+| `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifact |
+| `comparer.mjs` | Fetches the pinned comparer, runs it and reads its report |
+| `workflow/build.yml` | The workflow of the builds repository |
+| `examples/` | An example build script |
+| `test/` | Tests; `npm test` runs them with the others |
+
+The rest of ABS knows about iOS in three places: `index.mjs` calls `runIosCycle`, `verifications.mjs` lets a job name what it launches and what happens with its result (`prepareLaunch`, `publishResult`) and skips assets of platform `ios`, and `inconclusive` is a result that is recorded and never published.
+
+## Tests
+
+`npm test` covers everything here against stand-ins: a local server in place of GitHub's API, synthetic apps built by `test/fixtures/make_ipas.py` (an "encrypted" executable with a signature that carries pre-encryption hashes), a stand-in for ipatool. `IOS_NETWORK_TESTS=1 npm test` also downloads the pinned comparer and runs the driver with it on those apps.
+
+Not covered by any test, because it needs the real thing: a run of the workflow on GitHub, a real build on a Mac, and a real App Store copy.

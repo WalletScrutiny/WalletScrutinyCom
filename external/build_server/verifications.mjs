@@ -32,6 +32,7 @@ import { buildVerificationContent } from '../../src/build-server-report.mjs';
 
 export { buildVerificationContent };
 import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
+import { IOS_PLATFORM } from './ios/config.mjs';
 import { readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
@@ -50,7 +51,10 @@ import { getApkSignerForHashes, missedApkSignerLookups, selectCandidatesBySigner
 
 // Verdicts a build script may write to COMPARISON_RESULTS.yaml. Each one is
 // published to Nostr, whatever the script's exit code was.
-const PUBLISHABLE_VERDICTS = ['reproducible', 'not_reproducible', 'ftbfs'];
+export const PUBLISHABLE_VERDICTS = ['reproducible', 'not_reproducible', 'ftbfs'];
+// Results a job may write that are recorded but never published: nothing
+// differed, but a part could not be compared (iOS, see ios/README.md).
+export const RECORDED_ONLY_VERDICTS = ['inconclusive'];
 
 /**
  * The verification queue: a p-queue that runs at most one job per appId at a
@@ -376,6 +380,10 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
     }
     const appId = getFirstTagValue(asset, 'i');
     const platform = getFirstTagValue(asset, 'platform');
+    // An iOS build script only runs on a Mac (ios/ios.mjs), never here.
+    if (platform === IOS_PLATFORM) {
+      continue;
+    }
     const version = getFirstTagValue(asset, 'version');
     const assetFileEntries = getAssetFileEntries(asset);
     const fileName = pickScriptBinaryEntry(asset)?.fileName
@@ -671,7 +679,12 @@ export async function addJobToQueue({
   downloadedFileName,
   outputFileName,
   githubToken,
-  onCompilationProblem
+  onCompilationProblem,
+  // iOS only (ios/ios.mjs). prepareLaunch names what runs in place of the
+  // saved script and on which binary; publishResult takes the place of
+  // createVerificationAfterCompilation, with the same arguments.
+  prepareLaunch = null,
+  publishResult = createVerificationAfterCompilation
 }) {
   if (isShutdownRequested()) {
     appLog.info('[QUEUE_INFO] Shutdown requested; not queueing new job.');
@@ -682,7 +695,9 @@ export async function addJobToQueue({
     ? `${appId}_${fileHash}_script.sh`
     : outputFileName ?? 'script.sh';
 
-  const buildUser = runsAsBuildUsers() ? buildUserFor(appId) : null;
+  // An iOS job runs ABS's own driver, which needs ABS's files, so it never
+  // runs as a build user, whatever the app id.
+  const buildUser = runsAsBuildUsers() && !prepareLaunch ? buildUserFor(appId) : null;
   const jobPayload = {
     verification,
     appId,
@@ -700,7 +715,8 @@ export async function addJobToQueue({
     buildShFileEvent,
     downloadedFileName,
     outputFileName,
-    githubToken
+    githubToken,
+    prepareLaunch
   };
 
   const verificationAttemptRow = {
@@ -785,7 +801,7 @@ export async function addJobToQueue({
         `to APK versionName ${publishedVersion}: rowId=${dbVerificationRowId}`
       );
     }
-    await createVerificationAfterCompilation(
+    await publishResult(
       returnParamsFromCompilationJob,
       verification,
       publishedVersion,
@@ -823,6 +839,9 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
   let outcome = 'no verdict';
   if (!result.failed) {
     const verdict = readComparisonResults(result.buildDirForThisVerification, arch, appId, version, type)?.verdict;
+    if (RECORDED_ONLY_VERDICTS.includes(verdict)) {
+      return null;
+    }
     if (PUBLISHABLE_VERDICTS.includes(verdict)) {
       if (verdict !== 'ftbfs') {
         return null;
@@ -877,7 +896,8 @@ async function runJobWithPreparation({
   buildShFileEvent,
   downloadedFileName,
   outputFileName,
-  githubToken
+  githubToken,
+  prepareLaunch
 }) {
   const claimedWalletVersion = newWalletVersion;
   const safeVersion = sanitizeFilesystemSegment(newWalletVersion);
@@ -936,11 +956,20 @@ async function runJobWithPreparation({
 
   appLog.debug(`     - saving script to ${scriptWithPath}`);
   saveScriptFromEventMakeExecutable(buildShFileEvent, scriptWithPath);
+  let scriptToRun = scriptWithPath;
   if (buildUser) {
     prepareBuildDirForUser(buildDirForThisVerification, buildUser);
   }
 
-  const result = await startCompilationJob(buildDirForThisVerification, scriptWithPath, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });
+  // An iOS job runs ABS's own driver on the store copy; the script saved above
+  // is what the driver sends to the Mac.
+  if (prepareLaunch) {
+    const launch = await prepareLaunch({ buildDir: buildDirForThisVerification, scriptWithPath });
+    scriptToRun = launch.script;
+    binaryFilePath = launch.binaryFilePath;
+  }
+
+  const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });
   return {
     ...result,
     binaryFilePath,

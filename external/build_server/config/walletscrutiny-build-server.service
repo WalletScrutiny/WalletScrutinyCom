@@ -21,6 +21,15 @@ LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/bu
 # Notification account, the same credential the source analysis units load.
 LoadCredentialEncrypted=source-analysis-alert-nsec:/etc/credstore.encrypted/source-analysis-alert-nsec
 
+# iOS verifications (FEATURE_IOS, ios/README.md): the token that starts the Mac
+# builds and ipatool's keychain passphrase. Uncomment the four lines once both
+# credentials exist; without them ABS reads ~/.ios-builds-token and
+# ~/.ipatool-passphrase.
+#LoadCredentialEncrypted=build-server-ios-builds-token:/etc/credstore.encrypted/build-server-ios-builds-token
+#LoadCredentialEncrypted=build-server-ipatool-passphrase:/etc/credstore.encrypted/build-server-ipatool-passphrase
+#Environment=IOS_BUILDS_TOKEN_FILE=%d/build-server-ios-builds-token
+#Environment=IPATOOL_PASSPHRASE_FILE=%d/build-server-ipatool-passphrase
+
 Environment=WS_BOT_PK_FILE=%d/build-server-ws-bot-pk
 Environment=GITHUB_TOKEN_FILE=%d/build-server-gh-token
 Environment=GITHUB_PUBLIC_TOKEN_FILE=%d/build-server-gh-public-token

@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import struct
 import subprocess
 import sys
@@ -87,15 +88,22 @@ def downloaded_versions(state, bundle_id):
 
 
 def check(apps, state):
+    """The current store version of each app, and whether a lookup failed."""
     found = []
+    failed = False
     for app in apps:
-        current = lookup(app["bundle_id"], app["country"])
+        try:
+            current = lookup(app["bundle_id"], app["country"])
+        except Exception as error:  # one app's failed lookup must not stop the others
+            failed = True
+            print(f"{app['bundle_id']}: lookup failed: {error}", file=sys.stderr)
+            continue
         if current is None:
             print(f"{app['bundle_id']}: not in the {app['country']} storefront", file=sys.stderr)
             continue
         current["new"] = current["version"] not in downloaded_versions(state, app["bundle_id"])
         found.append(current)
-    return found
+    return found, failed
 
 
 # ---------------------------------------------------------------- step 2
@@ -134,6 +142,9 @@ def download(bundle_id, state, external_version_id=None, country="us"):
     )
     if record["bundle_id"] != bundle_id:
         raise RuntimeError(f"asked for {bundle_id}, ipatool delivered {record['bundle_id']}; left in {ipa}")
+    # The version names a folder, and it comes from the app's own Info.plist.
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]*", record["version"] or "") or ".." in record["version"]:
+        raise RuntimeError(f"{bundle_id}: the download has an unusable version {record['version']!r}; left in {ipa}")
     if not external_version_id and record["version"] != store["version"]:
         print(f"{bundle_id}: the store lists {store['version']}, the download is {record['version']}", file=sys.stderr)
     final = state / bundle_id / record["version"]
@@ -270,17 +281,16 @@ def main():
                 parser.error("download needs a bundle id")
             print(json.dumps(download(arguments.target, state, arguments.external_version_id, arguments.country), indent=2))
         else:
-            found = check(load_apps(arguments.apps), state)
+            found, failed = check(load_apps(arguments.apps), state)
             if arguments.command == "check":
                 print(json.dumps(found, indent=2))
-                return 0
-            failed = False
+                return 1 if failed else 0
             for app in (app for app in found if app["new"]):
                 try:
                     record = download(app["bundle_id"], state, country=app["country"])
                     note = "" if record["pre_encryption_hashes"] else "  NO PRE-ENCRYPTION HASHES"
                     print(f"{app['bundle_id']} {record['version']}: downloaded, Xcode {record['xcode_build']}{note}")
-                except RuntimeError as error:
+                except Exception as error:  # a broken download must not stop the other apps
                     failed = True
                     print(f"{app['bundle_id']} {app['version']}: {error}", file=sys.stderr)
             return 1 if failed else 0

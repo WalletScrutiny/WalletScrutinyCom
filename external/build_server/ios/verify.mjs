@@ -1,0 +1,395 @@
+#!/usr/bin/env node
+// The iOS driver: rebuilds one App Store version on a GitHub-hosted Mac with a
+// wallet's build script and compares the result with the store copy.
+//
+// ABS runs it under asciinema in place of the build script itself (the build
+// script only runs on the Mac), so what it prints is the published recording.
+// It can also be run by hand to try a build script; see README.md.
+//
+//   verify.mjs --app-id <bundle id> --recipe <build.sh> --binary <store copy .ipa>
+//              [--version <version>] [--out <folder>]
+//
+// It ends with COMPARISON_RESULTS.yaml in the output folder and exit code 0
+// when it reached a result, whatever the result is, and with exit code 1 and
+// no file when it could not (GitHub unreachable, no such Xcode, ...).
+
+import { randomUUID } from 'node:crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import yaml from 'js-yaml';
+import {
+  GITHUB_API_URL,
+  IOS_ARTIFACT_FILE,
+  IOS_ARTIFACT_MAX_BYTES,
+  IOS_ARTIFACT_NAME,
+  IOS_BUILD_LOG_MAX_BYTES,
+  IOS_BUILD_POLL_SECONDS,
+  IOS_BUILD_STEP_NAME,
+  IOS_BUILD_TIMEOUT_MINUTES,
+  IOS_BUILDS_REF,
+  IOS_BUILDS_REPO,
+  IOS_BUILDS_RUNNER,
+  IOS_BUILDS_TOKEN_FILE,
+  IOS_BUILDS_WORKFLOW,
+  IOS_COMPARER,
+  IOS_COMPARER_DIR,
+  IOS_RECIPE_INPUT_MAX_CHARS,
+  IOS_RUN_START_TIMEOUT_SECONDS
+} from './config.mjs';
+import { classifyComparison, ensureComparer, runComparer } from './comparer.mjs';
+import { createGithubActions } from './github-actions.mjs';
+import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
+
+export const RESULTS_FILE = 'COMPARISON_RESULTS.yaml';
+// Polls of a running build that may fail in a row (GitHub hiccups) before the
+// driver gives up.
+const MAX_FAILED_POLLS = 10;
+
+const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export function parseDriverArgs(argv) {
+  const names = {
+    '--app-id': 'appId',
+    '--recipe': 'recipePath',
+    '--binary': 'storeCopy',
+    '--version': 'version',
+    '--record': 'recordPath',
+    '--out': 'outDir',
+    '--token-file': 'tokenFile',
+    '--api-url': 'apiUrl',
+    '--comparer-dir': 'comparerDir',
+    '--repo': 'repo',
+    '--runner': 'runner'
+  };
+  const options = {};
+  for (let index = 0; index < argv.length; index += 2) {
+    const key = names[argv[index]];
+    const value = argv[index + 1];
+    if (!key || value === undefined) {
+      throw new Error(`unknown or incomplete argument: ${argv[index]}`);
+    }
+    options[key] = value;
+  }
+  for (const [flag, key] of [['--app-id', 'appId'], ['--recipe', 'recipePath'], ['--binary', 'storeCopy']]) {
+    if (!options[key]) {
+      throw new Error(`${flag} is required`);
+    }
+  }
+  return options;
+}
+
+/** SCRIPT_VERSION="v1.2.3" of a build script, the convention of the other platforms' scripts. */
+export function recipeVersion(recipe) {
+  return recipe.match(/^SCRIPT_VERSION=["']?([A-Za-z0-9._-]+)["']?\s*$/m)?.[1] ?? null;
+}
+
+/** The record the store watch wrote next to the IPA, checked against what is asked for. */
+export async function readStoreRecord({ recordPath, storeCopy, appId, version }) {
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`cannot read the store copy's record ${recordPath}: ${error.message}`);
+  }
+  if (record.bundle_id !== appId) {
+    throw new Error(`the store copy is ${record.bundle_id}, not ${appId}`);
+  }
+  if (version && record.version !== version) {
+    throw new Error(`the store copy is version ${record.version}, not ${version}`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(record.executable_sha256 ?? '') || !record.xcode_build || !record.version) {
+    throw new Error(`the record ${recordPath} lacks the version, the Xcode build or the executable's hash`);
+  }
+  if (await sha256OfFile(storeCopy) !== record.ipa_sha256) {
+    throw new Error(`${storeCopy} is not the file its record describes (SHA-256 differs)`);
+  }
+  return record;
+}
+
+/** The inputs of workflow/build.yml for one build. */
+export function workflowInputs({ appId, record, recipe, requestId, runner }) {
+  return {
+    app_id: appId,
+    version: record.version,
+    build_number: String(record.build ?? ''),
+    xcode_build: record.xcode_build,
+    recipe: encodeRecipe(recipe, IOS_RECIPE_INPUT_MAX_CHARS),
+    recipe_sha256: sha256Hex(recipe),
+    request_id: requestId,
+    runner
+  };
+}
+
+/**
+ * Start the Mac build and return its run. GitHub names the run in its answer;
+ * when it does not, the run is the one whose title carries requestId.
+ */
+export async function startBuild({ github, workflow, ref, inputs, requestId, startTimeoutMs, pollMs = 5000, sleep = sleepMs, say }) {
+  const dispatchedId = await github.dispatch(workflow, ref, inputs);
+  if (dispatchedId) {
+    return github.getRun(dispatchedId);
+  }
+  say('GitHub did not name the run it started; looking for it by its title...');
+  const deadline = Date.now() + startTimeoutMs;
+  for (;;) {
+    const run = await github.findRun(workflow, requestId).catch(() => null);
+    if (run) {
+      return run;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`the run GitHub started did not show up within ${formatDuration(startTimeoutMs / 1000)}`);
+    }
+    await sleep(pollMs);
+  }
+}
+
+/** Poll the run until it is completed; resolves to its final state. */
+export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sleepMs, now = Date.now, say }) {
+  const started = now();
+  let lastStatus = null;
+  let lastNote = started;
+  let failedPolls = 0;
+  for (;;) {
+    let run = null;
+    try {
+      run = await github.getRun(runId);
+      failedPolls = 0;
+    } catch (error) {
+      failedPolls += 1;
+      say(`  could not ask GitHub for the run's state (${failedPolls} in a row): ${error.message}`);
+      if (failedPolls >= MAX_FAILED_POLLS) {
+        throw new Error(`GitHub did not answer ${MAX_FAILED_POLLS} times in a row`);
+      }
+    }
+    const elapsed = formatDuration((now() - started) / 1000);
+    if (run) {
+      if (run.status === 'completed') {
+        say(`  completed after ${elapsed}: ${run.conclusion}`);
+        return run;
+      }
+      if (run.status !== lastStatus) {
+        say(`  ${run.status} (${elapsed})`);
+        lastStatus = run.status;
+        lastNote = now();
+      } else if (now() - lastNote >= 10 * 60 * 1000) {
+        say(`  still ${run.status} (${elapsed})`);
+        lastNote = now();
+      }
+    }
+    if (now() - started >= timeoutMs) {
+      throw new Error(`the Mac build was not done after ${formatDuration(timeoutMs / 1000)}; it may still be running: ${run?.html_url ?? `run ${runId}`}`);
+    }
+    await sleep(pollMs);
+  }
+}
+
+/**
+ * What a completed run means: 'built' (go on and compare), 'ftbfs' (the build
+ * script itself failed), or 'error' (anything else: no such Xcode on the
+ * runner, a cancelled or timed-out run, a GitHub failure), which is no verdict
+ * about the app.
+ */
+export function classifyRun(run, jobs, buildStepName = IOS_BUILD_STEP_NAME) {
+  if (run.conclusion === 'success') {
+    return { state: 'built' };
+  }
+  const steps = jobs.flatMap(job => job.steps ?? []);
+  const failed = steps.filter(step => step.conclusion === 'failure').map(step => step.name);
+  if (run.conclusion === 'failure' && failed.length === 1 && failed[0] === buildStepName) {
+    return { state: 'ftbfs', reason: 'the build script failed on the Mac' };
+  }
+  const where = failed.length ? ` in step ${failed.join(', ')}` : '';
+  return { state: 'error', reason: `the run ended as ${run.conclusion}${where}, which is not a failure of the build script` };
+}
+
+export function writeResults(outDir, { verdict, scriptVersion, notes, hashes }) {
+  const file = path.join(outDir, RESULTS_FILE);
+  fs.writeFileSync(file, yaml.dump({
+    verdict,
+    script_version: scriptVersion ?? null,
+    hashes,
+    notes: notes.join('\n')
+  }, { lineWidth: -1 }));
+  return file;
+}
+
+/**
+ * The whole verification. Resolves to the outcome it wrote to
+ * COMPARISON_RESULTS.yaml: reproducible, not_reproducible, ftbfs or
+ * inconclusive. Throws when no result could be reached; the error then
+ * carries `stage`, what the driver was doing in fixed words, and `runUrl`,
+ * the Mac run when one was started.
+ */
+export async function verify(options, deps = {}) {
+  const progress = { stage: 'reading the store copy and the build script', runUrl: null };
+  try {
+    return await verifySteps(options, deps, progress);
+  } catch (error) {
+    throw Object.assign(error, progress);
+  }
+}
+
+async function verifySteps(options, {
+  say = line => process.stdout.write(`${line}\n`),
+  write = chunk => process.stdout.write(chunk),
+  fetchImpl = globalThis.fetch,
+  sleep = sleepMs,
+  githubFactory = createGithubActions
+}, progress) {
+  const {
+    appId,
+    recipePath,
+    storeCopy,
+    version = null,
+    outDir = process.cwd(),
+    recordPath = path.join(path.dirname(storeCopy), 'record.json'),
+    tokenFile = IOS_BUILDS_TOKEN_FILE,
+    apiUrl = GITHUB_API_URL,
+    comparerDir = IOS_COMPARER_DIR,
+    comparer = IOS_COMPARER,
+    repo = IOS_BUILDS_REPO,
+    workflow = IOS_BUILDS_WORKFLOW,
+    ref = IOS_BUILDS_REF,
+    runner = IOS_BUILDS_RUNNER,
+    buildTimeoutMs = IOS_BUILD_TIMEOUT_MINUTES * 60 * 1000,
+    pollMs = IOS_BUILD_POLL_SECONDS * 1000,
+    startTimeoutMs = IOS_RUN_START_TIMEOUT_SECONDS * 1000
+  } = options;
+
+  say('=== WalletScrutiny iOS verification ===');
+  const record = await readStoreRecord({ recordPath, storeCopy, appId, version });
+  const recipe = fs.readFileSync(recipePath);
+  const recipeSha256 = sha256Hex(recipe);
+  const scriptVersion = recipeVersion(recipe.toString('utf8'));
+  const hashes = [record.executable_sha256];
+  say(`App:           ${appId} ${record.version} (build ${record.build ?? 'unknown'})`);
+  say(`Store copy:    ${path.basename(storeCopy)}, built with Xcode ${record.xcode_build}`);
+  say(`  executable:  ${record.executable}, SHA-256 ${record.executable_sha256}`);
+  say(`  encrypted:   ${record.encrypted ? 'yes' : 'no'}, pre-encryption hashes: ${record.pre_encryption_hashes ? 'yes' : 'no'}`);
+  say(`Build script:  ${path.basename(recipePath)}${scriptVersion ? ` ${scriptVersion}` : ''}, SHA-256 ${recipeSha256}`);
+  say(`Mac build:     ${repo}, ${workflow} on ${ref}, runner ${runner}`);
+
+  const finish = (verdict, notes) => {
+    const file = writeResults(outDir, { verdict, scriptVersion, notes, hashes });
+    say('');
+    say('=== Result ===');
+    for (const note of notes) {
+      say(note);
+    }
+    say(`verdict: ${verdict}`);
+    say(`written to ${path.basename(file)}`);
+    return verdict;
+  };
+
+  if (record.encrypted && !record.pre_encryption_hashes) {
+    return finish('inconclusive', [
+      `App Store copy ${record.version} (build ${record.build ?? 'unknown'}), executable SHA-256 ${record.executable_sha256}.`,
+      'Its code is encrypted and its signature carries no pre-encryption hashes, so a rebuild has nothing to be compared with. Nothing was built.'
+    ]);
+  }
+
+  progress.stage = 'starting the Mac build';
+  const github = githubFactory({ token: readSecretFile(tokenFile, 'GitHub token'), repo, apiUrl, fetchImpl });
+  const requestId = `ws-${randomUUID().slice(0, 13)}`;
+
+  say('');
+  say('=== Build on the Mac ===');
+  const started = await startBuild({
+    github,
+    workflow,
+    ref,
+    requestId,
+    startTimeoutMs,
+    sleep,
+    say,
+    inputs: workflowInputs({ appId, record, recipe, requestId, runner })
+  });
+  say(`Run: ${started.html_url ?? `${repo} run ${started.id}`}`);
+  progress.runUrl = started.html_url ?? null;
+  progress.stage = 'waiting for the Mac build';
+  const run = await waitForRun({ github, runId: started.id, timeoutMs: buildTimeoutMs, pollMs, sleep, say });
+  progress.stage = 'reading the outcome of the Mac build';
+  const jobs = await github.listJobs(run.id);
+  for (const job of jobs) {
+    for (const step of job.steps ?? []) {
+      say(`  ${String(step.number).padStart(2)}. ${step.name}: ${step.conclusion ?? step.status}`);
+    }
+  }
+  for (const job of jobs) {
+    try {
+      const log = await github.jobLog(job.id);
+      say('');
+      say(`--- log of the Mac job "${job.name}" ---`);
+      write(capText(log, IOS_BUILD_LOG_MAX_BYTES).replace(/\r?\n?$/, '\n'));
+      say('--- end of the log ---');
+    } catch (error) {
+      say(`(the log of the Mac job could not be fetched: ${error.message})`);
+    }
+  }
+
+  const runNote = `Rebuilt on a GitHub-hosted Mac with Xcode ${record.xcode_build}: ${run.html_url ?? `${repo} run ${run.id}`}`;
+  const storeNote = `Compared with App Store copy ${record.version} (build ${record.build ?? 'unknown'}), executable SHA-256 ${record.executable_sha256}.`;
+  const built = classifyRun(run, jobs);
+  if (built.state === 'ftbfs') {
+    return finish('ftbfs', [runNote, `Nothing to compare: ${built.reason}.`]);
+  }
+  if (built.state !== 'built') {
+    progress.stage = 'building on the Mac: the run failed outside the build script';
+    throw new Error(built.reason);
+  }
+  progress.stage = 'fetching the rebuilt app';
+
+  say('');
+  say('=== Rebuilt app ===');
+  const artifact = (await github.listArtifacts(run.id)).find(found => found.name === IOS_ARTIFACT_NAME && !found.expired);
+  if (!artifact) {
+    throw new Error(`the run has no artifact named ${IOS_ARTIFACT_NAME}`);
+  }
+  if (artifact.size_in_bytes > IOS_ARTIFACT_MAX_BYTES) {
+    throw new Error(`the rebuilt app is ${artifact.size_in_bytes} bytes, more than the ${IOS_ARTIFACT_MAX_BYTES} allowed`);
+  }
+  const zipPath = path.join(outDir, 'rebuilt-artifact.zip');
+  const rebuilt = path.join(outDir, 'rebuilt.ipa');
+  await github.downloadArtifact(artifact.id, zipPath);
+  try {
+    await extractZipEntry(zipPath, IOS_ARTIFACT_FILE, rebuilt, { maxBytes: IOS_ARTIFACT_MAX_BYTES });
+  } finally {
+    fs.rmSync(zipPath, { force: true });
+  }
+  say(`rebuilt.ipa: ${fs.statSync(rebuilt).size} bytes, SHA-256 ${await sha256OfFile(rebuilt)}`);
+
+  say('');
+  say('=== Comparison with the App Store copy ===');
+  progress.stage = 'comparing the rebuilt app with the store copy';
+  const script = await ensureComparer({ baseDir: comparerDir, source: comparer, fetchImpl });
+  say(`Comparer: ${comparer.dir}/compare.py of ${comparer.baseUrl.replace(/^https:\/\/raw\.githubusercontent\.com\//, 'github.com/')} at ${comparer.commit}`);
+  say(`$ compare.py --app-store rebuilt.ipa ${path.basename(storeCopy)}`);
+  const comparison = await runComparer({ script, rebuilt, storeCopy, onOutput: write });
+  say(`(exit code ${comparison.code})`);
+  const outcome = classifyComparison(comparison);
+
+  const notes = [runNote, storeNote, `${outcome.counts}. Result: ${outcome.reason}.`];
+  if (outcome.outcome !== 'reproducible' && outcome.different.length) {
+    const names = outcome.different.map(file => file.name);
+    notes.push(`Differing: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`);
+  }
+  return finish(outcome.outcome, notes);
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  let options = null;
+  try {
+    options = parseDriverArgs(process.argv.slice(2));
+    await verify(options);
+    process.exit(0);
+  } catch (error) {
+    process.stdout.write(`\nERROR while ${error?.stage ?? 'reading the arguments'}: ${error?.message ?? error}\n`);
+    try {
+      fs.writeFileSync(path.join(options?.outDir ?? process.cwd(), FAILURE_FILE), `${JSON.stringify({ stage: error?.stage ?? null, runUrl: error?.runUrl ?? null })}\n`);
+    } catch {
+      // The message above is in the recording either way.
+    }
+    process.exit(1);
+  }
+}
