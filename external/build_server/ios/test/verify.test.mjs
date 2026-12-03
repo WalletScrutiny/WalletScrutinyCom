@@ -7,6 +7,7 @@ import yaml from 'js-yaml';
 
 import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, removeStaleCatalogReleases, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
+import { GithubError } from '../github-actions.mjs';
 import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
@@ -121,6 +122,38 @@ describe('startBuild', () => {
     const github = { dispatch: async () => 12, getRun: async id => ({ id, html_url: 'https://gh.test/run/12' }) };
     const run = await startBuild({ github, workflow: 'build.yml', ref: 'main', inputs: {}, requestId: 'ws-1', startTimeoutMs: 1000, say: () => {} });
     assert.equal(run.id, 12);
+  });
+
+  test('waits while GitHub answers 404 for the run it just named', async () => {
+    let asked = 0;
+    const github = {
+      dispatch: async () => 14,
+      getRun: async id => {
+        asked += 1;
+        if (asked < 3) {
+          throw new GithubError(`GET /actions/runs/${id}: HTTP 404`, { status: 404 });
+        }
+        return { id };
+      }
+    };
+    const run = await startBuild({ github, workflow: 'build.yml', ref: 'main', inputs: {}, requestId: 'ws-4', startTimeoutMs: 60000, pollMs: 1, sleep: async () => {}, say: () => {} });
+    assert.equal(run.id, 14);
+    assert.equal(asked, 3);
+  });
+
+  test('gives up on a named run that stays 404, and on other errors at once', async () => {
+    const notFound = { dispatch: async () => 15, getRun: async () => { throw new GithubError('HTTP 404', { status: 404 }); } };
+    await assert.rejects(
+      startBuild({ github: notFound, workflow: 'build.yml', ref: 'main', inputs: {}, requestId: 'ws-5', startTimeoutMs: 0, sleep: async () => {}, say: () => {} }),
+      /HTTP 404/
+    );
+    let asked = 0;
+    const forbidden = { dispatch: async () => 16, getRun: async () => { asked += 1; throw new GithubError('HTTP 403', { status: 403 }); } };
+    await assert.rejects(
+      startBuild({ github: forbidden, workflow: 'build.yml', ref: 'main', inputs: {}, requestId: 'ws-6', startTimeoutMs: 60000, sleep: async () => {}, say: () => {} }),
+      /HTTP 403/
+    );
+    assert.equal(asked, 1);
   });
 
   test('looks the run up by its title when GitHub names none', async () => {
