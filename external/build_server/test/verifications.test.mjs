@@ -583,6 +583,15 @@ describe('holdBackOutage', () => {
     }
   });
 
+  test('a result that is recorded but never published is not held back either', async () => {
+    freshDb();
+    const row = attemptRow({ platform: 'ios', assetKey: '' });
+    const rowId = insert(row);
+    const held = await holdBackOutage(finishedRun('outage-inconclusive', OUTAGE_LINES, 'inconclusive'), row, rowId, { enabled: true, alert: noAlert });
+    assert.equal(held, null);
+    assert.equal(getById(rowId).endResult, 'queued');
+  });
+
   test('a failure without an outage line takes the usual path', async () => {
     freshDb();
     const rowId = insert(attemptRow());

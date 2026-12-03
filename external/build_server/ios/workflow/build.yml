@@ -1,0 +1,152 @@
+# The workflow of the builds repository (IOS_BUILDS_REPO in ../config.mjs).
+# Copy it there as .github/workflows/build.yml; the build server only starts
+# it and never pushes to that repository.
+#
+# It runs one build script on a GitHub-hosted Mac and keeps the unsigned app
+# the script leaves. The script arrives as an input, so the repository holds
+# nothing about any wallet. The job has no secret and a token without any
+# permission: whatever a script does, all it can reach is its own runner.
+name: iOS build
+run-name: "${{ inputs.app_id }} ${{ inputs.version }} [${{ inputs.request_id }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: App Store bundle id
+        required: true
+        type: string
+      version:
+        description: Version of the App Store copy
+        required: true
+        type: string
+      build_number:
+        description: Build number of the App Store copy (CFBundleVersion)
+        required: false
+        type: string
+        default: ""
+      xcode_build:
+        description: Build of the Xcode the store copy was made with (DTXcodeBuild), like 27B52
+        required: true
+        type: string
+      recipe:
+        description: The build script, gzip then base64
+        required: true
+        type: string
+      recipe_sha256:
+        description: SHA-256 of the build script
+        required: true
+        type: string
+      request_id:
+        description: Set by the build server to find this run
+        required: false
+        type: string
+        default: manual
+      # A list, so that whoever can start a run cannot send it to a paid or a
+      # self-hosted runner. Add a label here when a store copy needs another image.
+      runner:
+        description: Runner label
+        required: false
+        type: choice
+        default: xcode-27
+        options:
+          - xcode-27
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 240
+    # Inputs reach the shell only as environment variables, never as text
+    # pasted into a script.
+    env:
+      APP_ID: ${{ inputs.app_id }}
+      APP_VERSION: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      XCODE_BUILD: ${{ inputs.xcode_build }}
+      RECIPE_SHA256: ${{ inputs.recipe_sha256 }}
+
+    steps:
+      - name: Build script
+        env:
+          RECIPE: ${{ inputs.recipe }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ws"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          mkdir -p "$WORK/source" "$WORK/output"
+          printf '%s' "$RECIPE" | base64 --decode | gunzip > "$WORK/recipe_build.sh"
+          echo "$RECIPE_SHA256  $WORK/recipe_build.sh" | shasum -a 256 -c -
+          chmod +x "$WORK/recipe_build.sh"
+          echo "::group::recipe_build.sh"
+          cat "$WORK/recipe_build.sh"
+          echo "::endgroup::"
+
+      - name: Xcode
+        run: |
+          set -euo pipefail
+          found=""
+          for app in /Applications/Xcode*.app; do
+            [ -L "$app" ] && continue
+            build="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version | awk '/Build version/ { print $3 }')"
+            echo "$app: $build"
+            if [ "$build" = "$XCODE_BUILD" ]; then
+              found="$app"
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::Xcode build $XCODE_BUILD is not installed on this runner"
+            exit 1
+          fi
+          sudo xcode-select -s "$found"
+          echo "DEVELOPER_DIR=$found/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      # The build server reads a failure of this step, and only of this step,
+      # as "failed to build" (IOS_BUILD_STEP_NAME): keep the name. It also
+      # wants the WS_BUILD_SCRIPT_EXIT line, which says the script itself
+      # ended: a runner that dies in this step prints none.
+      - name: Build
+        run: |
+          set -uo pipefail
+          cd "$WORK/source"
+          status=0
+          "$WORK/recipe_build.sh" --version "$APP_VERSION" --build "$BUILD_NUMBER" --output "$WORK/output" || status=$?
+          echo "WS_BUILD_SCRIPT_EXIT=$status"
+          exit "$status"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd "$WORK/output"
+          shopt -s nullglob
+          apps=(*.app)
+          if [ "${#apps[@]}" -ne 1 ] || [ -L "${apps[0]}" ] || [ ! -d "${apps[0]}" ]; then
+            echo "::error::the build script must leave exactly one .app folder in the output folder, found: ${apps[*]:-none}"
+            exit 1
+          fi
+          app="${apps[0]}"
+          mkdir -p "$WORK/package/Payload"
+          cp -R "$app" "$WORK/package/Payload/"
+          (cd "$WORK/package" && zip -qr "$WORK/unsigned.ipa" Payload)
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          {
+            echo "| | |"
+            echo "|---|---|"
+            echo "| App | \`$APP_ID\` $APP_VERSION ($BUILD_NUMBER) |"
+            echo "| Build script SHA-256 | \`$RECIPE_SHA256\` |"
+            echo "| Xcode | $(xcodebuild -version | tr '\n' ' ') |"
+            echo "| macOS | $(sw_vers -productVersion) ($(sw_vers -buildVersion)) |"
+            echo "| \`$executable\` SHA-256 | \`$(shasum -a 256 "$app/$executable" | cut -d ' ' -f 1)\` |"
+            echo "| \`unsigned.ipa\` SHA-256 | \`$(shasum -a 256 "$WORK/unsigned.ipa" | cut -d ' ' -f 1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The names are IOS_ARTIFACT_NAME and IOS_ARTIFACT_FILE of the build server.
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/ws/unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

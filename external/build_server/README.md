@@ -257,6 +257,10 @@ With `FEATURE_OUTAGE_RETRY` on (config), a run that hit an outage of a package s
 - A run that was killed, or that failed before the script started, is an `error` as before.
 - Every match is logged with `[OUTAGE_RETRY]` and the first matching line, so a pattern that holds back real failures shows up in the ABS log.
 
+### iOS verifications
+
+App Store apps are rebuilt on a GitHub-hosted Mac and compared on the build server; switched by `FEATURE_IOS`. Everything about it, setup included, is in [`ios/README.md`](ios/README.md).
+
 ## Technical notes
 
 - The application connects to the same relays as WalletScrutiny.com and publishes the results to Nostr as `WalletScrutiny Bot`

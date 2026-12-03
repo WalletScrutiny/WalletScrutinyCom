@@ -39,6 +39,7 @@ import {
   buildUserAppIdsProblem
 } from './config/config.mjs';
 import { BUILD_USERS, buildUserGate } from './build-users.mjs';
+import { runIosCycle } from './ios/ios.mjs';
 
 async function mainProcess(githubToken, wsBotNostrPrivateKey) {
   appLog.info('------- Starting mainProcess -------');
@@ -58,6 +59,9 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
     }
 
     await verifyAssetsFromRegistry(allVerificationsRaw, appInfo, githubToken);
+
+    // App Store apps (FEATURE_IOS in ios/config.mjs); its builds join the queue below.
+    await runIosCycle(allVerificationsRaw);
 
     appLog.info('[QUEUE_INFO] Waiting for queue to drain...');
     await queue.onIdle();
