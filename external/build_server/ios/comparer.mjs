@@ -105,13 +105,15 @@ export async function ensureComparer({ baseDir, source, fetchImpl = globalThis.f
 
 /**
  * Run compare.py --app-store <rebuilt> <store copy>. Resolves to its exit code
- * and what it printed. -E and -s keep the environment and the user's
+ * and what it printed. `env` is added to ABS's environment: verify.mjs puts
+ * its xcrun stand-in on the PATH there (catalog-listings/xcrun). -E and -s keep the environment and the user's
  * site-packages out; -B keeps Python from writing into the comparer's folder.
  */
-export function runComparer({ script, rebuilt, storeCopy, python = 'python3', timeoutMs = 30 * 60 * 1000, onOutput = () => {} }) {
+export function runComparer({ script, rebuilt, storeCopy, python = 'python3', timeoutMs = 30 * 60 * 1000, env = {}, onOutput = () => {} }) {
   return new Promise((resolve, reject) => {
     const child = spawn(python, ['-E', '-s', '-B', script, '--app-store', rebuilt, storeCopy], {
       cwd: path.dirname(script),
+      env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs
     });

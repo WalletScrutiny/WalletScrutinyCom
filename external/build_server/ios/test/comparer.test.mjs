@@ -1,6 +1,7 @@
 import '../../test/setup.mjs';
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -245,5 +246,31 @@ describe('runComparer', { skip: !hasPython && 'needs python3' }, () => {
     assert.equal(classifyComparison(await runComparer({ script, rebuilt: makeRebuiltIpa('SAME'), storeCopy: path.join(dir, 'store.ipa') })).outcome, 'reproducible');
     // Python wrote nothing next to the script.
     assert.deepEqual(fs.readdirSync(path.dirname(script)), ['compare.py']);
+  });
+});
+
+describe('the xcrun stand-in (catalog-listings/xcrun)', { skip: process.platform === 'win32' }, () => {
+  const XCRUN = new URL('../catalog-listings/xcrun', import.meta.url).pathname;
+  const run = (args, listings) => spawnSync(XCRUN, args, { encoding: 'utf8', env: { PATH: process.env.PATH, WS_CATALOG_LISTINGS: listings } });
+
+  test('answers assetutil --info with the listing of a catalog with the same SHA-256, and fails as assetutil for any other', () => {
+    const dir = tempDir('xcrun');
+    const catalog = path.join(dir, 'tmp1234.car');
+    fs.writeFileSync(catalog, 'catalog bytes');
+    const listings = path.join(dir, 'listings');
+    fs.mkdirSync(listings);
+    fs.writeFileSync(path.join(listings, `${sha256('catalog bytes')}.json`), '[{"Name":"listed"}]');
+
+    const listed = run(['assetutil', '--info', catalog], listings);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.equal(listed.stdout, '[{"Name":"listed"}]');
+
+    fs.writeFileSync(catalog, 'other bytes');
+    const unlisted = run(['assetutil', '--info', catalog], listings);
+    assert.equal(unlisted.status, 1);
+    assert.match(unlisted.stderr, /no listing of the catalog with SHA-256 [0-9a-f]{64}/);
+
+    assert.equal(run(['clang', '--version'], listings).status, 64);
+    assert.notEqual(run(['assetutil', '--info', catalog], '').status, 0);
   });
 });

@@ -6,10 +6,10 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 
-import { IOS_ARTIFACT_FILE, IOS_ARTIFACT_NAME, IOS_BUILD_STEP_NAME, IOS_BUILD_TIMEOUT_MINUTES, IOS_BUILDS_RUNNER, IOS_BUILDS_WORKFLOW } from '../config.mjs';
+import { IOS_ARTIFACT_FILE, IOS_ARTIFACT_NAME, IOS_BUILD_STEP_NAME, IOS_BUILD_TIMEOUT_MINUTES, IOS_BUILDS_RUNNER, IOS_BUILDS_WORKFLOW, IOS_CATALOG_ARTIFACT_NAME, IOS_CATALOG_JOB_NAME } from '../config.mjs';
 import { QUEUE_TIMEOUT_HOURS } from '../../config/config.mjs';
 import { classifyRun, workflowInputs } from '../verify.mjs';
-import { removeTempDirs, tempDir } from './helpers.mjs';
+import { makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
 
@@ -17,6 +17,7 @@ afterEach(removeTempDirs);
 // and the driver in step.
 const workflow = yaml.load(fs.readFileSync(new URL('../workflow/build.yml', import.meta.url), 'utf8'));
 const job = workflow.jobs.build;
+const catalogs = workflow.jobs.catalogs;
 
 describe('workflow/build.yml', () => {
   test('is the file the driver starts', () => {
@@ -91,15 +92,65 @@ describe('workflow/build.yml', () => {
     assert.match(upload.uses, /@[0-9a-f]{40}$/);
   });
 
-  test('gives the job no permission and no input pasted into a script', () => {
+  test('gives the build job no permission and no input pasted into a script', () => {
     assert.deepEqual(workflow.permissions, {});
-    for (const step of job.steps.filter(found => found.run)) {
+    assert.equal(job.permissions, undefined);
+    for (const step of [...job.steps, ...catalogs.steps].filter(found => found.run)) {
       assert.doesNotMatch(step.run, /\$\{\{/, step.name);
     }
   });
 
+  test('the catalog job runs after the build, only with a release, and is named as the driver expects', () => {
+    assert.equal(catalogs.name, IOS_CATALOG_JOB_NAME);
+    assert.equal(catalogs.needs, 'build');
+    assert.match(catalogs.if, /inputs\.catalogs_release != ''/);
+    assert.equal(catalogs['runs-on'], '${{ inputs.runner }}');
+    // Drafts are only visible with push access; nothing else is granted.
+    assert.deepEqual(catalogs.permissions, { contents: 'write' });
+    // The token reaches the one step that downloads the store's catalogs.
+    const withToken = catalogs.steps.filter(step => JSON.stringify(step).includes('github.token'));
+    assert.deepEqual(withToken.map(step => step.name), ['Download the store copy\'s catalogs']);
+    const download = catalogs.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    assert.equal(download.with.name, IOS_ARTIFACT_NAME);
+    const upload = catalogs.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+    assert.equal(upload.with.name, IOS_CATALOG_ARTIFACT_NAME);
+    for (const step of catalogs.steps.filter(found => found.uses)) {
+      assert.match(step.uses, /@[0-9a-f]{40}$/);
+    }
+  });
+
+  test('the listing step names each listing after its catalog\'s SHA-256 and skips what assetutil cannot read', { skip: process.platform === 'win32' }, () => {
+    const list = catalogs.steps.find(step => step.name === 'List the catalogs');
+    const temp = tempDir('catalogs');
+    fs.mkdirSync(path.join(temp, 'rebuilt'));
+    makeZip(path.join(temp, 'rebuilt', 'unsigned.ipa'), {
+      'Payload/Demo.app/Assets.car': 'built',
+      'Payload/Demo.app/Style.bundle/Assets.car': 'unreadable',
+      'Payload/Demo.app/Other.car': 'not a catalog the comparer reads'
+    });
+    fs.mkdirSync(path.join(temp, 'store'));
+    fs.writeFileSync(path.join(temp, 'store', `${sha256('shipped')}.car`), 'shipped');
+    // Stand-ins for Xcode's tools: assetutil lists a catalog as its content.
+    const bin = path.join(temp, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'xcodebuild'), '#!/bin/sh\necho Xcode 27.1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'xcrun'), '#!/bin/sh\ngrep -q unreadable "$3" && exit 1\nprintf \'[{"of":"%s"}]\' "$(cat "$3")"\n', { mode: 0o755 });
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', list.run], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const listings = fs.readdirSync(path.join(temp, 'listings')).sort();
+    assert.deepEqual(listings, [`${sha256('built')}.json`, `${sha256('shipped')}.json`].sort());
+    assert.equal(fs.readFileSync(path.join(temp, 'listings', `${sha256('shipped')}.json`), 'utf8'), '[{"of":"shipped"}]');
+    assert.match(result.stdout, /::warning::assetutil could not read the catalog [0-9a-f]{64}/);
+    // Paths in the app are its own text and stay out of the log.
+    assert.doesNotMatch(result.stdout, /Style\.bundle/);
+  });
+
   test('ends before the driver stops waiting, and the driver before the queue kills it', () => {
-    assert.ok(job['timeout-minutes'] < IOS_BUILD_TIMEOUT_MINUTES);
+    // Both jobs, with time left to wait for two runners.
+    assert.ok(job['timeout-minutes'] + catalogs['timeout-minutes'] + 20 <= IOS_BUILD_TIMEOUT_MINUTES);
     // After the build come the download of the app and the comparison, up to
     // 30 minutes each.
     assert.ok(IOS_BUILD_TIMEOUT_MINUTES + 60 < QUEUE_TIMEOUT_HOURS * 60);
