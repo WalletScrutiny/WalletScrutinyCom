@@ -10,13 +10,22 @@ import { isDebugEnv } from '../config/argv.mjs';
 // rebuilds them on a GitHub-hosted Mac and compares the result with the store
 // copy. Needs ipatool logged in, IOS_BUILDS_TOKEN_FILE and the workflow in
 // IOS_BUILDS_REPO (README.md).
-export const FEATURE_IOS = false;
+export const FEATURE_IOS = true;
 
 // Feature flag: when true, an iOS result with a verdict is published as a WS
 // Bot verification on Nostr, like every other build. While false, results are
 // only stored in the database and posted in Buzz, so the first ones can be
 // checked by hand before anything is public.
 export const IOS_PUBLISH_VERIFICATIONS = false;
+
+// For trying the whole flow before a verifier has published a script: build
+// scripts committed in this folder (paths relative to it), by bundle id. Such
+// a script is used for its app like one attached to an `ios` verification,
+// and any script published on Nostr takes its place. A result from it is
+// never published, only posted in Buzz. Remove an entry once it is not needed.
+export const IOS_LOCAL_SCRIPTS = {
+  'com.gemwallet.ios': 'examples/com.gemwallet.ios_build.sh'
+};
 
 // Post every iOS result in the Buzz channel of the regression alerts, signed
 // by the same account. Needs FEATURE_REGRESSION_ALERTS's ALERT_NOSTR_NSEC_FILE.

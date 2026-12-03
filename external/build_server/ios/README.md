@@ -9,7 +9,7 @@ Two things differ from the other platforms, and this folder is what handles them
 
 The comparison needs no decryption: the store copy's code is encrypted, but its signature keeps a SHA-256 of every page of the code as it was before encryption, and the rebuild is checked against those.
 
-Everything is off until `FEATURE_IOS` in `config.mjs` is `true`.
+`FEATURE_IOS` in `config.mjs` turns all of it on or off; it is on.
 
 ## What happens in a cycle
 
@@ -43,7 +43,7 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`. ABS never pushes to that repository. The workflow only takes the runner labels it lists; a store copy that needs another image means adding the label there and setting `IOS_RUNNER`.
 3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file loads both secrets from the credential store like the others, so create both credentials before installing it: the service does not start without them.
-5. Set `FEATURE_IOS = true` in `config.mjs` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
+5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
 6. Publish the first verification of an app with platform `ios`, its build script attached, like for any other app (next section).
 
 ## A wallet's build script
@@ -62,6 +62,15 @@ One file whose name ends in `build.sh`, attached to a verification with platform
 - At most about 60,000 characters after gzip and base64 (GitHub's limit for a workflow's inputs).
 
 A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape; it has not been run.
+
+### Committed scripts, for trying the flow
+
+`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. Today it holds Gem Wallet's example.
+
+- A script published on Nostr for the same app always goes first.
+- A result from a committed script is never published on Nostr, whatever `IOS_PUBLISH_VERIFICATIONS` says; it is only posted in Buzz.
+- Its database row is filed under `local-` and the script's SHA-256, so an edited script is tried again on the same store copy.
+- Remove the entry once a verifier publishes a script for the app.
 
 The verification that carries the script needs a hash like any other. Use the `executable_sha256` of the store copy it was tried on. ABS then leaves that version alone and builds the next ones.
 

@@ -9,6 +9,7 @@
 // sends it to a GitHub-hosted Mac and compares what comes back. README.md has
 // the whole picture.
 
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -37,6 +38,7 @@ import {
   IOS_BUILDS_TOKEN_FILE,
   IOS_BUZZ_RESULTS,
   IOS_COMPARER_DIR,
+  IOS_LOCAL_SCRIPTS,
   IOS_PLATFORM,
   IOS_PUBLISH_VERIFICATIONS,
   IOS_STORE_COUNTRY,
@@ -48,7 +50,8 @@ import {
 import { FAILURE_FILE, FILE_NAMES_NOTE, readSecretFile } from './ios-utils.mjs';
 import { isBundleId, listStoreCopies, runStoreWatch } from './store-watch.mjs';
 
-const DRIVER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verify.mjs');
+const IOS_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DRIVER = path.join(IOS_ROOT, 'verify.mjs');
 const LAUNCHER_NAME = 'ios_verify.sh';
 
 /** The verifications of platform `ios`, in the map shape getAllVerifications returns. */
@@ -59,6 +62,32 @@ export function iosVerificationsOnly(verifications, platform = IOS_PLATFORM) {
     if (ios.length) {
       found.set(hash, ios);
     }
+  }
+  return found;
+}
+
+/**
+ * The committed scripts of IOS_LOCAL_SCRIPTS, in the shape
+ * filterVerificationsWithBuildScripts returns, marked `local`. Their ids hold
+ * the script's SHA-256, so an edited script is tried again like a newly
+ * published one. created_at 0 puts any script from Nostr first.
+ */
+export function localIosScripts(localScripts = IOS_LOCAL_SCRIPTS, root = IOS_ROOT) {
+  const found = [];
+  for (const [appId, file] of Object.entries(localScripts)) {
+    let content;
+    try {
+      content = fs.readFileSync(path.join(root, file));
+    } catch (error) {
+      appLog.warn(`[IOS] local script of ${appId} not read: ${error.message}`);
+      continue;
+    }
+    const id = `local-${crypto.createHash('sha256').update(content).digest('hex')}`;
+    found.push({
+      local: true,
+      verification: { id, pubkey: '', created_at: 0, tags: [['i', appId], ['platform', IOS_PLATFORM]] },
+      buildShFileEvent: { id, content: content.toString('base64'), tags: [['name', path.basename(file).replace(/\.sh$/, '')], ['extension', 'sh']] }
+    });
   }
   return found;
 }
@@ -215,6 +244,10 @@ export async function queueIosApp({ appId, scripts, verifications, storeDir = IO
     return 'no script';
   }
   const scriptName = sanitizeFilesystemSegment(getFirstTagValue(candidate.buildShFileEvent, 'name'));
+  // A committed script has no verification to publish under.
+  const publish = candidate.local
+    ? (...args) => publishResult(...args.slice(0, 10), { publish: false })
+    : publishResult;
   // Known once the job starts; a job that fails before that has no folder.
   let jobBuildDir = null;
   await addJob({
@@ -235,7 +268,7 @@ export async function queueIosApp({ appId, scripts, verifications, storeDir = IO
       jobBuildDir = buildDir;
       return { script: writeLauncher({ buildDir, recipePath: scriptWithPath, appId, storeCopy: ipaPath, recordPath, ...launcherOptions }) };
     },
-    publishResult,
+    publishResult: publish,
     onCompilationProblem: () => { void reportFailure({ appId, version: record.version, buildDir: jobBuildDir }); }
   });
   return `store copy ${record.version} handed to the queue`;
@@ -250,6 +283,7 @@ export async function runIosCycle(verifications, {
   enabled = FEATURE_IOS,
   storeDir = IOS_STORE_DIR,
   filterScripts = filterVerificationsWithBuildScripts,
+  localScripts = localIosScripts,
   storeWatch = runStoreWatch,
   readPassphrase = () => readSecretFile(IPATOOL_PASSPHRASE_FILE, 'ipatool passphrase'),
   queueApp = queueIosApp
@@ -258,7 +292,7 @@ export async function runIosCycle(verifications, {
     return;
   }
   try {
-    const scripts = await filterScripts(iosVerificationsOnly(verifications));
+    const scripts = [...await filterScripts(iosVerificationsOnly(verifications)), ...localScripts()];
     const appIds = [...new Set(scripts.map(script => getFirstTagValue(script.verification, 'i')))];
     const usable = appIds.filter(isBundleId);
     for (const appId of appIds.filter(id => !usable.includes(id))) {

@@ -259,7 +259,7 @@ With `FEATURE_OUTAGE_RETRY` on (config), a run that hit an outage of a package s
 
 ### iOS verifications
 
-App Store apps are rebuilt on a GitHub-hosted Mac and compared on the build server; off unless `FEATURE_IOS` is set. Everything about it, setup included, is in [`ios/README.md`](ios/README.md).
+App Store apps are rebuilt on a GitHub-hosted Mac and compared on the build server; switched by `FEATURE_IOS`. Everything about it, setup included, is in [`ios/README.md`](ios/README.md).
 
 ## Technical notes
 

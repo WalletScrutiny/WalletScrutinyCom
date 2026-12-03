@@ -9,6 +9,7 @@ import {
   iosFailureText,
   iosResultText,
   iosVerificationsOnly,
+  localIosScripts,
   queueIosApp,
   recordIosResult,
   reportIosFailure,
@@ -253,6 +254,49 @@ describe('queueIosApp', () => {
   });
 });
 
+describe('local scripts', () => {
+  test('reads each committed script as an iOS script of its app', () => {
+    const root = tempDir('local');
+    fs.writeFileSync(path.join(root, 'a.b_build.sh'), '#!/bin/bash\necho a\n');
+    const [entry, ...more] = localIosScripts({ 'a.b': 'a.b_build.sh', 'c.d': 'missing_build.sh' }, root);
+    assert.deepEqual(more, []);
+    assert.equal(entry.local, true);
+    assert.match(entry.verification.id, /^local-[0-9a-f]{64}$/);
+    assert.equal(entry.buildShFileEvent.id, entry.verification.id);
+    assert.deepEqual(entry.verification.tags, [['i', 'a.b'], ['platform', 'ios']]);
+    assert.equal(Buffer.from(entry.buildShFileEvent.content, 'base64').toString(), '#!/bin/bash\necho a\n');
+    assert.deepEqual(entry.buildShFileEvent.tags, [['name', 'a.b_build'], ['extension', 'sh']]);
+
+    // An edited script gets a new id, so it is tried again.
+    fs.writeFileSync(path.join(root, 'a.b_build.sh'), '#!/bin/bash\necho b\n');
+    assert.notEqual(localIosScripts({ 'a.b': 'a.b_build.sh' }, root)[0].verification.id, entry.verification.id);
+  });
+
+  test('the committed Gem script is found', () => {
+    const [entry] = localIosScripts();
+    assert.equal(entry.verification.tags[0][1], 'com.gemwallet.ios');
+    assert.match(Buffer.from(entry.buildShFileEvent.content, 'base64').toString(), /SCRIPT_VERSION=/);
+  });
+
+  test('a script from Nostr goes first, and a local one is never published', async () => {
+    const [local] = localIosScripts({ 'a.b': 'ios.mjs' });
+    const published = script(verification('v-nostr', 'a.b', 'ios', 5), 'script-nostr');
+    const storeDir = storeWith('a.b', ['1.0.0']);
+    for (const [scripts, expected] of [[[local, published], 'script-nostr'], [[local], local.buildShFileEvent.id]]) {
+      const jobs = [];
+      await queueIosApp({ appId: 'a.b', scripts, verifications: new Map(), storeDir, addJob: async job => { jobs.push(job); } });
+      assert.equal(jobs[0].buildShFileEvent.id, expected);
+    }
+
+    const calls = [];
+    const jobs = [];
+    const publishResult = (...args) => { calls.push(args); };
+    await queueIosApp({ appId: 'a.b', scripts: [local], verifications: new Map(), storeDir, publishResult, addJob: async job => { jobs.push(job); } });
+    await jobs[0].publishResult(...Array.from({ length: 10 }, (_, i) => i));
+    assert.deepEqual(calls, [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, { publish: false }]]);
+  });
+});
+
 describe('runIosCycle', () => {
   const all = new Map([
     ['h1', [verification('v1', 'a.b', 'ios'), verification('v2', 'a.b', 'android')]],
@@ -271,6 +315,7 @@ describe('runIosCycle', () => {
       storeWatch: async (apps, watchOptions) => { calls.watched = { apps, watchOptions }; return { ok: true, output: 'a.b 1.0: downloaded\n' }; },
       readPassphrase: () => 'sekrit-pass',
       queueApp: async job => { calls.queued.push(job); return 'queued'; },
+      localScripts: () => [],
       ...overrides
     };
     return { calls, options };
@@ -292,6 +337,14 @@ describe('runIosCycle', () => {
     assert.equal(calls.watched.watchOptions.storeDir, '/store');
     assert.equal(calls.watched.watchOptions.passphrase, 'sekrit-pass');
     assert.deepEqual(calls.queued.map(job => [job.appId, job.storeDir, job.verifications === all]), [['a.b', '/store', true], ['c.d', '/store', true]]);
+  });
+
+  test('a local script brings its app in', async () => {
+    const [local] = localIosScripts({ 'e.f': 'ios.mjs' });
+    const { calls, options } = setup({ filterScripts: async () => [], localScripts: () => [local] });
+    await runIosCycle(all, options);
+    assert.deepEqual(calls.watched.apps, [{ appId: 'e.f', country: 'us' }]);
+    assert.deepEqual(calls.queued.map(job => [job.appId, job.scripts.includes(local)]), [['e.f', true]]);
   });
 
   test('without iOS scripts the store is not asked', async () => {
