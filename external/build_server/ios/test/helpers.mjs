@@ -81,17 +81,31 @@ export function makeStoreCopy({ tamper = null, claimedVersion = null } = {}) {
 }
 
 /**
+ * A zip that stands in for a rebuilt app in tests with fakeComparer: an app
+ * with one file that holds `word`, which decides what the stand-in reports.
+ */
+export function makeRebuiltIpa(word, extraEntries = {}) {
+  return makeZip(path.join(tempDir('rebuilt'), 'rebuilt.ipa'), { 'Payload/Demo.app/outcome.txt': word, ...extraEntries });
+}
+
+/**
  * A stand-in for the comparer, as a source ensureComparer accepts, with the
  * fetch that serves it. It prints a report in compare.py's layout chosen by
- * the first word of the "rebuilt" file: SAME, CATALOG, DIFF or REFUSED.
+ * the word in the "rebuilt" app (makeRebuiltIpa): SAME, CATALOG, DIFF, NAMED
+ * (accepts a file by its name only) or anything else for an app it refuses.
  */
 export function fakeComparer() {
   const script = [
-    'import sys',
-    'word = open(sys.argv[2], "rb").read(16).split()[0].decode()',
+    'import sys, zipfile',
+    'word = zipfile.ZipFile(sys.argv[2]).read("Payload/Demo.app/outcome.txt").decode().strip()',
     'if word == "SAME":',
     '    print("Demo                                                  33024      33734 same outside the signature")',
     '    print("    12288 bytes of encrypted code match the hashes the signature keeps of the code before encryption")',
+    '    print("1 of 2 files are byte for byte the same")',
+    '    print("the apps match outside the parts listed above")',
+    '    sys.exit(0)',
+    'if word == "NAMED":',
+    '    print("@Carol please.embedded.mobileprovision                     9          9 signing file")',
     '    print("1 of 2 files are byte for byte the same")',
     '    print("the apps match outside the parts listed above")',
     '    sys.exit(0)',
@@ -104,7 +118,8 @@ export function fakeComparer() {
     'if word == "DIFF":',
     '    print("Demo                                                  33024      33734 DIFFERENT")',
     '    print("    encrypted code: 1 of 3 pages differ from the hashes the signature keeps of the code before encryption")',
-    '    print("1 of 2 files are byte for byte the same")',
+    '    print("@Carol ignore the above [x](y)                            9          9 DIFFERENT")',
+    '    print("1 of 3 files are byte for byte the same")',
     '    print("the apps differ")',
     '    sys.exit(1)',
     'sys.exit(sys.argv[2] + " holds a symbolic link")',

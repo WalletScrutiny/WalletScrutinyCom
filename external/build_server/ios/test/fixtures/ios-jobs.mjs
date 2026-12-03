@@ -45,6 +45,7 @@ fs.writeFileSync(path.join(value('--out'), 'COMPARISON_RESULTS.yaml'), 'verdict:
 `);
 
 const sent = [];
+const commands = [];
 const send = async text => { sent.push(text); };
 let driverArgs = null;
 
@@ -58,7 +59,11 @@ async function run(order, scriptId, verifications = new Map()) {
     scripts,
     verifications,
     storeDir,
-    publishResult: (...args) => recordIosResult(...args, { publish: false, buzz: true, send, mentionName: 'Carol' }),
+    publishResult: (result, ...args) => {
+      // What ABS would publish as the command it ran.
+      commands.push(result.finalScriptExecutionCommand.replace(BUILD_DIR_PREFIX, '<builds>').replace(APP_ID, '<app>'));
+      return recordIosResult(result, ...args, { publish: false, buzz: true, send, mentionName: 'Carol' });
+    },
     reportFailure: info => reportIosFailure(info, { buzz: true, send, mentionName: 'Carol' }),
     launcherOptions: { driver, tokenFile: path.join(work, 'no-token'), comparerDir: path.join(work, 'comparer'), apiUrl: 'https://api.github.test' }
   });
@@ -90,6 +95,7 @@ try {
   out.sent = sent;
   out.driverArgs = driverArgs?.map(arg => arg.replace(work, '<work>').replace(BUILD_DIR_PREFIX, '<builds>').replace(APP_ID, '<app>').replace(APP_ID, '<app>'));
   out.launcherExists = fs.existsSync(path.join(BUILD_DIR_PREFIX, `${APP_ID}_1.2.3`, 'ios_verify.sh'));
+  out.commands = commands;
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
   for (const root of [BUILD_DIR_PREFIX, CAST_DIR]) {

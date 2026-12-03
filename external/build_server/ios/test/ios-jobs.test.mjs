@@ -36,14 +36,17 @@ test('an iOS job goes through the real queue: launcher, driver, database row, Bu
     assert.deepEqual(out.driverArgs, [
       '--app-id', '<app>',
       '--recipe', '<builds>/<app>_1.2.3/<app>_1.2.3_demo_build.sh',
+      '--binary', '<work>/store/<app>/1.2.3/<app>-1.2.3.ipa',
       '--record', '<work>/store/<app>/1.2.3/record.json',
       '--out', '<builds>/<app>_1.2.3',
       '--token-file', '<work>/no-token',
       '--api-url', 'https://api.github.test',
       '--comparer-dir', '<work>/comparer',
-      '--version', '1.2.3',
-      '--binary', '<work>/store/<app>/1.2.3/<app>-1.2.3.ipa'
+      '--version', '1.2.3'
     ]);
+    // The command a published verification would show names no file outside
+    // the build folder: not the store copy, not where ABS keeps its secrets.
+    assert.deepEqual([...new Set(out.commands)], ['<builds>/<app>_1.2.3/ios_verify.sh --version 1.2.3']);
 
     assert.equal(out.reproducible.outcome, 'store copy 1.2.3 handed to the queue');
     assert.deepEqual(out.reproducible.rows, ['ios 1.2.3 script-1 reproducible']);

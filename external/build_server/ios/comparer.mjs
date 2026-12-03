@@ -85,7 +85,14 @@ export async function ensureComparer({ baseDir, source, fetchImpl = globalThis.f
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, data, { mode: 0o600 });
     }
-    fs.renameSync(incoming, dir);
+    try {
+      fs.renameSync(incoming, dir);
+    } catch (error) {
+      // Another job put it there in the meantime; the check below decides.
+      if (!fs.existsSync(dir)) {
+        throw error;
+      }
+    }
   } finally {
     fs.rmSync(incoming, { recursive: true, force: true });
   }
@@ -141,23 +148,24 @@ const STATUSES = [
 const ENTRY = new RegExp(`^(.*?)\\s+(\\d+)\\s+(\\d+) (${STATUSES.join('|')})$`);
 const SUMMARY = /^(\d+) of (\d+) files are byte for byte the same$/;
 const NEEDS_ASSETUTIL = 'comparing asset catalogs needs assetutil from Xcode';
+const ONLY_IN_STORE_COPY = 'only in the second';
 
-/** The entries of a compare.py report, its summary line and the lines that are neither. */
+/**
+ * The entries of a compare.py report, its summary line and the lines that are
+ * neither. The summary is the last line of that form: compare.py prints it
+ * after every file, so one further up was not printed as a summary.
+ */
 export function parseComparerReport(output) {
+  const lines = output.split(/\r?\n/);
+  let summaryAt = -1;
+  for (let index = lines.length - 1; index >= 0 && summaryAt < 0; index--) {
+    if (SUMMARY.test(lines[index])) {
+      summaryAt = index;
+    }
+  }
   const files = [];
   const unparsed = [];
-  let summary = null;
-  let closing = [];
-  for (const line of output.split(/\r?\n/)) {
-    if (summary) {
-      if (line.trim()) closing.push(line.trim());
-      continue;
-    }
-    const total = line.match(SUMMARY);
-    if (total) {
-      summary = { same: Number(total[1]), total: Number(total[2]) };
-      continue;
-    }
+  for (const line of summaryAt < 0 ? lines : lines.slice(0, summaryAt)) {
     if (line.startsWith('    ') && files.length) {
       files[files.length - 1].details.push(line.trim());
       continue;
@@ -169,52 +177,108 @@ export function parseComparerReport(output) {
       unparsed.push(line);
     }
   }
-  return { files, summary, closing, unparsed };
+  const total = summaryAt < 0 ? null : lines[summaryAt].match(SUMMARY);
+  return {
+    files,
+    summary: total ? { same: Number(total[1]), total: Number(total[2]) } : null,
+    closing: summaryAt < 0 ? [] : lines.slice(summaryAt + 1).map(line => line.trim()).filter(Boolean),
+    unparsed
+  };
+}
+
+// `tail` as whole path parts at the end of a name, at the root of the app or
+// of a bundle inside it.
+function isIn(name, tail) {
+  if (name === tail) {
+    return true;
+  }
+  return name.endsWith(`/${tail}`) && /\.(?:app|appex|framework|bundle|xpc)$/.test(name.slice(0, -tail.length - 1));
+}
+
+/**
+ * Whether a file compare.py accepted although it is not byte for byte the
+ * same is one ABS accepts too. Where compare.py compared contents, yes. Where
+ * it went by the name, it takes anything that ends in
+ * embedded.mobileprovision or lies under SC_Info/, so a file an app could
+ * load, named to fit, would pass: here the name has to be the real one.
+ */
+function accepted(file) {
+  switch (file.status) {
+    case 'same outside the signature':
+    case 'same contents':
+    case 'same apart from the build machine':
+      return true;
+    case 'signing file':
+      return isIn(file.name, '_CodeSignature/CodeResources') || isIn(file.name, 'embedded.mobileprovision');
+    case 'App Store file':
+      if (file.name.startsWith('SC_Info/')) {
+        return file.details.length === 1 && file.details[0] === ONLY_IN_STORE_COPY;
+      }
+      return file.name === 'Info.plist' || path.posix.basename(file.name) === 'Assets.car';
+    default:
+      return false;
+  }
 }
 
 /**
  * What a compare.py run says about the rebuild:
  * - reproducible: it exited 0, its own word for "no difference outside what
- *   the store adds".
- * - inconclusive: nothing differs, but something could not be compared: asset
- *   catalogs (Assets.car need Xcode's assetutil, which only a Mac has) or
- *   encrypted code the store copy carries no hashes for.
- * - not_reproducible: anything else it reported.
- * Throws when it printed no report at all (an app it refused to read).
+ *   the store adds", and every file it accepted is one ABS accepts too.
+ * - not_reproducible: it found a difference (exit 1 or 3).
+ * - inconclusive: nothing differs, but something was not compared: asset
+ *   catalogs (comparing Assets.car needs Xcode's assetutil, which only a Mac
+ *   has), encrypted code the store copy keeps no hashes for (exit 2), or
+ *   files it accepted by a name that is not theirs.
+ * `different` and `questioned` are the files that differ and the ones
+ * accepted by name only. Their names are the app's own text: clean them
+ * before showing them. Throws when it printed no report (an app it refused
+ * to read) or one that does not bear out its exit code.
  */
 export function classifyComparison({ code, output }) {
   const report = parseComparerReport(output);
   if (!report.summary) {
-    throw new Error(`the comparer gave no report (exit code ${code}): ${output.trim().slice(0, 300)}`);
+    throw new Error(`the comparer gave no report (exit code ${code})`);
   }
-  const different = report.files.filter(file => file.status === 'DIFFERENT' || file.status === 'DIFFERENT IMAGES');
-  const counts = `${report.summary.same} of ${report.summary.total} files are byte for byte the same`;
-  const result = (outcome, reason) => ({ outcome, reason, counts, files: report.files, different });
-
-  if (code === 0) {
-    if (different.length || report.unparsed.length) {
-      throw new Error('the comparer exited 0 but its report lists differences or lines that could not be read');
-    }
-    return result('reproducible', report.summary.same === report.summary.total
-      ? 'every file is byte for byte the same'
-      : 'every difference is one the App Store or code signing makes');
-  }
-  if (code === 2) {
-    return result('inconclusive', 'the store copy has encrypted code without pre-encryption hashes, which cannot be compared');
-  }
-  if (code !== 1 && code !== 3) {
+  if (![0, 1, 2, 3].includes(code)) {
     throw new Error(`the comparer ended with exit code ${code}`);
   }
-  const uncompared = different.filter(file =>
-    file.status === 'DIFFERENT' &&
-    path.posix.basename(file.name) === 'Assets.car' &&
-    file.details.length === 1 && file.details[0] === NEEDS_ASSETUTIL);
-  if (code === 1 && different.length > 0 && uncompared.length === different.length && report.unparsed.length === 0) {
-    return result('inconclusive',
-      `everything else matches, but ${uncompared.length === 1 ? 'the asset catalog' : `${uncompared.length} asset catalogs`} ` +
-      `(${uncompared.map(file => file.name).join(', ')}) could not be compared: that needs Xcode's assetutil, which only a Mac has`);
+  const different = report.files.filter(file => file.status === 'DIFFERENT' || file.status === 'DIFFERENT IMAGES');
+  const questioned = report.files.filter(file => !different.includes(file) && !accepted(file));
+  // Every file that is not the same has one line; more or fewer, or a line
+  // that is none, means part of the report was not written as a report line.
+  const addsUp = report.unparsed.length === 0 && report.files.length === report.summary.total - report.summary.same;
+  const counts = `${report.summary.same} of ${report.summary.total} files are byte for byte the same`;
+  const result = (outcome, reason) => ({ outcome, reason, counts, files: report.files, different, questioned });
+  const plural = (count, one, many) => (count === 1 ? one : `${count} ${many}`);
+  const byNameOnly = `the comparer accepted ${plural(questioned.length, 'a file', 'files')} as signing or App Store files that are not where such files belong, so ${questioned.length === 1 ? 'it was' : 'they were'} not compared`;
+
+  if (code === 1 || code === 3) {
+    // The exit code alone says the apps differ. What is left to tell is
+    // whether all of it is asset catalogs nobody could compare here.
+    const uncompared = different.filter(file =>
+      file.status === 'DIFFERENT' &&
+      path.posix.basename(file.name) === 'Assets.car' &&
+      file.details.length === 1 && file.details[0] === NEEDS_ASSETUTIL);
+    if (code === 1 && addsUp && different.length > 0 && uncompared.length === different.length) {
+      const catalogs = `everything else matches, but ${plural(uncompared.length, 'the asset catalog', 'asset catalogs')} could not be compared: that needs Xcode's assetutil, which only a Mac has`;
+      return result('inconclusive', questioned.length ? `${catalogs}; also, ${byNameOnly}` : catalogs);
+    }
+    return result('not_reproducible', different.length
+      ? `${plural(different.length, '1 file differs', 'files differ')}`
+      : 'the comparer reported differences');
   }
-  return result('not_reproducible', different.length
-    ? `${different.length} file${different.length === 1 ? '' : 's'} differ${different.length === 1 ? 's' : ''}`
-    : 'the comparer reported differences');
+
+  // 0 and 2: compare.py found no difference. Its report has to bear that out.
+  if (!addsUp || different.length) {
+    throw new Error(`the comparer exited ${code}, but its report lists differences or does not add up`);
+  }
+  if (questioned.length) {
+    return result('inconclusive', byNameOnly);
+  }
+  if (code === 2) {
+    return result('inconclusive', 'nothing differs, but the store copy keeps no usable pre-encryption hashes for a part of its encrypted code, which could not be compared');
+  }
+  return result('reproducible', report.summary.same === report.summary.total
+    ? 'every file is byte for byte the same'
+    : 'every difference is one the App Store or code signing makes');
 }

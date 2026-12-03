@@ -33,6 +33,7 @@ export const IOS_BUILDS_WORKFLOW = 'build.yml';
 export const IOS_BUILDS_REF = 'main';
 // GitHub's runner label. The xcode-27 image holds every Xcode 27.x build; a
 // store copy made with an Xcode that no hosted image has cannot be rebuilt.
+// The workflow only takes the labels it lists.
 export const IOS_BUILDS_RUNNER = 'xcode-27';
 // Names the workflow file uses. A failed run counts as "failed to build" only
 // when this step failed; a failure anywhere else is ours or GitHub's.
@@ -43,8 +44,9 @@ export const IOS_ARTIFACT_FILE = 'unsigned.ipa';
 export const GITHUB_API_URL = 'https://api.github.com';
 
 // How long ABS waits for a Mac build: the workflow's own limit (240 minutes)
-// plus an hour of waiting for a runner. Must stay below QUEUE_TIMEOUT_HOURS.
-export const IOS_BUILD_TIMEOUT_MINUTES = 300;
+// plus half an hour of waiting for a runner. With the download of the app and
+// the comparison (up to 30 minutes each) it must stay below QUEUE_TIMEOUT_HOURS.
+export const IOS_BUILD_TIMEOUT_MINUTES = 270;
 export const IOS_BUILD_POLL_SECONDS = 60;
 // GitHub starts a dispatched run within seconds; give it this long to show up.
 export const IOS_RUN_START_TIMEOUT_SECONDS = 300;

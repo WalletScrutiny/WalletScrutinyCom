@@ -191,6 +191,21 @@ describe('store watch script', { skip: !hasPython && 'needs python3' }, () => {
     assert.equal(fs.existsSync(ipatoolLog), false);
   });
 
+  test('a version the store lists in another form than the app is downloaded once, not every cycle', async () => {
+    // The store says 1.2, the app's Info.plist says 1.2.0.
+    const { storeDir, script, ipatoolLog } = setup({ 'info.example.demo': { version: '1.2' } }, '1.2.0');
+    const apps = [{ appId: 'info.example.demo', country: 'us' }];
+    const first = await runStoreWatch(apps, { storeDir, timeoutMs: 60000, script });
+    assert.match(first.output, /the store lists 1\.2, the download is 1\.2\.0/);
+    const [copy] = listStoreCopies(storeDir, 'info.example.demo');
+    assert.equal(copy.record.version, '1.2.0');
+    assert.equal(copy.record.store_version, '1.2');
+
+    fs.rmSync(ipatoolLog);
+    assert.deepEqual(await runStoreWatch(apps, { storeDir, timeoutMs: 60000, script }), { ok: true, output: '' });
+    assert.equal(fs.existsSync(ipatoolLog), false);
+  });
+
   test('refuses a download whose version is not usable as a folder name', async () => {
     const { storeDir, script } = setup({ 'info.example.demo': { version: '1.2.3' } }, '../../1.2.3');
     const result = await runStoreWatch([{ appId: 'info.example.demo', country: 'us' }], { storeDir, timeoutMs: 60000, script });

@@ -42,11 +42,15 @@ on:
         required: false
         type: string
         default: manual
+      # A list, so that whoever can start a run cannot send it to a paid or a
+      # self-hosted runner. Add a label here when a store copy needs another image.
       runner:
         description: Runner label
         required: false
-        type: string
+        type: choice
         default: xcode-27
+        options:
+          - xcode-27
 
 permissions: {}
 
@@ -100,12 +104,17 @@ jobs:
           xcodebuild -version
 
       # The build server reads a failure of this step, and only of this step,
-      # as "failed to build" (IOS_BUILD_STEP_NAME): keep the name.
+      # as "failed to build" (IOS_BUILD_STEP_NAME): keep the name. It also
+      # wants the WS_BUILD_SCRIPT_EXIT line, which says the script itself
+      # ended: a runner that dies in this step prints none.
       - name: Build
         run: |
-          set -euo pipefail
+          set -uo pipefail
           cd "$WORK/source"
-          "$WORK/recipe_build.sh" --version "$APP_VERSION" --build "$BUILD_NUMBER" --output "$WORK/output"
+          status=0
+          "$WORK/recipe_build.sh" --version "$APP_VERSION" --build "$BUILD_NUMBER" --output "$WORK/output" || status=$?
+          echo "WS_BUILD_SCRIPT_EXIT=$status"
+          exit "$status"
 
       - name: Package
         run: |

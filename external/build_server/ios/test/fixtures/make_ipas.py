@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a pair of small IPAs that stand in for a rebuild and its App Store copy.
 
-  make_ipas.py <folder> [--tamper code|file] [--version <version>]
+  make_ipas.py <folder> [--tamper code|file|named|flag] [--version <version>]
 
 rebuilt.ipa holds an unsigned, unencrypted app. store.ipa holds the same app
 the way the App Store delivers it: part of the executable is "encrypted"
@@ -12,6 +12,9 @@ copy has (SC_Info/, a signature's CodeResources, two more Info.plist keys).
 
 --tamper code flips one byte of the rebuild inside the encrypted range, which
 only the pre-encryption hashes can catch. --tamper file changes another file.
+--tamper named gives both apps a file with other contents whose name only
+ends like a provisioning profile's. --tamper flag is --tamper code in a
+rebuild that also marks its code as encrypted.
 --version sets the version both apps claim (1.2.3 unless given).
 """
 import hashlib
@@ -121,6 +124,13 @@ def app_files(tamper, version="1.2.3"):
         rebuilt["Demo"] = bytes(changed)
     elif tamper == "file":
         rebuilt["strings.txt"] = b"HELLO\n"
+    elif tamper == "named":
+        rebuilt["main.jsbundle.embedded.mobileprovision"] = b"console.log('as built')\n"
+        store_files["main.jsbundle.embedded.mobileprovision"] = b"console.log('as shipped')\n"
+    elif tamper == "flag":
+        changed = bytearray(executable(code, linkedit, 1))
+        changed[CRYPT_OFFSET + 100] ^= 1
+        rebuilt["Demo"] = bytes(changed)
     elif tamper:
         raise SystemExit(f"unknown --tamper {tamper}")
     return rebuilt, store_files

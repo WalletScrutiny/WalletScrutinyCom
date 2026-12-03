@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 
-import { capText, decodeRecipe, encodeRecipe, extractZipEntry, formatDuration, readSecretFile } from '../ios-utils.mjs';
-import { hasPython, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
+import { capText, decodeRecipe, encodeRecipe, extractZipEntry, FILE_NAMES_NOTE, formatDuration, inspectIpa, isMarkedEncrypted, plainText, readSecretFile } from '../ios-utils.mjs';
+import { hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
 
@@ -28,6 +28,13 @@ describe('readSecretFile', () => {
     }
   });
 
+  test('a bare secret with "=" in it is kept whole', () => {
+    for (const secret of ['correct=horse', 'Zm9vYmFyYmF6cXV4eA==', 'abcDEF123=', 'ABCDEF12=', 'ABCDEF1==', 'a=b=c']) {
+      assert.equal(readSecretFile(write(`${secret}\n`), 'passphrase'), secret);
+      assert.equal(readSecretFile(write(`export IPATOOL_KEYCHAIN_PASSPHRASE='${secret}'\n`), 'passphrase'), secret);
+    }
+  });
+
   test('refuses a file without one usable secret, without quoting it', () => {
     for (const content of ['', "export A='sekrit-AAA'\nexport B='sekrit-BBB'\n", "export A=''\n", 'sekrit-AAA sekrit-BBB\n']) {
       assert.throws(() => readSecretFile(write(content), 'token'), error => {
@@ -40,6 +47,81 @@ describe('readSecretFile', () => {
 
   test('a missing file is named, with the reason', () => {
     assert.throws(() => readSecretFile('/nonexistent/abs-ios/secret', 'token'), /cannot read \/nonexistent\/abs-ios\/secret \(ENOENT\)/);
+  });
+});
+
+describe('plainText', () => {
+  test('keeps plain names and replaces everything a message could be misread by', () => {
+    assert.equal(plainText('Frameworks/Lib.framework/Lib-2+x'), 'Frameworks/Lib.framework/Lib-2+x');
+    assert.equal(plainText('@Carol see [this](https://x.test) `now`\n<b>'), '?Carol see ?this??https?//x.test? ?now???b?');
+    assert.equal(plainText('a'.repeat(200), 10), 'aaaaaaaaaa...');
+    assert.equal(plainText(null), '');
+  });
+
+  test('the notes that name files are told apart by how they start', () => {
+    assert.ok(FILE_NAMES_NOTE.test('Differing: Demo, strings.txt'));
+    assert.ok(FILE_NAMES_NOTE.test('Accepted by name only: x.embedded.mobileprovision'));
+    assert.ok(!FILE_NAMES_NOTE.test('1 of 5 files are byte for byte the same. Result: 1 file differs.'));
+  });
+});
+
+describe('isMarkedEncrypted', () => {
+  // A 64-bit Mach-O header with one segment command and an encryption command.
+  const machO = cryptId => {
+    const header = Buffer.alloc(32);
+    header.writeUInt32LE(0xfeedfacf, 0);
+    header.writeUInt32LE(2, 16);
+    header.writeUInt32LE(72 + 24, 20);
+    const segment = Buffer.alloc(72);
+    segment.writeUInt32LE(0x19, 0);
+    segment.writeUInt32LE(72, 4);
+    const encryption = Buffer.alloc(24);
+    encryption.writeUInt32LE(0x2c, 0);
+    encryption.writeUInt32LE(24, 4);
+    encryption.writeUInt32LE(4096, 8);
+    encryption.writeUInt32LE(8192, 12);
+    encryption.writeUInt32LE(cryptId, 16);
+    return Buffer.concat([header, segment, encryption]);
+  };
+
+  test('reads the flag of the encryption command', () => {
+    assert.equal(isMarkedEncrypted(machO(1)), true);
+    assert.equal(isMarkedEncrypted(machO(0)), false);
+  });
+
+  test('anything else is not marked, however it is cut or broken', () => {
+    assert.equal(isMarkedEncrypted(Buffer.from('#!/bin/sh\n')), false);
+    assert.equal(isMarkedEncrypted(Buffer.alloc(0)), false);
+    assert.equal(isMarkedEncrypted(machO(1).subarray(0, 110)), false);
+    const endless = machO(1);
+    endless.writeUInt32LE(0, 36);
+    assert.equal(isMarkedEncrypted(endless), false);
+  });
+});
+
+describe('inspectIpa', { skip: !hasPython && 'needs python3 for the fixture apps' }, () => {
+  test('finds the encrypted executable of a store copy and none in a rebuild', async () => {
+    const copy = makeStoreCopy();
+    assert.deepEqual(await inspectIpa(copy.ipaPath), { files: 5, oddNames: 0, encrypted: ['Payload/Demo.app/Demo'] });
+    assert.deepEqual(await inspectIpa(copy.rebuilt), { files: 3, oddNames: 0, encrypted: [] });
+  });
+
+  test('counts the names the comparer\'s report could not carry on one line', async () => {
+    const zip = makeZip(path.join(tempDir('names'), 'app.ipa'), {
+      'Payload/Demo.app/plain name.txt': 'a',
+      'Payload/Demo.app/sub/ inner space.txt': 'a',
+      'Payload/Demo.app/line\nbreak.txt': 'a',
+      'Payload/Demo.app/    indented.txt': 'a',
+      'Payload/Demo.app/tab\there.txt': 'a',
+      'Payload/Demo.app/\u00e9t\u00e9.txt': 'a'
+    });
+    assert.deepEqual(await inspectIpa(zip), { files: 6, oddNames: 3, encrypted: [] });
+  });
+
+  test('rejects a file that is no zip', async () => {
+    const file = path.join(tempDir('names'), 'app.ipa');
+    fs.writeFileSync(file, 'not a zip');
+    await assert.rejects(inspectIpa(file), /cannot read app\.ipa/);
   });
 });
 

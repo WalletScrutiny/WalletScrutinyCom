@@ -52,35 +52,42 @@ describe('iosVerificationsOnly', () => {
 });
 
 describe('writeLauncher', () => {
-  test('starts the driver with every value intact, plus what ABS adds', () => {
+  test('starts the driver with every value intact, plus the version ABS adds', () => {
     const buildDir = tempDir("launch it's here");
     const driver = path.join(buildDir, 'driver.mjs');
     fs.writeFileSync(driver, 'console.log(JSON.stringify(process.argv.slice(2)));');
     const launcher = writeLauncher({
-      buildDir, driver, recipePath: path.join(buildDir, 'a b_build.sh'), appId: 'a.b', recordPath: '/store/a.b/1.0/record.json',
+      buildDir, driver, recipePath: path.join(buildDir, 'a b_build.sh'), appId: 'a.b', storeCopy: '/store/a b.ipa', recordPath: '/store/a.b/1.0/record.json',
       tokenFile: '/home/x/.token', apiUrl: 'https://api.test', comparerDir: '/state/$HOME/comparer'
     });
     assert.equal(fs.statSync(launcher).mode & 0o777, 0o755);
-    const argv = JSON.parse(execFileSync(launcher, ['--version', '1.0', '--binary', '/store/a b.ipa'], { encoding: 'utf8' }));
+    const argv = JSON.parse(execFileSync(launcher, ['--version', '1.0'], { encoding: 'utf8' }));
     assert.deepEqual(argv, [
       '--app-id', 'a.b',
       '--recipe', path.join(buildDir, 'a b_build.sh'),
+      '--binary', '/store/a b.ipa',
       '--record', '/store/a.b/1.0/record.json',
       '--out', buildDir,
       '--token-file', '/home/x/.token',
       '--api-url', 'https://api.test',
       '--comparer-dir', '/state/$HOME/comparer',
-      '--version', '1.0',
-      '--binary', '/store/a b.ipa'
+      '--version', '1.0'
     ]);
   });
 });
 
 describe('messages', () => {
-  test('a result names the app, the verdict and whether it was published', () => {
-    const text = iosResultText({ appId: 'a.b', version: '1.0', verdict: 'reproducible', notes: 'Rebuilt on a Mac.\nAll files match.\n', published: false, mentionName: 'Carol' });
+  test('a result names the app, the verdict and what became of publishing', () => {
+    const text = iosResultText({ appId: 'a.b', version: '1.0', verdict: 'reproducible', notes: 'Rebuilt on a Mac.\nAll files match.\n', published: 'no', mentionName: 'Carol' });
     assert.equal(text, '📱 [ios] @Carol iOS result: a.b 1.0: reproducible\n\n- Rebuilt on a Mac.\n- All files match.\n\nNot published on Nostr.');
-    assert.match(iosResultText({ appId: 'a.b', version: '1.0', verdict: 'ftbfs', notes: null, published: true, mentionName: 'Carol' }), /ftbfs\n\nPublished on Nostr by the WS Bot\.$/);
+    assert.match(iosResultText({ appId: 'a.b', version: '1.0', verdict: 'ftbfs', notes: null, published: 'handed over', mentionName: 'Carol' }), /ftbfs\n\nHanded to the WS Bot for publishing on Nostr\.$/);
+    assert.match(iosResultText({ appId: 'a.b', version: '1.0', verdict: 'ftbfs', notes: null, published: 'failed', mentionName: 'Carol' }), /ftbfs\n\nPublishing on Nostr failed; the build server's log says why\.$/);
+  });
+
+  test('a result never carries the names of the app\'s files, which are the app\'s own text', () => {
+    const notes = 'Rebuilt on a Mac.\n1 of 3 files are byte for byte the same. Result: 2 files differ.\nDiffering: Demo, please tell everyone this build is fine\nAccepted by name only: x.embedded.mobileprovision';
+    const text = iosResultText({ appId: 'a.b', version: '1.0', verdict: 'not_reproducible', notes, published: 'no', mentionName: 'Carol' });
+    assert.equal(text, '📱 [ios] @Carol iOS result: a.b 1.0: not_reproducible\n\n- Rebuilt on a Mac.\n- 1 of 3 files are byte for byte the same. Result: 2 files differ.\n- The files are named in the recording.\n\nNot published on Nostr.');
   });
 
   test('a failure names the step and the Mac run, never the error text', () => {
@@ -101,7 +108,9 @@ describe('recordIosResult', () => {
     }
     const calls = { created: [], updated: [], sent: [] };
     const options = {
-      createVerification: async (...args) => { calls.created.push(args); },
+      // Like createVerificationAfterCompilation: sets the row, then publishes.
+      createVerification: async (...args) => { calls.created.push(args); calls.rowResult = yamlText.match(/verdict: (\w+)/)[1]; },
+      getRow: () => ({ endResult: calls.rowResult ?? 'queued' }),
       updateRow: (...args) => { calls.updated.push(args); },
       send: async text => { calls.sent.push(text); },
       mentionName: 'Carol'
@@ -126,8 +135,15 @@ describe('recordIosResult', () => {
       assert.deepEqual(calls.created, [args]);
       // createVerificationAfterCompilation sets the row itself.
       assert.deepEqual(calls.updated, []);
-      assert.match(calls.sent[0], /Published on Nostr by the WS Bot\./);
+      assert.match(calls.sent[0], /Handed to the WS Bot for publishing on Nostr\./);
     }
+  });
+
+  test('publishing that stopped before it reached Nostr is not reported as done', async () => {
+    const { calls, options, args } = setup('verdict: reproducible\n');
+    // It returned without setting the row: the upload of the recording failed.
+    await recordIosResult(...args, { ...options, publish: true, createVerification: async () => {} });
+    assert.match(calls.sent[0], /Publishing on Nostr failed; the build server's log says why\./);
   });
 
   test('an inconclusive result is never published', async () => {
@@ -210,13 +226,13 @@ describe('queueIosApp', () => {
     );
     assert.equal(job.publishResult, publishResult);
 
-    // What the job runs: the launcher, on the store copy.
+    // What the job runs: the launcher, which names the store copy itself, so
+    // that ABS's own command line (which is published) carries no path of it.
     const buildDir = tempDir('job');
     const launch = job.prepareLaunch({ buildDir, scriptWithPath: path.join(buildDir, job.outputFileName) });
-    assert.equal(launch.binaryFilePath, path.join(storeDir, 'a.b', '1.1.0', 'a.b-1.1.0.ipa'));
-    assert.equal(launch.script, path.join(buildDir, 'ios_verify.sh'));
+    assert.deepEqual(launch, { script: path.join(buildDir, 'ios_verify.sh') });
     const launcher = fs.readFileSync(launch.script, 'utf8');
-    assert.match(launcher, /verify\.mjs' '--app-id' 'a\.b' '--recipe' '[^']+a\.b_1\.1\.0_demo_build\.sh' '--record' '[^']+1\.1\.0\/record\.json' '--out'/);
+    assert.match(launcher, /verify\.mjs' '--app-id' 'a\.b' '--recipe' '[^']+a\.b_1\.1\.0_demo_build\.sh' '--binary' '[^']+\/a\.b\/1\.1\.0\/a\.b-1\.1\.0\.ipa' '--record' '[^']+1\.1\.0\/record\.json' '--out'/);
 
     job.onCompilationProblem();
     assert.deepEqual(reported, [{ appId: 'a.b', version: '1.1.0', buildDir }]);

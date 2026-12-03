@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { createGithubActions, GithubError } from '../github-actions.mjs';
+import { findOutageSigns } from '../../outage-retry.mjs';
 import { removeTempDirs, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
@@ -41,12 +42,13 @@ describe('createGithubActions', () => {
       [`POST ${base}/actions/workflows/build.yml/dispatches`]: () => new Response(JSON.stringify({ workflow_run_id: 4711, run_url: 'x', html_url: 'y' }))
     });
     assert.equal(await client(fetchImpl).dispatch('build.yml', 'main', { app_id: 'a.b' }), 4711);
-    assert.deepEqual(JSON.parse(calls[0].body), { ref: 'main', inputs: { app_id: 'a.b' } });
+    // return_run_details is what makes GitHub name the run; without it the answer is empty.
+    assert.deepEqual(JSON.parse(calls[0].body), { ref: 'main', inputs: { app_id: 'a.b' }, return_run_details: true });
     assert.equal(calls[0].headers.Authorization, `Bearer ${TOKEN}`);
     assert.equal(calls[0].headers['X-GitHub-Api-Version'], '2022-11-28');
   });
 
-  test('dispatch returns null for the empty answer of the older API', async () => {
+  test('dispatch returns null for an answer that names no run', async () => {
     const { fetchImpl } = fakeFetch({
       [`POST ${base}/actions/workflows/build.yml/dispatches`]: () => new Response(null, { status: 204 })
     });
@@ -72,6 +74,26 @@ describe('createGithubActions', () => {
   test('a network failure names its cause', async () => {
     const fetchImpl = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); };
     await assert.rejects(client(fetchImpl).getRun(1), /fetch failed \(ECONNRESET\)/);
+  });
+
+  test('every kind of network failure reads as an outage in the recording, a refusal does not', async () => {
+    const failing = error => client(async () => { throw error; }).getRun(1).then(() => assert.fail('must reject'), caught => caught.message);
+    const outage = message => findOutageSigns(`ERROR while waiting for the Mac build: ${message}`).length > 0;
+    for (const code of ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET']) {
+      const message = await failing(Object.assign(new TypeError('fetch failed'), { cause: { code } }));
+      assert.ok(outage(message), `${code}: ${message}`);
+    }
+    // What AbortSignal.timeout() raises when GitHub does not answer in time.
+    const timeout = await failing(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    assert.ok(outage(timeout), timeout);
+
+    const { fetchImpl } = fakeFetch({
+      [`GET ${base}/actions/runs/1`]: () => new Response('upstream', { status: 502 }),
+      [`GET ${base}/actions/runs/2`]: () => new Response('{"message":"Not Found"}', { status: 404 })
+    });
+    assert.ok(outage(await client(fetchImpl).getRun(1).catch(error => error.message)));
+    assert.ok(!outage(await client(fetchImpl).getRun(2).catch(error => error.message)));
+    assert.ok(!outage(await failing(new TypeError('fetch failed'))));
   });
 
   test('findRun picks the run whose title carries the marker', async () => {

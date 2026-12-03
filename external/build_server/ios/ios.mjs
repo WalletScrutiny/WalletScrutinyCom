@@ -27,7 +27,7 @@ import {
   PUBLISHABLE_VERDICTS,
   readComparisonResults
 } from '../verifications.mjs';
-import { update as updateVerificationRow } from '../ddbbUtils.mjs';
+import { getById as getVerificationRow, update as updateVerificationRow } from '../ddbbUtils.mjs';
 import { postToBuzz } from '../regression-alert.mjs';
 import { shQuote } from '../build-users.mjs';
 import { REGRESSION_ALERT_MENTION } from '../config/config.mjs';
@@ -45,7 +45,7 @@ import {
   IOS_STORE_WATCH_TIMEOUT_MINUTES,
   IPATOOL_PASSPHRASE_FILE
 } from './config.mjs';
-import { FAILURE_FILE, readSecretFile } from './ios-utils.mjs';
+import { FAILURE_FILE, FILE_NAMES_NOTE, readSecretFile } from './ios-utils.mjs';
 import { isBundleId, listStoreCopies, runStoreWatch } from './store-watch.mjs';
 
 const DRIVER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verify.mjs');
@@ -65,15 +65,18 @@ export function iosVerificationsOnly(verifications, platform = IOS_PLATFORM) {
 
 /**
  * The script the job runs under asciinema: it starts the driver with what the
- * queue does not pass (the app, the build script, where ABS keeps its files).
- * ABS adds --version and --binary when it calls it.
+ * queue does not pass (the app, the build script, the store copy, where ABS
+ * keeps its files). ABS adds --version when it calls it. The store copy is
+ * named here and not by ABS, whose command line ends up in the published
+ * verification: that would publish a path of the build server.
  */
-export function writeLauncher({ buildDir, recipePath, appId, recordPath, tokenFile = IOS_BUILDS_TOKEN_FILE, apiUrl = GITHUB_API_URL, comparerDir = IOS_COMPARER_DIR, node = process.execPath, driver = DRIVER }) {
+export function writeLauncher({ buildDir, recipePath, appId, storeCopy, recordPath, tokenFile = IOS_BUILDS_TOKEN_FILE, apiUrl = GITHUB_API_URL, comparerDir = IOS_COMPARER_DIR, node = process.execPath, driver = DRIVER }) {
   const launcher = path.join(buildDir, LAUNCHER_NAME);
   const command = [
     node, driver,
     '--app-id', appId,
     '--recipe', recipePath,
+    '--binary', storeCopy,
     '--record', recordPath,
     '--out', buildDir,
     '--token-file', tokenFile,
@@ -85,12 +88,26 @@ export function writeLauncher({ buildDir, recipePath, appId, recordPath, tokenFi
   return launcher;
 }
 
+/**
+ * The message about a result. `published` is 'no' (the flag is off, or the
+ * result is one that is never published), 'handed over' or 'failed'. The
+ * lines of the notes that name files of the app are left out: the message
+ * mentions an agent, and those names are the app's own text.
+ */
 export function iosResultText({ appId, version, verdict, notes, published, mentionName }) {
   const lines = [`📱 [ios] @${mentionName} iOS result: ${appId} ${version}: ${verdict ?? 'no result'}`];
-  if (notes) {
-    lines.push('', ...String(notes).split('\n').filter(Boolean).map(line => `- ${line}`));
+  const noteLines = String(notes ?? '').split('\n').filter(Boolean);
+  const shown = noteLines.filter(line => !FILE_NAMES_NOTE.test(line));
+  if (shown.length) {
+    lines.push('', ...shown.map(line => `- ${line}`));
   }
-  lines.push('', published ? 'Published on Nostr by the WS Bot.' : 'Not published on Nostr.');
+  if (shown.length < noteLines.length) {
+    lines.push('- The files are named in the recording.');
+  }
+  lines.push('', {
+    'handed over': 'Handed to the WS Bot for publishing on Nostr.',
+    failed: 'Publishing on Nostr failed; the build server\'s log says why.'
+  }[published] ?? 'Not published on Nostr.');
   return lines.join('\n');
 }
 
@@ -127,20 +144,24 @@ export async function recordIosResult(result, verification, version, appId, plat
   buzz = IOS_BUZZ_RESULTS,
   createVerification = createVerificationAfterCompilation,
   updateRow = updateVerificationRow,
+  getRow = getVerificationRow,
   send = sendWithAlertKey,
   mentionName = REGRESSION_ALERT_MENTION.name
 } = {}) {
   const comparison = readComparisonResults(result.buildDirForThisVerification, architecture, appId, version, type);
   const verdict = comparison?.verdict ?? null;
-  let published = false;
+  const hasRow = rowId !== null && rowId !== undefined;
+  let published = 'no';
   if (publish && PUBLISHABLE_VERDICTS.includes(verdict)) {
-    // Sets the row's result itself, also when publishing fails.
+    // It logs its own failures and throws none. It sets the row to the
+    // verdict right before it publishes, so a row it left alone means it
+    // stopped before that.
     await createVerification(result, verification, version, appId, platform, architecture, type, fileEventIds, hashes, rowId);
-    published = true;
-  } else if (rowId !== null && rowId !== undefined) {
+    published = !hasRow || getRow(rowId)?.endResult === verdict ? 'handed over' : 'failed';
+  } else if (hasRow) {
     updateRow(rowId, { endResult: verdict ?? 'error' });
   }
-  verificationsLog.info(`${verdict ? '+++' : '---'} ${appId} ${version} | iOS result: ${verdict ?? 'none'}${published ? ' (published)' : ' (not published)'}`);
+  verificationsLog.info(`${verdict ? '+++' : '---'} ${appId} ${version} | iOS result: ${verdict ?? 'none'} (publishing: ${published})`);
   if (buzz) {
     try {
       await send(iosResultText({ appId, version, verdict, notes: comparison?.notes, published, mentionName }));
@@ -212,10 +233,7 @@ export async function queueIosApp({ appId, scripts, verifications, storeDir = IO
     githubToken: null,
     prepareLaunch: ({ buildDir, scriptWithPath }) => {
       jobBuildDir = buildDir;
-      return {
-        script: writeLauncher({ buildDir, recipePath: scriptWithPath, appId, recordPath, ...launcherOptions }),
-        binaryFilePath: ipaPath
-      };
+      return { script: writeLauncher({ buildDir, recipePath: scriptWithPath, appId, storeCopy: ipaPath, recordPath, ...launcherOptions }) };
     },
     publishResult,
     onCompilationProblem: () => { void reportFailure({ appId, version: record.version, buildDir: jobBuildDir }); }

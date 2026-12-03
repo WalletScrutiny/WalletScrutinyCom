@@ -40,7 +40,7 @@ before(async () => {
       scenario.requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body });
       const json = value => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
       const redirect = file => response.writeHead(302, { Location: `${urlOf(downloads)}${file}` }).end();
-      const run = { id: 31, status: 'completed', conclusion: scenario.conclusion, html_url: 'https://github.test/Owner/builds/actions/runs/31' };
+      const run = { id: 31, status: 'completed', conclusion: scenario.conclusion, html_url: 'https://github.com/Owner/builds/actions/runs/31' };
       if (request.headers.authorization !== `Bearer ${TOKEN}`) {
         response.writeHead(401).end('{"message":"Bad credentials"}');
       } else if (request.method === 'POST' && request.url === '/repos/Owner/builds/actions/workflows/build.yml/dispatches') {
@@ -69,7 +69,7 @@ afterEach(removeTempDirs);
 
 const steps = failed => ['Build script', 'Xcode', 'Build', 'Package'].map((name, index) => ({ number: index + 1, name, status: 'completed', conclusion: name === failed ? 'failure' : 'success' }));
 
-function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir = null }) {
+function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir = null, log = 'log line from the Mac\n' }) {
   const copy = makeStoreCopy({ tamper });
   const dir = tempDir('cli');
   const outDir = path.join(dir, 'out');
@@ -85,7 +85,7 @@ function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir =
     steps: steps(failedStep),
     requests: [],
     downloadHeaders: [],
-    files: { '/log.txt': 'log line from the Mac\n', '/artifact.zip': fs.readFileSync(artifact) }
+    files: { '/log.txt': log, '/artifact.zip': fs.readFileSync(artifact) }
   };
   const args = [
     DRIVER, '--app-id', copy.appId, '--recipe', recipe, '--record', copy.recordPath, '--out', outDir,
@@ -102,7 +102,7 @@ function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir =
 
 describe('the driver as a command', { skip: !hasPython && 'needs python3 for the fixture apps' }, () => {
   test('a failed build script: exit 0 with verdict ftbfs', async () => {
-    const run = await runDriver({ conclusion: 'failure', failedStep: 'Build' });
+    const run = await runDriver({ conclusion: 'failure', failedStep: 'Build', log: '2026-01-01T00:00:00.0000000Z log line from the Mac\n2026-01-01T00:00:01.0000000Z WS_BUILD_SCRIPT_EXIT=1\n' });
     assert.equal(run.code, 0, run.stdout + run.stderr);
     const results = yaml.load(run.results);
     assert.equal(results.verdict, 'ftbfs');
@@ -114,8 +114,9 @@ describe('the driver as a command', { skip: !hasPython && 'needs python3 for the
 
     // What GitHub was asked to build is the script, and the store copy's facts.
     const dispatch = scenario.requests.find(request => request.method === 'POST');
-    const { ref, inputs } = JSON.parse(dispatch.body);
+    const { ref, inputs, return_run_details: wantsRun } = JSON.parse(dispatch.body);
     assert.equal(ref, 'main');
+    assert.equal(wantsRun, true);
     assert.equal(gunzipSync(Buffer.from(inputs.recipe, 'base64')).toString(), '#!/bin/bash\nSCRIPT_VERSION="v0.3.0"\necho building\n');
     assert.deepEqual({ ...inputs, recipe: null, recipe_sha256: null, request_id: null }, {
       app_id: 'info.example.demo', version: '1.2.3', build_number: '45', xcode_build: '27B52', recipe: null, recipe_sha256: null, request_id: null, runner: 'xcode-27'
@@ -133,9 +134,19 @@ describe('the driver as a command', { skip: !hasPython && 'needs python3 for the
     const run = await runDriver({ conclusion: 'failure', failedStep: 'Xcode' });
     assert.equal(run.code, 1);
     assert.equal(run.results, null);
-    assert.deepEqual(JSON.parse(run.failure), { stage: 'building on the Mac: the run failed outside the build script', runUrl: 'https://github.test/Owner/builds/actions/runs/31' });
+    assert.deepEqual(JSON.parse(run.failure), { stage: 'building on the Mac: the run failed outside the build script', runUrl: 'https://github.com/Owner/builds/actions/runs/31' });
     assert.match(run.stdout, /ERROR while building on the Mac: the run failed outside the build script: the run ended as failure in step Xcode/);
     assert.deepEqual(run.files, ['IOS_FAILURE.json']);
+  });
+
+  test('a rebuild that marks its changed code as encrypted: not reproducible, and the comparer is not asked', async () => {
+    // The comparer would skip that code ("both are encrypted") and find no difference.
+    const run = await runDriver({ conclusion: 'success', tamper: 'flag' });
+    assert.equal(run.code, 0, run.stdout + run.stderr);
+    const results = yaml.load(run.results);
+    assert.equal(results.verdict, 'not_reproducible');
+    assert.match(results.notes, /marks the code of 1 file as encrypted, which no build does/);
+    assert.doesNotMatch(run.stdout, /compare\.py/);
   });
 
   test('a token GitHub refuses: exit 1 before any build', async () => {
@@ -177,5 +188,16 @@ describe('the driver with the real comparer', { skip: (!hasPython && 'needs pyth
       assert.equal(results.verdict, 'not_reproducible', changed.stdout);
       assert.match(results.notes, tamper === 'code' ? /Differing: Demo/ : /Differing: strings\.txt/);
     }
+  });
+
+  test('a file the comparer lets differ for its name alone does not pass as reproducible', async () => {
+    const run = await runDriver({ conclusion: 'success', tamper: 'named', comparerDir: tempDir('real-comparer') });
+    assert.equal(run.code, 0, run.stdout + run.stderr);
+    // The comparer itself is content: it calls the file a signing file.
+    assert.match(run.stdout, /main\.jsbundle\.embedded\.mobileprovision\s+\d+\s+\d+ signing file/);
+    assert.match(run.stdout, /\(exit code 0\)/);
+    const results = yaml.load(run.results);
+    assert.equal(results.verdict, 'inconclusive');
+    assert.match(results.notes, /Accepted by name only: main\.jsbundle\.embedded\.mobileprovision/);
   });
 });

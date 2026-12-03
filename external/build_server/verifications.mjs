@@ -681,7 +681,7 @@ export async function addJobToQueue({
   githubToken,
   onCompilationProblem,
   // iOS only (ios/ios.mjs). prepareLaunch names what runs in place of the
-  // saved script and on which binary; publishResult takes the place of
+  // saved script; publishResult takes the place of
   // createVerificationAfterCompilation, with the same arguments.
   prepareLaunch = null,
   publishResult = createVerificationAfterCompilation
@@ -964,9 +964,7 @@ async function runJobWithPreparation({
   // An iOS job runs ABS's own driver on the store copy; the script saved above
   // is what the driver sends to the Mac.
   if (prepareLaunch) {
-    const launch = await prepareLaunch({ buildDir: buildDirForThisVerification, scriptWithPath });
-    scriptToRun = launch.script;
-    binaryFilePath = launch.binaryFilePath;
+    scriptToRun = (await prepareLaunch({ buildDir: buildDirForThisVerification, scriptWithPath })).script;
   }
 
   const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });

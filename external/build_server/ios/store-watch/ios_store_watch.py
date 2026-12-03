@@ -83,7 +83,13 @@ def downloaded_versions(state, bundle_id):
         return set()
     versions = set()
     for record in folder.glob("*/record.json"):
-        versions.add(json.loads(record.read_text())["version"])
+        data = json.loads(record.read_text())
+        versions.add(data["version"])
+        # The store can list a version in another form than the app's
+        # Info.plist ("1.2" and "1.2.0"); without this the same IPA would be
+        # downloaded again on every run.
+        if data.get("store_version"):
+            versions.add(data["store_version"])
     return versions
 
 
@@ -138,6 +144,7 @@ def download(bundle_id, state, external_version_id=None, country="us"):
         track_id=store["track_id"],
         country=country,
         external_version_id=external_version_id,
+        store_version=None if external_version_id else store["version"],
         downloaded=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     if record["bundle_id"] != bundle_id:

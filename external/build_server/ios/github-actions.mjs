@@ -19,11 +19,23 @@ export class GithubError extends Error {
   }
 }
 
-// fetch() only says "fetch failed"; the cause's code (ECONNRESET, ETIMEDOUT,
-// EAI_AGAIN) is what tells an outage from a mistake, also for outage-retry.mjs.
+// fetch() only says "fetch failed"; what tells an outage from a mistake is the
+// cause. It is named in the words outage-retry.mjs looks for in a recording,
+// so a build that GitHub's network failed is tried again later.
+const OUTAGE_WORDS = {
+  ENOTFOUND: 'Could not resolve host',
+  UND_ERR_CONNECT_TIMEOUT: 'Connection timed out',
+  UND_ERR_HEADERS_TIMEOUT: 'Operation timed out',
+  UND_ERR_BODY_TIMEOUT: 'Operation timed out',
+  UND_ERR_SOCKET: 'Connection reset by peer'
+};
 function describeFetchError(error) {
+  if (error?.name === 'TimeoutError') {
+    return 'Operation timed out';
+  }
   const code = error?.cause?.code;
-  return `${error?.message ?? error}${code ? ` (${code})` : ''}`;
+  const words = OUTAGE_WORDS[code];
+  return `${error?.message ?? error}${code ? ` (${code}${words ? `: ${words}` : ''})` : ''}`;
 }
 
 export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThis.fetch, requestTimeoutMs = 60 * 1000 }) {
@@ -101,11 +113,12 @@ export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThi
   return {
     /**
      * Start the workflow. Resolves to the id of the new run, or null when
-     * GitHub's answer does not name it (older API): find it with findRun then.
+     * GitHub's answer does not name it: find it with findRun then.
      */
     async dispatch(workflow, ref, inputs) {
       const path = `/actions/workflows/${encodeURIComponent(workflow)}/dispatches`;
-      const response = await request('POST', path, { body: { ref, inputs } });
+      // Without return_run_details GitHub answers 204 and names no run.
+      const response = await request('POST', path, { body: { ref, inputs, return_run_details: true } });
       if (!response.ok) {
         throw await failure('POST', path, response);
       }
@@ -148,7 +161,7 @@ export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThi
         await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destinationPath, { mode: 0o600 }));
       } catch (error) {
         fs.rmSync(destinationPath, { force: true });
-        throw new GithubError(`artifact ${artifactId}: download failed: ${error?.message ?? error}`);
+        throw new GithubError(`artifact ${artifactId}: download failed: ${describeFetchError(error)}`);
       }
     }
   };

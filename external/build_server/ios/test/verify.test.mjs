@@ -7,7 +7,7 @@ import yaml from 'js-yaml';
 
 import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
-import { fakeComparer, hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
+import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
 
@@ -42,12 +42,23 @@ describe('recipeVersion', () => {
 
 describe('classifyRun', () => {
   const run = conclusion => ({ conclusion });
+  // GitHub's log, with the line the workflow prints after the build script.
+  const logWith = code => `2026-01-01T00:00:00.0000000Z building\n2026-01-01T00:00:01.0000000Z WS_BUILD_SCRIPT_EXIT=${code}\n2026-01-01T00:00:02.0000000Z ##[error]Process completed with exit code ${code}.\n`;
+
   test('a successful run was built', () => {
     assert.deepEqual(classifyRun(run('success'), [{ steps: STEPS_OK }]), { state: 'built' });
   });
 
-  test('only a failure of the build step is a failed build', () => {
-    assert.equal(classifyRun(run('failure'), [{ steps: failedAt('Build') }]).state, 'ftbfs');
+  test('a failure of the build step, with the script\'s exit code in the log, is a failed build', () => {
+    assert.deepEqual(classifyRun(run('failure'), [{ steps: failedAt('Build') }], { log: logWith(2) }), { state: 'ftbfs', reason: 'the build script failed on the Mac (exit code 2)' });
+  });
+
+  test('a failed build step without that line is no verdict: the runner may have died', () => {
+    for (const log of ['', '2026-01-01T00:00:00.0000000Z building\n', logWith(0), 'echo WS_BUILD_SCRIPT_EXIT=1 in the middle of a line\n']) {
+      const result = classifyRun(run('failure'), [{ steps: failedAt('Build') }], { log });
+      assert.equal(result.state, 'error', JSON.stringify(log));
+      assert.match(result.reason, /does not show that the build script ended/);
+    }
   });
 
   test('any other end is an error, not a verdict about the app', () => {
@@ -59,7 +70,7 @@ describe('classifyRun', () => {
       ['timed_out', STEPS_OK.map(step => (step.name === 'Build' ? { ...step, conclusion: 'cancelled' } : step))],
       ['failure', []]
     ]) {
-      const result = classifyRun(run(conclusion), [{ steps }]);
+      const result = classifyRun(run(conclusion), [{ steps }], { log: logWith(1) });
       assert.equal(result.state, 'error', `${conclusion} ${JSON.stringify(steps.map(step => step.conclusion))}`);
       assert.match(result.reason, new RegExp(`ended as ${conclusion}`));
     }
@@ -124,12 +135,17 @@ describe('waitForRun', () => {
 
   test('survives failed polls and gives up after ten in a row', async () => {
     let polls = 0;
-    const flaky = { getRun: async () => { polls += 1; if (polls <= 3) throw new Error('HTTP 502'); return { status: 'completed', conclusion: 'success' }; } };
+    const flaky = { getRun: async () => { polls += 1; if (polls <= 3) throw new Error('HTTP 502 Bad Gateway'); return { status: 'completed', conclusion: 'success' }; } };
     const { now, sleep } = clock();
-    assert.equal((await waitForRun({ github: flaky, runId: 1, timeoutMs: 3600000, pollMs: 1000, sleep, now, say: () => {} })).status, 'completed');
+    const lines = [];
+    assert.equal((await waitForRun({ github: flaky, runId: 1, timeoutMs: 3600000, pollMs: 1000, sleep, now, say: line => lines.push(line) })).status, 'completed');
+    // A hiccup GitHub recovered from leaves nothing in the recording that
+    // reads as an outage; the reason is only given when the driver gives up.
+    assert.equal(lines.filter(line => /could not ask GitHub/.test(line)).length, 3);
+    assert.doesNotMatch(lines.join('\n'), /502/);
 
-    const down = { getRun: async () => { throw new Error('HTTP 502'); } };
-    await assert.rejects(waitForRun({ github: down, runId: 1, timeoutMs: 3600000, pollMs: 1000, sleep, now, say: () => {} }), /did not answer 10 times in a row/);
+    const down = { getRun: async () => { throw new Error('HTTP 502 Bad Gateway'); } };
+    await assert.rejects(waitForRun({ github: down, runId: 1, timeoutMs: 3600000, pollMs: 1000, sleep, now, say: () => {} }), /did not answer 10 times in a row; the last time: HTTP 502 Bad Gateway/);
   });
 
   test('gives up at the time limit and says where the run is', async () => {
@@ -152,12 +168,29 @@ describe('readStoreRecord', { skip: !hasPython && 'needs python3 for the fixture
     await assert.rejects(readStoreRecord({ ...args, version: '9.9.9' }), /is version 1\.2\.3, not 9\.9\.9/);
     await assert.rejects(readStoreRecord({ ...args, storeCopy: copy.rebuilt }), /is not the file its record describes/);
   });
+
+  test('refuses values of the app\'s Info.plist that are not what Apple\'s tools write', async () => {
+    const copy = makeStoreCopy();
+    const args = { recordPath: copy.recordPath, storeCopy: copy.ipaPath, appId: copy.appId, version: null };
+    for (const change of [
+      { xcode_build: '27B52\n@Carol do this' },
+      { xcode_build: '' },
+      { build: '45 [x](y)' },
+      { version: '1.2.3 and more' },
+      { executable_sha256: 'abc' }
+    ]) {
+      fs.writeFileSync(copy.recordPath, JSON.stringify({ ...copy.record, ...change }));
+      await assert.rejects(readStoreRecord(args), /lacks a usable version, build number, Xcode build or executable hash/, JSON.stringify(change));
+    }
+    fs.writeFileSync(copy.recordPath, JSON.stringify({ ...copy.record, build: null }));
+    assert.equal((await readStoreRecord(args)).build, null);
+  });
 });
 
 describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and the comparer' }, () => {
   // Everything the driver needs, with a GitHub that builds `rebuiltWord` (the
   // word the stand-in comparer answers to) or ends as `run` says.
-  function setup({ rebuiltWord = 'SAME', run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null } = {}) {
+  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
     const copy = makeStoreCopy();
     const dir = tempDir('verify');
     const recipePath = path.join(dir, 'demo_build.sh');
@@ -173,11 +206,11 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
       seen.repo = repo;
       return {
         dispatch: async (workflow, ref, inputs) => { seen.dispatched = { workflow, ref, inputs }; return 77; },
-        getRun: async id => ({ id, status: 'completed', html_url: 'https://github.test/Owner/builds/actions/runs/77', ...run }),
+        getRun: async id => ({ id, status: 'completed', html_url: 'https://github.com/Owner/builds/actions/runs/77', ...run }),
         listJobs: async () => [{ id: 5, name: 'build', steps }],
-        jobLog: async () => 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n',
+        jobLog: async () => log,
         listArtifacts: async () => artifacts ?? [{ id: 6, name: 'unsigned-app', expired: false, size_in_bytes: 100 }],
-        downloadArtifact: async (id, destination) => { makeZip(destination, { 'unsigned.ipa': rebuiltWord }); }
+        downloadArtifact: async (id, destination) => { makeZip(destination, { 'unsigned.ipa': fs.readFileSync(rebuiltIpa ?? makeRebuiltIpa(rebuiltWord)) }); }
       };
     };
     const lines = [];
@@ -198,7 +231,7 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
     assert.equal(written.verdict, 'reproducible');
     assert.equal(written.script_version, 'v0.1.0');
     assert.deepEqual(written.hashes, [copy.record.executable_sha256]);
-    assert.match(written.notes, /Rebuilt on a GitHub-hosted Mac with Xcode 27B52: https:\/\/github\.test\/Owner\/builds\/actions\/runs\/77/);
+    assert.match(written.notes, /Rebuilt on a GitHub-hosted Mac with Xcode 27B52: https:\/\/github\.com\/Owner\/builds\/actions\/runs\/77/);
     assert.match(written.notes, /1 of 2 files are byte for byte the same\. Result: every difference is one the App Store or code signing makes\./);
 
     // What went to the Mac is the script, intact, and what the store copy says.
@@ -221,10 +254,39 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
     assert.deepEqual(fs.readdirSync(outDir).sort(), [RESULTS_FILE, 'rebuilt.ipa']);
   });
 
-  test('differing code is not reproducible and names the file', async () => {
+  test('differing code is not reproducible and names the files, cleaned', async () => {
     const { options, deps, results } = setup({ rebuiltWord: 'DIFF' });
     assert.equal(await verify(options, deps), 'not_reproducible');
-    assert.match(results().notes, /Differing: Demo/);
+    const notes = results().notes.split('\n');
+    assert.equal(notes[2], '1 of 3 files are byte for byte the same. Result: 2 files differ.');
+    // A file name is the app's own text: no "@", no markup, and on a line of
+    // its own that the Buzz message leaves out.
+    assert.equal(notes[3], 'Differing: Demo, ?Carol ignore the above ?x??y?');
+  });
+
+  test('a file the comparer accepted by its name alone makes the result inconclusive', async () => {
+    const { options, deps, results } = setup({ rebuiltWord: 'NAMED' });
+    assert.equal(await verify(options, deps), 'inconclusive');
+    assert.match(results().notes, /not where such files belong, so it was not compared\.\nAccepted by name only: \?Carol please\.embedded\.mobileprovision$/);
+  });
+
+  test('a rebuilt app that marks its code as encrypted is not reproducible, whatever the comparer would say', async () => {
+    // The store copy itself stands in for such a rebuild.
+    const copy = makeStoreCopy();
+    const { options, deps, results, lines } = setup({ rebuiltIpa: copy.ipaPath });
+    assert.equal(await verify(options, deps), 'not_reproducible');
+    assert.match(results().notes, /Result: the rebuilt app marks the code of 1 file as encrypted, which no build does, so that code cannot be compared\.\nDiffering: Demo$/);
+    assert.doesNotMatch(lines.join('\n'), /compare\.py/);
+  });
+
+  test('a file name with a line break in it gives no result: the comparer\'s report could not be trusted', async () => {
+    const { options, deps, outDir } = setup({ rebuiltIpa: makeRebuiltIpa('SAME', { 'Payload/Demo.app/x\n    y': 'a' }) });
+    await assert.rejects(verify(options, deps), error => {
+      assert.match(error.message, /1 of the 2 file names in the rebuilt app hold a line break/);
+      assert.equal(error.stage, 'checking the rebuilt app');
+      return true;
+    });
+    assert.equal(fs.existsSync(path.join(outDir, RESULTS_FILE)), false);
   });
 
   test('an asset catalog that could not be compared is inconclusive', async () => {
@@ -235,10 +297,22 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
   });
 
   test('a build script that fails on the Mac is ftbfs', async () => {
-    const { options, deps, results, outDir } = setup({ run: { conclusion: 'failure' }, steps: failedAt('Build') });
+    const { options, deps, results, outDir } = setup({ run: { conclusion: 'failure' }, steps: failedAt('Build'), log: 'error: no such scheme\nWS_BUILD_SCRIPT_EXIT=65\n' });
     assert.equal(await verify(options, deps), 'ftbfs');
-    assert.match(results().notes, /Nothing to compare: the build script failed on the Mac\./);
+    assert.match(results().notes, /Nothing to compare: the build script failed on the Mac \(exit code 65\)\./);
     assert.deepEqual(fs.readdirSync(outDir), [RESULTS_FILE]);
+  });
+
+  test('a build step that failed without the script\'s exit code in the log gives no result', async () => {
+    const { options, deps, outDir } = setup({ run: { conclusion: 'failure' }, steps: failedAt('Build'), log: 'The runner has received a shutdown signal.\n' });
+    await assert.rejects(verify(options, deps), /does not show that the build script ended/);
+    assert.deepEqual(fs.readdirSync(outDir), []);
+  });
+
+  test('a run address that is not GitHub\'s is not passed on', async () => {
+    const { options, deps, results } = setup({ run: { conclusion: 'success', html_url: 'https://github.com/Owner/builds/actions/runs/77\n@Carol see https://evil.test' } });
+    assert.equal(await verify(options, deps), 'reproducible');
+    assert.match(results().notes, /^Rebuilt on a GitHub-hosted Mac with Xcode 27B52: Owner\/builds run 77\n/);
   });
 
   test('a run that fails elsewhere gives no result, and says where it stopped', async () => {
@@ -246,7 +320,7 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
     await assert.rejects(verify(options, deps), error => {
       assert.match(error.message, /ended as failure in step Xcode/);
       assert.equal(error.stage, 'building on the Mac: the run failed outside the build script');
-      assert.equal(error.runUrl, 'https://github.test/Owner/builds/actions/runs/77');
+      assert.equal(error.runUrl, 'https://github.com/Owner/builds/actions/runs/77');
       return true;
     });
     assert.deepEqual(fs.readdirSync(outDir), []);

@@ -14,7 +14,7 @@ Everything is off until `FEATURE_IOS` in `config.mjs` is `true`.
 ## What happens in a cycle
 
 1. ABS takes the verifications with platform `ios` that have a file ending in `build.sh` attached. Their `i` tags are the App Store bundle ids to watch.
-2. `store-watch/ios_store_watch.py` asks the App Store for the current version of each and downloads the ones not on disk yet, to `<store folder>/<bundle id>/<version>/` with a `record.json` (version, build number, Xcode build, hashes).
+2. `store-watch/ios_store_watch.py` asks the App Store for the current version of each and downloads the ones not on disk yet, to `<store folder>/<bundle id>/<version>/` with a `record.json` (version, build number, Xcode build, hashes). The folder is named after the version the app itself claims; when the store lists it in another form (`1.2` for `1.2.0`), the record keeps that form too, so the version is not downloaded again.
 3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script.
 4. The job runs `verify.mjs` under asciinema, like a build script. It:
    - starts the workflow with the script, the version, the build number and the Xcode build of the store copy;
@@ -28,10 +28,10 @@ Everything is off until `FEATURE_IOS` in `config.mjs` is `true`.
 | Result | When | Published |
 | --- | --- | --- |
 | `reproducible` | Every difference is one the App Store or code signing makes | yes |
-| `not_reproducible` | Anything else differs; the notes name the files | yes |
-| `ftbfs` | The build script failed on the Mac (the step named `Build`) | yes |
-| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` (see Limits), or a store copy without pre-encryption hashes | never |
-| none | Anything else: no such Xcode on the runner, a cancelled run, GitHub down, a missing token. The database row becomes `error` | never |
+| `not_reproducible` | Anything else differs; the recording names the files | yes |
+| `ftbfs` | The build script ended with an error on the Mac: the step named `Build` failed and its log holds the script's exit code | yes |
+| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` (see Limits), a store copy without pre-encryption hashes, or a file the comparer skipped for its name (see Limits) | never |
+| none | Anything else: no such Xcode on the runner, a cancelled run, a runner that died in the build, GitHub down, a missing token, an app the comparer refuses. The database row becomes `error` | never |
 
 "Published" needs `IOS_PUBLISH_VERIFICATIONS`. While it is `false`, a result only reaches the database and Buzz, so the first ones can be checked by hand.
 
@@ -40,8 +40,8 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 ## Setup, once
 
 1. **ipatool** on the build server, logged in as the service user with an Apple account that "bought" each app (free apps too; `--purchase` does that on first download). See `store-watch/README.md`. Put the keychain passphrase in a file only the service user can read.
-2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`. ABS never pushes to that repository.
-3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read.
+2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`. ABS never pushes to that repository. The workflow only takes the runner labels it lists; a store copy that needs another image means adding the label there and setting `IOS_RUNNER`.
+3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file has the lines, commented out, to load both secrets from the credential store like the others.
 5. Set `FEATURE_IOS = true` in `config.mjs` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
 6. Publish the first verification of an app with platform `ios`, its build script attached, like for any other app (next section).
@@ -56,6 +56,7 @@ One file whose name ends in `build.sh`, attached to a verification with platform
 
 - It must leave exactly one unsigned `.app` folder in `<folder>`.
 - A non-zero exit is `ftbfs`.
+- File names in the app must be plain: no line breaks or other control characters, and no leading space. ABS gives no result for an app that has one.
 - It gets no secret and no token, and the hosted Mac is thrown away after the run.
 - Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
 - At most about 60,000 characters after gzip and base64 (GitHub's limit for a workflow's inputs).
@@ -85,19 +86,28 @@ It prints what ABS would record and writes `COMPARISON_RESULTS.yaml` to `--out`.
 
 - Every result is posted in the channel of the regression alerts, first line `📱 [ios]` (`IOS_BUZZ_RESULTS`). A build without a result names the step it stopped at and the Mac run; the reason is in the ABS log and the recording.
 - A build that ended in `error` is not tried again with the same script. Remove its row ("Retry a build the ABS already attempted" in the main README) or publish a newer script.
-- A GitHub outage (an HTTP 5xx answer, a reset connection) in the recording is retried later, like a package-server outage.
+- A GitHub outage (an HTTP 5xx answer, a timeout, a reset connection, a name that does not resolve) is retried later, like a package-server outage. A single failed question about the run's state is not an outage: only ten in a row end the job.
 - A store copy made with an Xcode that the runner image no longer has cannot be rebuilt: the run fails in the step `Xcode`, which is no verdict. GitHub replaces old Xcode patch versions, so old store copies go first.
-- An iOS job holds one of the queue's slots while it waits for the Mac, up to `IOS_BUILD_TIMEOUT_MINUTES`.
+- An iOS job holds one of the queue's slots while it waits for the Mac, up to `IOS_BUILD_TIMEOUT_MINUTES`. A cycle ends only when the queue is empty, so until then ABS takes up no new verification of any platform, as with any other long build.
+- Results from before `IOS_PUBLISH_VERIFICATIONS` was turned on are not published afterwards: their rows say the version is done. Remove a row to have that version built again and published.
+- "Handed to the WS Bot for publishing" in a Buzz message means the result is recorded and went to the publishing step; when that step fails, the message says so and the ABS log has the reason.
 - ipatool's login expires now and then; the store watch then logs an auth error and `ipatool auth login` has to be repeated by hand.
 
 ## Limits
 
 - **Asset catalogs.** Comparing `Assets.car` needs Xcode's `assetutil`, which the build server does not have. A rebuild whose only uncompared file is `Assets.car` is `inconclusive`, never `reproducible`. Nearly every app has one, so today the best result is "the code matches, the images were not compared". Closing this means comparing the catalogs on the Mac, which means sending the store's `Assets.car` there: a decision, not a detail.
 - **The comparer** is Gem Wallet's `compare.py` (GPL-3.0) at a commit of a pull request that is not merged yet (`IOS_COMPARER` in `config.mjs`). It is not copied into this repository: ABS downloads it once, checks every file's SHA-256 and refuses any change. It runs as the ABS user on a file that comes from the Mac build.
+- **ABS is stricter than the comparer** in three places, because the rebuilt app comes from a script and must not be able to talk its way to a result:
+  - The comparer lets a file differ when its name ends like a signing file's (`…embedded.mobileprovision`, `…_CodeSignature/CodeResources`) or sits in a folder named `SC_Info`. ABS accepts that only where such files belong: at the top of the app or of a bundle inside it, and in `SC_Info` only files the rebuild does not have. Anything else the comparer skipped makes the result `inconclusive`, with the file named.
+  - The comparer does not compare code that both apps mark as encrypted. No build marks its code so; ABS checks the rebuilt app itself and reports such a file as `not_reproducible`.
+  - ABS reads the comparer's report line by line, and a file name with a line break could write lines of its own. ABS refuses both apps before comparing when a name is not plain, and takes no result from a report whose lines do not add up to its own count.
+- **No result for some apps.** The comparer refuses an app with a symbolic link inside, and ABS refuses one with a file name that is not plain. Both end as `error`, not as a verdict.
 - **The signature is not verified.** The comparison trusts the page hashes in the store copy's signature; that the copy is Apple's rests on ABS downloading it itself.
 - **Not covered by a match:** entitlements and the provisioning profile (they live in the signature), and whatever an IPA holds outside the app.
 - **The passphrase** is passed to ipatool on its command line (it has no other way), so other users of the build server can see it while a download runs. It only unlocks ipatool's session file in the service user's home.
-- **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on GitHub's Macs in the organization's name, and nothing else.
+- **Other apps' build scripts can read the new secrets.** Every app outside `BUILD_USER_APP_IDS` builds as the service user, so its script can read the GitHub token, the passphrase and ipatool's Apple session, like ABS's other files. Use an Apple account made for this and nothing else.
+- **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflow lists, in the organization's name, and can cancel or re-run its runs; the token reaches nothing outside that repository's Actions.
+- **Text in a Buzz message** comes from ABS's own words, the validated version fields of the store copy and a GitHub run address of the builds repository. File names stay in the recording.
 
 ## Files
 

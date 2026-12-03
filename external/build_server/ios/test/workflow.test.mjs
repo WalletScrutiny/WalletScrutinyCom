@@ -1,12 +1,17 @@
 import '../../test/setup.mjs';
-import { describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
+import path from 'path';
 import yaml from 'js-yaml';
 
 import { IOS_ARTIFACT_FILE, IOS_ARTIFACT_NAME, IOS_BUILD_STEP_NAME, IOS_BUILD_TIMEOUT_MINUTES, IOS_BUILDS_RUNNER, IOS_BUILDS_WORKFLOW } from '../config.mjs';
 import { QUEUE_TIMEOUT_HOURS } from '../../config/config.mjs';
-import { workflowInputs } from '../verify.mjs';
+import { classifyRun, workflowInputs } from '../verify.mjs';
+import { removeTempDirs, tempDir } from './helpers.mjs';
+
+afterEach(removeTempDirs);
 
 // The workflow lives in another repository, so nothing but this test keeps it
 // and the driver in step.
@@ -34,6 +39,45 @@ describe('workflow/build.yml', () => {
     assert.equal(declared.runner.default, IOS_BUILDS_RUNNER);
   });
 
+  test('only runs on the runners it lists, so a run cannot be sent to a paid or self-hosted one', () => {
+    const { runner } = workflow.on.workflow_dispatch.inputs;
+    assert.equal(runner.type, 'choice');
+    assert.ok(runner.options.includes(IOS_BUILDS_RUNNER));
+    assert.equal(job['runs-on'], '${{ inputs.runner }}');
+  });
+
+  test('the build step says how the script ended, in the words the driver reads', { skip: process.platform === 'win32' }, () => {
+    const build = job.steps.find(step => step.name === IOS_BUILD_STEP_NAME);
+    const runStep = recipe => {
+      const work = tempDir('step');
+      fs.mkdirSync(path.join(work, 'source'));
+      fs.mkdirSync(path.join(work, 'output'));
+      fs.writeFileSync(path.join(work, 'recipe_build.sh'), `#!/bin/bash\n${recipe}\n`, { mode: 0o755 });
+      // GitHub runs a step with bash -eo pipefail.
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', build.run], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, WORK: work, APP_VERSION: '1.2.3', BUILD_NUMBER: '45' }
+      });
+      // GitHub's log has a timestamp before every line.
+      const log = result.stdout.split('\n').map(line => `2026-01-01T00:00:00.0000000Z ${line}`).join('\n');
+      return { status: result.status, log };
+    };
+    const failedRun = { conclusion: 'failure' };
+    const failedJobs = [{ steps: [{ name: IOS_BUILD_STEP_NAME, conclusion: 'failure' }] }];
+
+    const failed = runStep('echo "args: $*"; exit 3');
+    assert.equal(failed.status, 3);
+    assert.match(failed.log, /args: --version 1\.2\.3 --build 45 --output \S+\/output/);
+    assert.deepEqual(classifyRun(failedRun, failedJobs, { log: failed.log }), { state: 'ftbfs', reason: 'the build script failed on the Mac (exit code 3)' });
+
+    const built = runStep('true');
+    assert.equal(built.status, 0);
+    assert.match(built.log, /WS_BUILD_SCRIPT_EXIT=0$/m);
+
+    // A step that failed without that line (the runner died) is no verdict.
+    assert.equal(classifyRun(failedRun, failedJobs, { log: built.log.replace(/.*WS_BUILD_SCRIPT_EXIT.*/, '') }).state, 'error');
+  });
+
   test('carries the request id in the run title, where the driver looks for it', () => {
     assert.match(workflow['run-name'], /\$\{\{ inputs\.request_id \}\}/);
   });
@@ -56,6 +100,8 @@ describe('workflow/build.yml', () => {
 
   test('ends before the driver stops waiting, and the driver before the queue kills it', () => {
     assert.ok(job['timeout-minutes'] < IOS_BUILD_TIMEOUT_MINUTES);
-    assert.ok(IOS_BUILD_TIMEOUT_MINUTES < QUEUE_TIMEOUT_HOURS * 60);
+    // After the build come the download of the app and the comparison, up to
+    // 30 minutes each.
+    assert.ok(IOS_BUILD_TIMEOUT_MINUTES + 60 < QUEUE_TIMEOUT_HOURS * 60);
   });
 });

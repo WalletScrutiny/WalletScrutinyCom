@@ -39,14 +39,22 @@ import {
 } from './config.mjs';
 import { classifyComparison, ensureComparer, runComparer } from './comparer.mjs';
 import { createGithubActions } from './github-actions.mjs';
-import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
+import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, inspectIpa, plainText, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
 
 export const RESULTS_FILE = 'COMPARISON_RESULTS.yaml';
 // Polls of a running build that may fail in a row (GitHub hiccups) before the
 // driver gives up.
 const MAX_FAILED_POLLS = 10;
 
+// The line the workflow prints when the build script has ended, with its exit
+// code (workflow/build.yml). GitHub puts a timestamp before every log line.
+const BUILD_SCRIPT_EXIT = /(?:^|\s)WS_BUILD_SCRIPT_EXIT=(\d+)\s*$/gm;
+const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/\d+$/;
+
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** The address of a run as GitHub gave it, when it is one; a note may carry nothing else. */
+const runAddress = (run, repo) => (RUN_URL.test(run?.html_url ?? '') ? run.html_url : `${repo} run ${Number(run?.id)}`);
 
 export function parseDriverArgs(argv) {
   const names = {
@@ -98,8 +106,13 @@ export async function readStoreRecord({ recordPath, storeCopy, appId, version })
   if (version && record.version !== version) {
     throw new Error(`the store copy is version ${record.version}, not ${version}`);
   }
-  if (!/^[0-9a-f]{64}$/.test(record.executable_sha256 ?? '') || !record.xcode_build || !record.version) {
-    throw new Error(`the record ${recordPath} lacks the version, the Xcode build or the executable's hash`);
+  // These come from the app's own Info.plist and end up in the workflow's
+  // inputs and in the notes: only the forms Apple's tools write are taken.
+  if (!/^[0-9a-f]{64}$/.test(record.executable_sha256 ?? '') ||
+      !/^[0-9A-Za-z]{3,12}$/.test(record.xcode_build ?? '') ||
+      !/^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$/.test(record.version ?? '') ||
+      !(record.build == null || /^[0-9A-Za-z._-]{1,40}$/.test(record.build))) {
+    throw new Error(`the record ${recordPath} lacks a usable version, build number, Xcode build or executable hash`);
   }
   if (await sha256OfFile(storeCopy) !== record.ipa_sha256) {
     throw new Error(`${storeCopy} is not the file its record describes (SHA-256 differs)`);
@@ -156,10 +169,12 @@ export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sle
       run = await github.getRun(runId);
       failedPolls = 0;
     } catch (error) {
+      // The reason is only printed when the driver gives up: a hiccup GitHub
+      // recovered from must not read as an outage in the recording.
       failedPolls += 1;
-      say(`  could not ask GitHub for the run's state (${failedPolls} in a row): ${error.message}`);
+      say(`  could not ask GitHub for the run's state (${failedPolls} in a row)`);
       if (failedPolls >= MAX_FAILED_POLLS) {
-        throw new Error(`GitHub did not answer ${MAX_FAILED_POLLS} times in a row`);
+        throw new Error(`GitHub did not answer ${MAX_FAILED_POLLS} times in a row; the last time: ${error.message}`);
       }
     }
     const elapsed = formatDuration((now() - started) / 1000);
@@ -187,20 +202,26 @@ export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sle
 /**
  * What a completed run means: 'built' (go on and compare), 'ftbfs' (the build
  * script itself failed), or 'error' (anything else: no such Xcode on the
- * runner, a cancelled or timed-out run, a GitHub failure), which is no verdict
- * about the app.
+ * runner, a cancelled or timed-out run, a runner that died, a GitHub
+ * failure), which is no verdict about the app. `log` is the Mac job's log: a
+ * failed build step only counts as the script's failure when the log has the
+ * line the workflow prints after the script, with its exit code.
  */
-export function classifyRun(run, jobs, buildStepName = IOS_BUILD_STEP_NAME) {
+export function classifyRun(run, jobs, { buildStepName = IOS_BUILD_STEP_NAME, log = '' } = {}) {
   if (run.conclusion === 'success') {
     return { state: 'built' };
   }
   const steps = jobs.flatMap(job => job.steps ?? []);
   const failed = steps.filter(step => step.conclusion === 'failure').map(step => step.name);
   if (run.conclusion === 'failure' && failed.length === 1 && failed[0] === buildStepName) {
-    return { state: 'ftbfs', reason: 'the build script failed on the Mac' };
+    const exits = [...log.matchAll(BUILD_SCRIPT_EXIT)];
+    if (exits.length && Number(exits[exits.length - 1][1]) !== 0) {
+      return { state: 'ftbfs', reason: `the build script failed on the Mac (exit code ${Number(exits[exits.length - 1][1])})` };
+    }
+    return { state: 'error', reason: 'the build step failed, but the Mac\'s log does not show that the build script ended, so this is not taken as a failure of the script' };
   }
-  const where = failed.length ? ` in step ${failed.join(', ')}` : '';
-  return { state: 'error', reason: `the run ended as ${run.conclusion}${where}, which is not a failure of the build script` };
+  const where = failed.length ? ` in step ${failed.map(name => plainText(name, 40)).join(', ')}` : '';
+  return { state: 'error', reason: `the run ended as ${plainText(run.conclusion, 20)}${where}, which is not a failure of the build script` };
 }
 
 export function writeResults(outDir, { verdict, scriptVersion, notes, hashes }) {
@@ -265,7 +286,7 @@ async function verifySteps(options, {
   const hashes = [record.executable_sha256];
   say(`App:           ${appId} ${record.version} (build ${record.build ?? 'unknown'})`);
   say(`Store copy:    ${path.basename(storeCopy)}, built with Xcode ${record.xcode_build}`);
-  say(`  executable:  ${record.executable}, SHA-256 ${record.executable_sha256}`);
+  say(`  executable:  ${plainText(record.executable, 80)}, SHA-256 ${record.executable_sha256}`);
   say(`  encrypted:   ${record.encrypted ? 'yes' : 'no'}, pre-encryption hashes: ${record.pre_encryption_hashes ? 'yes' : 'no'}`);
   say(`Build script:  ${path.basename(recipePath)}${scriptVersion ? ` ${scriptVersion}` : ''}, SHA-256 ${recipeSha256}`);
   say(`Mac build:     ${repo}, ${workflow} on ${ref}, runner ${runner}`);
@@ -305,8 +326,8 @@ async function verifySteps(options, {
     say,
     inputs: workflowInputs({ appId, record, recipe, requestId, runner })
   });
-  say(`Run: ${started.html_url ?? `${repo} run ${started.id}`}`);
-  progress.runUrl = started.html_url ?? null;
+  say(`Run: ${runAddress(started, repo)}`);
+  progress.runUrl = RUN_URL.test(started.html_url ?? '') ? started.html_url : null;
   progress.stage = 'waiting for the Mac build';
   const run = await waitForRun({ github, runId: started.id, timeoutMs: buildTimeoutMs, pollMs, sleep, say });
   progress.stage = 'reading the outcome of the Mac build';
@@ -316,9 +337,11 @@ async function verifySteps(options, {
       say(`  ${String(step.number).padStart(2)}. ${step.name}: ${step.conclusion ?? step.status}`);
     }
   }
+  let macLog = '';
   for (const job of jobs) {
     try {
       const log = await github.jobLog(job.id);
+      macLog += `${log}\n`;
       say('');
       say(`--- log of the Mac job "${job.name}" ---`);
       write(capText(log, IOS_BUILD_LOG_MAX_BYTES).replace(/\r?\n?$/, '\n'));
@@ -328,9 +351,9 @@ async function verifySteps(options, {
     }
   }
 
-  const runNote = `Rebuilt on a GitHub-hosted Mac with Xcode ${record.xcode_build}: ${run.html_url ?? `${repo} run ${run.id}`}`;
+  const runNote = `Rebuilt on a GitHub-hosted Mac with Xcode ${record.xcode_build}: ${runAddress(run, repo)}`;
   const storeNote = `Compared with App Store copy ${record.version} (build ${record.build ?? 'unknown'}), executable SHA-256 ${record.executable_sha256}.`;
-  const built = classifyRun(run, jobs);
+  const built = classifyRun(run, jobs, { log: macLog });
   if (built.state === 'ftbfs') {
     return finish('ftbfs', [runNote, `Nothing to compare: ${built.reason}.`]);
   }
@@ -359,6 +382,28 @@ async function verifySteps(options, {
   }
   say(`rebuilt.ipa: ${fs.statSync(rebuilt).size} bytes, SHA-256 ${await sha256OfFile(rebuilt)}`);
 
+  // Two things ABS looks at itself, because the comparer's report cannot be
+  // trusted without them. Its report is text with one line per file: a name
+  // with a line break in it could write lines of its own. And it does not
+  // compare code that both apps mark as encrypted, which a rebuild never is.
+  progress.stage = 'checking the rebuilt app';
+  const rebuiltFacts = await inspectIpa(rebuilt);
+  const storeFacts = await inspectIpa(storeCopy);
+  for (const [which, facts] of [['rebuilt app', rebuiltFacts], ['store copy', storeFacts]]) {
+    if (facts.oddNames) {
+      throw new Error(`${facts.oddNames} of the ${facts.files} file names in the ${which} hold a line break, another control character or a leading space, which the comparer's report cannot carry`);
+    }
+  }
+  if (rebuiltFacts.encrypted.length) {
+    const names = rebuiltFacts.encrypted.map(name => plainText(name.split('/').slice(2).join('/'), 80));
+    return finish('not_reproducible', [
+      runNote,
+      storeNote,
+      `Result: the rebuilt app marks the code of ${names.length === 1 ? '1 file' : `${names.length} files`} as encrypted, which no build does, so that code cannot be compared.`,
+      `Differing: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`
+    ]);
+  }
+
   say('');
   say('=== Comparison with the App Store copy ===');
   progress.stage = 'comparing the rebuilt app with the store copy';
@@ -370,9 +415,17 @@ async function verifySteps(options, {
   const outcome = classifyComparison(comparison);
 
   const notes = [runNote, storeNote, `${outcome.counts}. Result: ${outcome.reason}.`];
+  // File names are the app's own text: cleaned, and on lines of their own
+  // (FILE_NAMES_NOTE), which the Buzz message leaves out.
+  const listed = files => {
+    const names = files.map(file => plainText(file.name, 80));
+    return `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`;
+  };
   if (outcome.outcome !== 'reproducible' && outcome.different.length) {
-    const names = outcome.different.map(file => file.name);
-    notes.push(`Differing: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`);
+    notes.push(`Differing: ${listed(outcome.different)}`);
+  }
+  if (outcome.questioned.length) {
+    notes.push(`Accepted by name only: ${listed(outcome.questioned)}`);
   }
   return finish(outcome.outcome, notes);
 }
