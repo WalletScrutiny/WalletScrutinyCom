@@ -150,11 +150,22 @@ export function workflowInputs({ appId, record, recipe, requestId, runner, catal
  */
 export async function startBuild({ github, workflow, ref, inputs, requestId, startTimeoutMs, pollMs = 5000, sleep = sleepMs, say }) {
   const dispatchedId = await github.dispatch(workflow, ref, inputs);
+  const deadline = Date.now() + startTimeoutMs;
   if (dispatchedId) {
-    return github.getRun(dispatchedId);
+    // GitHub can answer 404 for a run it has just named, until the run is
+    // readable everywhere.
+    for (;;) {
+      try {
+        return await github.getRun(dispatchedId);
+      } catch (error) {
+        if (error?.status !== 404 || Date.now() >= deadline) {
+          throw error;
+        }
+      }
+      await sleep(pollMs);
+    }
   }
   say('GitHub did not name the run it started; looking for it by its title...');
-  const deadline = Date.now() + startTimeoutMs;
   for (;;) {
     const run = await github.findRun(workflow, requestId).catch(() => null);
     if (run) {
