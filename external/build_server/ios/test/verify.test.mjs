@@ -5,10 +5,10 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 
-import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, removeStaleCatalogReleases, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
+import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
 import { GithubError } from '../github-actions.mjs';
-import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
+import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
 
@@ -76,44 +76,6 @@ describe('classifyRun', () => {
       assert.match(result.reason, new RegExp(`ended as ${conclusion}`));
     }
     assert.match(classifyRun(run('failure'), [{ steps: failedAt('Xcode') }]).reason, /in step Xcode/);
-  });
-});
-
-describe('classifyRun with the catalog job', () => {
-  const catalogJob = conclusion => ({ name: 'Asset catalogs', conclusion, steps: [{ name: 'List the catalogs', conclusion }] });
-
-  test('a failed catalog job does not undo the build', () => {
-    assert.deepEqual(classifyRun({ conclusion: 'failure' }, [{ name: 'build', conclusion: 'success', steps: STEPS_OK }, catalogJob('failure')]), { state: 'built' });
-  });
-
-  test('a failed build is read from the build job alone', () => {
-    const jobs = [{ name: 'build', conclusion: 'failure', steps: failedAt('Build') }, catalogJob('skipped')];
-    assert.equal(classifyRun({ conclusion: 'failure' }, jobs, { log: 'WS_BUILD_SCRIPT_EXIT=2\n' }).state, 'ftbfs');
-    assert.equal(classifyRun({ conclusion: 'failure' }, [catalogJob('failure')]).state, 'error');
-  });
-});
-
-describe('removeStaleCatalogReleases', () => {
-  test('deletes only ABS\'s catalog drafts older than a day, and survives GitHub failing', async () => {
-    const now = Date.parse('2026-12-03T12:00:00Z');
-    const deleted = [];
-    const github = {
-      listReleases: async () => [
-        { id: 1, draft: true, tag_name: 'ws-catalogs-ws-old', created_at: '2026-12-02T11:00:00Z' },
-        { id: 2, draft: true, tag_name: 'ws-catalogs-ws-new', created_at: '2026-12-03T09:00:00Z' },
-        { id: 3, draft: false, tag_name: 'ws-catalogs-ws-published', created_at: '2026-11-01T00:00:00Z' },
-        { id: 4, draft: true, tag_name: 'v1.0', created_at: '2026-11-01T00:00:00Z' }
-      ],
-      deleteRelease: async id => { deleted.push(id); }
-    };
-    const lines = [];
-    await removeStaleCatalogReleases({ github, say: line => lines.push(line), now: () => now });
-    assert.deepEqual(deleted, [1]);
-    assert.match(lines.join('\n'), /left by an earlier run: ws-catalogs-ws-old/);
-
-    const said = [];
-    await removeStaleCatalogReleases({ github: { listReleases: async () => { throw new Error('HTTP 403'); } }, say: line => said.push(line) });
-    assert.match(said.join('\n'), /could not look for catalog drafts left by earlier runs: HTTP 403/);
   });
 });
 
@@ -261,8 +223,8 @@ describe('readStoreRecord', { skip: !hasPython && 'needs python3 for the fixture
 describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and the comparer' }, () => {
   // Everything the driver needs, with a GitHub that builds `rebuiltWord` (the
   // word the stand-in comparer answers to) or ends as `run` says.
-  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n', tamper = null, catalogJob = null, listings = null, release = { id: 41 } } = {}) {
-    const copy = makeStoreCopy({ tamper });
+  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
+    const copy = makeStoreCopy();
     const dir = tempDir('verify');
     const recipePath = path.join(dir, 'demo_build.sh');
     fs.writeFileSync(recipePath, '#!/bin/bash\nSCRIPT_VERSION="v0.1.0"\necho building\n');
@@ -271,35 +233,17 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
     const outDir = path.join(dir, 'out');
     fs.mkdirSync(outDir);
     const comparer = fakeComparer();
-    const seen = { dispatched: null, token: null, uploaded: [], deleted: [] };
+    const seen = { dispatched: null, token: null };
     const githubFactory = ({ token, repo }) => {
       seen.token = token;
       seen.repo = repo;
       return {
         dispatch: async (workflow, ref, inputs) => { seen.dispatched = { workflow, ref, inputs }; return 77; },
         getRun: async id => ({ id, status: 'completed', html_url: 'https://github.com/Owner/builds/actions/runs/77', ...run }),
-        listJobs: async () => [{ id: 5, name: 'build', conclusion: run.conclusion === 'success' || catalogJob ? 'success' : run.conclusion, steps }, ...(catalogJob ? [{ id: 7, name: 'Asset catalogs', conclusion: catalogJob, steps: [] }] : [])],
+        listJobs: async () => [{ id: 5, name: 'build', steps }],
         jobLog: async () => log,
-        listArtifacts: async () => artifacts ?? [
-          { id: 6, name: 'unsigned-app', expired: false, size_in_bytes: 100 },
-          ...(listings ? [{ id: 8, name: 'catalog-listings', expired: false, size_in_bytes: 100 }] : [])
-        ],
-        downloadArtifact: async (id, destination) => {
-          if (id === 8) {
-            makeZip(destination, listings);
-          } else {
-            makeZip(destination, { 'unsigned.ipa': fs.readFileSync(rebuiltIpa ?? makeRebuiltIpa(rebuiltWord)) });
-          }
-        },
-        listReleases: async () => [],
-        createDraftRelease: async tag => {
-          if (!release) {
-            throw new Error('POST /releases: HTTP 403 Resource not accessible by personal access token');
-          }
-          return { ...release, tag };
-        },
-        uploadReleaseAsset: async (created, name, data) => { seen.uploaded.push({ release: created.id, name, data: data.toString() }); },
-        deleteRelease: async id => { seen.deleted.push(id); }
+        listArtifacts: async () => artifacts ?? [{ id: 6, name: 'unsigned-app', expired: false, size_in_bytes: 100 }],
+        downloadArtifact: async (id, destination) => { makeZip(destination, { 'unsigned.ipa': fs.readFileSync(rebuiltIpa ?? makeRebuiltIpa(rebuiltWord)) }); }
       };
     };
     const lines = [];
@@ -448,68 +392,5 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
       return true;
     });
     assert.equal(seen.dispatched, null);
-  });
-
-  describe('asset catalogs', () => {
-    // The fixture store copy with a catalog; the stand-in comparer reports it
-    // as needing assetutil (CATALOG).
-    const catalogSetup = options => setup({ tamper: 'catalog', rebuiltWord: 'CATALOG', ...options });
-    const storeHash = sha256('catalog as shipped\n');
-
-    test('the store copy\'s catalogs go on a draft release, which is deleted after the run', async () => {
-      const { options, deps, seen } = catalogSetup({ catalogJob: 'success' });
-      await verify(options, deps);
-      assert.equal(seen.dispatched.inputs.catalogs_release, '41');
-      assert.deepEqual(seen.uploaded, [{ release: 41, name: `${storeHash}.car`, data: 'catalog as shipped\n' }]);
-      assert.deepEqual(seen.deleted, [41]);
-    });
-
-    test('a store copy without catalogs sends nothing', async () => {
-      const { options, deps, seen } = setup();
-      assert.equal(await verify(options, deps), 'reproducible');
-      assert.equal(seen.dispatched.inputs.catalogs_release, '');
-      assert.deepEqual(seen.uploaded, []);
-    });
-
-    test('when they cannot be sent the build goes ahead and the result says why', async () => {
-      const { options, deps, seen, results } = catalogSetup({ release: null });
-      assert.equal(await verify(options, deps), 'inconclusive');
-      assert.equal(seen.dispatched.inputs.catalogs_release, '');
-      assert.match(results().notes, /Result: everything else matches, but the asset catalog could not be compared[^\n]*\nThe store copy's asset catalogs could not be sent to the Mac/);
-    });
-
-    test('a failed catalog job leaves them uncompared, but the build stands', async () => {
-      const { options, deps, seen, results } = catalogSetup({ run: { conclusion: 'failure' }, catalogJob: 'failure' });
-      assert.equal(await verify(options, deps), 'inconclusive');
-      assert.match(results().notes, /Asset catalogs: the Mac's catalog job ended as failure\./);
-      assert.deepEqual(seen.deleted, [41]);
-    });
-
-    test('listings that leave out a catalog of either app are not used', async () => {
-      // The rebuilt app's catalog (none in the stand-in rebuild) is covered; the store's is not.
-      const { options, deps, results, outDir } = catalogSetup({ catalogJob: 'success', listings: { [`${'0'.repeat(64)}.json`]: '[]' } });
-      assert.equal(await verify(options, deps), 'inconclusive');
-      assert.match(results().notes, /Asset catalogs: assetutil on the Mac listed 0 of the 1 catalogs of both apps\./);
-      assert.equal(fs.existsSync(path.join(outDir, 'catalog-listings')), false);
-    });
-
-    test('listings that cannot be downloaded leave the catalogs uncompared, not the build without a result', async () => {
-      const { options, deps, results } = catalogSetup({ catalogJob: 'success', listings: { x: 'y' } });
-      const factory = deps.githubFactory;
-      deps.githubFactory = args => {
-        const github = factory(args);
-        const download = github.downloadArtifact;
-        return { ...github, downloadArtifact: async (id, ...rest) => { if (id === 8) throw new Error('HTTP 410 expired'); return download(id, ...rest); } };
-      };
-      assert.equal(await verify(options, deps), 'inconclusive');
-      assert.match(results().notes, /Asset catalogs: the listings could not be read \(HTTP 410 expired\)\./);
-    });
-
-    test('with listings of every catalog the comparer gets the xcrun stand-in', async () => {
-      const { options, deps, lines, outDir } = catalogSetup({ catalogJob: 'success', listings: { [`${storeHash}.json`]: '[{}]', 'notes.txt': 'ignored' } });
-      await verify(options, deps);
-      assert.match(lines.join('\n'), /assetutil on the Mac listed all 1 of both apps/);
-      assert.deepEqual(fs.readdirSync(path.join(outDir, 'catalog-listings')), [`${storeHash}.json`]);
-    });
   });
 });

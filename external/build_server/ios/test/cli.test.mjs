@@ -10,7 +10,7 @@ import { gunzipSync } from 'zlib';
 import yaml from 'js-yaml';
 
 import { IOS_COMPARER } from '../config.mjs';
-import { hasPython, makeStoreCopy, makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
+import { hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
 
 // The driver as ABS starts it, a process of its own, against two local
 // servers that stand in for GitHub: its API, and the other host its logs and
@@ -43,29 +43,18 @@ before(async () => {
       const run = { id: 31, status: 'completed', conclusion: scenario.conclusion, html_url: 'https://github.com/Owner/builds/actions/runs/31' };
       if (request.headers.authorization !== `Bearer ${TOKEN}`) {
         response.writeHead(401).end('{"message":"Bad credentials"}');
-      } else if (request.method === 'GET' && request.url.startsWith('/repos/Owner/builds/releases?')) {
-        json([]);
-      } else if (request.method === 'POST' && request.url === '/repos/Owner/builds/releases') {
-        json({ id: 41, upload_url: `${urlOf(api)}/repos/Owner/builds/releases/41/assets{?name,label}` });
-      } else if (request.method === 'POST' && request.url.startsWith('/repos/Owner/builds/releases/41/assets?name=')) {
-        scenario.uploaded.push({ name: decodeURIComponent(request.url.split('=')[1]), body });
-        json({ id: 42 });
-      } else if (request.method === 'DELETE' && request.url === '/repos/Owner/builds/releases/41') {
-        response.writeHead(204).end();
       } else if (request.method === 'POST' && request.url === '/repos/Owner/builds/actions/workflows/build.yml/dispatches') {
         json({ workflow_run_id: 31, run_url: 'x', html_url: run.html_url });
       } else if (request.url === '/repos/Owner/builds/actions/runs/31') {
         json(run);
       } else if (request.url.startsWith('/repos/Owner/builds/actions/runs/31/jobs')) {
-        json({ jobs: [{ id: 32, name: 'build', steps: scenario.steps }, ...scenario.catalogJobs] });
+        json({ jobs: [{ id: 32, name: 'build', steps: scenario.steps }] });
       } else if (request.url === '/repos/Owner/builds/actions/jobs/32/logs') {
         redirect('/log.txt');
       } else if (request.url.startsWith('/repos/Owner/builds/actions/runs/31/artifacts')) {
-        json({ artifacts: [{ id: 33, name: 'unsigned-app', expired: false, size_in_bytes: 1000 }, ...scenario.catalogArtifacts] });
+        json({ artifacts: [{ id: 33, name: 'unsigned-app', expired: false, size_in_bytes: 1000 }] });
       } else if (request.url === '/repos/Owner/builds/actions/artifacts/33/zip') {
         redirect('/artifact.zip');
-      } else if (request.url === '/repos/Owner/builds/actions/artifacts/34/zip') {
-        redirect('/listings.zip');
       } else {
         response.writeHead(404).end('{"message":"Not Found"}');
       }
@@ -80,18 +69,7 @@ afterEach(removeTempDirs);
 
 const steps = failed => ['Build script', 'Xcode', 'Build', 'Package'].map((name, index) => ({ number: index + 1, name, status: 'completed', conclusion: name === failed ? 'failure' : 'success' }));
 
-// What assetutil lists of a catalog, in its layout: a header, then renditions.
-const listing = digest => JSON.stringify([
-  { AssetStorageVersion: 'Xcode 27', Timestamp: Math.floor(Math.random() * 1e9) },
-  { AssetType: 'Image', RenditionName: 'logo.png', Scale: 2, SHA1Digest: digest, SizeOnDisk: 120 }
-]);
-
-/**
- * catalogs: what the Mac's catalog job gave for the fixture's catalogs
- * (tamper: 'catalog'): 'same' or 'other' listings of the two, or null for no
- * catalog job.
- */
-function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir = null, catalogs = null, log = 'log line from the Mac\n' }) {
+function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir = null, log = 'log line from the Mac\n' }) {
   const copy = makeStoreCopy({ tamper });
   const dir = tempDir('cli');
   const outDir = path.join(dir, 'out');
@@ -107,21 +85,8 @@ function runDriver({ conclusion, failedStep = null, tamper = null, comparerDir =
     steps: steps(failedStep),
     requests: [],
     downloadHeaders: [],
-    uploaded: [],
-    catalogJobs: [],
-    catalogArtifacts: [],
     files: { '/log.txt': log, '/artifact.zip': fs.readFileSync(artifact) }
   };
-  if (catalogs) {
-    const listings = path.join(dir, 'listings.zip');
-    makeZip(listings, {
-      [`${sha256('catalog as built\n')}.json`]: listing('aa'),
-      [`${sha256('catalog as shipped\n')}.json`]: listing(catalogs === 'same' ? 'aa' : 'bb')
-    });
-    scenario.catalogJobs = [{ id: 35, name: 'Asset catalogs', conclusion: 'success', steps: [] }];
-    scenario.catalogArtifacts = [{ id: 34, name: 'catalog-listings', expired: false, size_in_bytes: 500 }];
-    scenario.files['/listings.zip'] = fs.readFileSync(listings);
-  }
   const args = [
     DRIVER, '--app-id', copy.appId, '--recipe', recipe, '--record', copy.recordPath, '--out', outDir,
     '--token-file', tokenFile, '--api-url', urlOf(api), '--comparer-dir', comparerDir ?? path.join(dir, 'comparer'),
@@ -154,7 +119,7 @@ describe('the driver as a command', { skip: !hasPython && 'needs python3 for the
     assert.equal(wantsRun, true);
     assert.equal(gunzipSync(Buffer.from(inputs.recipe, 'base64')).toString(), '#!/bin/bash\nSCRIPT_VERSION="v0.3.0"\necho building\n');
     assert.deepEqual({ ...inputs, recipe: null, recipe_sha256: null, request_id: null }, {
-      app_id: 'info.example.demo', version: '1.2.3', build_number: '45', xcode_build: '27B52', recipe: null, recipe_sha256: null, request_id: null, catalogs_release: '', runner: 'xcode-27'
+      app_id: 'info.example.demo', version: '1.2.3', build_number: '45', xcode_build: '27B52', recipe: null, recipe_sha256: null, request_id: null, runner: 'xcode-27'
     });
 
     // The token goes to the API and nowhere else: not to the host the log
@@ -184,27 +149,12 @@ describe('the driver as a command', { skip: !hasPython && 'needs python3 for the
     assert.doesNotMatch(run.stdout, /compare\.py/);
   });
 
-  test('the store copy\'s catalogs go to the Mac on a draft release, which is deleted when the run is over', async () => {
-    // A run that fails outside the script: everything up to the deletion, and no comparer needed.
-    const run = await runDriver({ conclusion: 'failure', failedStep: 'Xcode', tamper: 'catalog' });
-    assert.equal(run.code, 1);
-    const created = scenario.requests.find(request => request.method === 'POST' && request.url === '/repos/Owner/builds/releases');
-    assert.match(JSON.parse(created.body).tag_name, /^ws-catalogs-ws-[0-9a-f-]{13}$/);
-    assert.equal(JSON.parse(created.body).draft, true);
-    assert.deepEqual(scenario.uploaded, [{ name: `${sha256('catalog as shipped\n')}.car`, body: 'catalog as shipped\n' }]);
-    const dispatch = scenario.requests.find(request => request.url.endsWith('/dispatches'));
-    assert.equal(JSON.parse(dispatch.body).inputs.catalogs_release, '41');
-    const methods = scenario.requests.map(request => `${request.method} ${request.url.split('?')[0]}`);
-    assert.ok(methods.indexOf('DELETE /repos/Owner/builds/releases/41') > methods.indexOf('GET /repos/Owner/builds/actions/runs/31'));
-    assert.ok(scenario.requests.every(request => request.authorization === `Bearer ${TOKEN}`));
-  });
-
   test('a token GitHub refuses: exit 1 before any build', async () => {
     const copy = makeStoreCopy();
     const dir = tempDir('cli');
     fs.writeFileSync(path.join(dir, 'r_build.sh'), '#!/bin/bash\n');
     fs.writeFileSync(path.join(dir, 'token'), 'github_pat_wrong\n');
-    scenario = { requests: [], downloadHeaders: [], uploaded: [], catalogJobs: [], catalogArtifacts: [], files: {} };
+    scenario = { requests: [], downloadHeaders: [], files: {} };
     const result = await new Promise(resolve => {
       execFile(process.execPath, [DRIVER, '--app-id', copy.appId, '--recipe', path.join(dir, 'r_build.sh'), '--out', dir, '--token-file', path.join(dir, 'token'), '--api-url', urlOf(api), '--repo', 'Owner/builds', '--binary', copy.ipaPath],
         { encoding: 'utf8', timeout: 60000 }, (error, stdout) => resolve({ code: error?.code ?? 0, stdout }));
@@ -213,8 +163,7 @@ describe('the driver as a command', { skip: !hasPython && 'needs python3 for the
     assert.match(result.stdout, /ERROR while starting the Mac build: POST \/actions\/workflows\/build\.yml\/dispatches: HTTP 401/);
     assert.doesNotMatch(result.stdout, /github_pat_wrong/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'IOS_FAILURE.json'), 'utf8')).stage, 'starting the Mac build');
-    // The look for catalog drafts left behind, refused too, then the start.
-    assert.deepEqual(scenario.requests.map(request => request.method), ['GET', 'POST']);
+    assert.equal(scenario.requests.length, 1);
   });
 });
 
@@ -252,21 +201,25 @@ describe('the driver with the real comparer', { skip: (!hasPython && 'needs pyth
     assert.match(results.notes, /Accepted by name only: main\.jsbundle\.embedded\.mobileprovision/);
   });
 
-  test('asset catalogs are compared through the Mac\'s assetutil listings', async () => {
+  test('asset catalogs are compared through the build server\'s catalog reader', async () => {
     const comparerDir = tempDir('real-comparer');
-    const same = await runDriver({ conclusion: 'success', tamper: 'catalog', catalogs: 'same', comparerDir });
+    const same = await runDriver({ conclusion: 'success', tamper: 'catalog', comparerDir });
     assert.equal(same.code, 0, same.stdout + same.stderr);
     assert.match(same.stdout, /Style\.bundle\/Assets\.car\s+\d+\s+\d+ same contents\n\s+compared as the renditions assetutil lists/);
     assert.equal(yaml.load(same.results).verdict, 'reproducible', same.stdout);
 
-    const other = await runDriver({ conclusion: 'success', tamper: 'catalog', catalogs: 'other', comparerDir });
-    assert.equal(yaml.load(other.results).verdict, 'not_reproducible', other.stdout);
-    assert.match(yaml.load(other.results).notes, /Differing: Style\.bundle\/Assets\.car/);
+    const thinned = await runDriver({ conclusion: 'success', tamper: 'thinned', comparerDir });
+    assert.match(thinned.stdout, /Style\.bundle\/Assets\.car\s+\d+\s+\d+ App Store file\n\s+holds 1 of the first's 2 renditions/);
+    assert.equal(yaml.load(thinned.results).verdict, 'reproducible', thinned.stdout);
 
-    // Without listings the comparer is not given the stand-in: as before.
-    const none = await runDriver({ conclusion: 'success', tamper: 'catalog', comparerDir });
-    const results = yaml.load(none.results);
-    assert.equal(results.verdict, 'inconclusive', none.stdout);
-    assert.match(results.notes, /Asset catalogs: the Mac's catalog job ended as missing\.\n/);
+    const pixels = await runDriver({ conclusion: 'success', tamper: 'pixels', comparerDir });
+    assert.match(pixels.stdout, /DIFFERENT IMAGES\n\s+same renditions, other pixels in icon@3x\.png @3x/);
+    assert.equal(yaml.load(pixels.results).verdict, 'not_reproducible', pixels.stdout);
+    assert.match(yaml.load(pixels.results).notes, /Differing: Style\.bundle\/Assets\.car/);
+
+    const unreadable = await runDriver({ conclusion: 'success', tamper: 'unreadable', comparerDir });
+    const results = yaml.load(unreadable.results);
+    assert.equal(results.verdict, 'inconclusive', unreadable.stdout);
+    assert.match(results.notes, /the asset catalog could not be compared: the build server's catalog reader could not read them/);
   });
 });

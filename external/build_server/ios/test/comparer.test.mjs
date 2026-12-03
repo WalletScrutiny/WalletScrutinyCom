@@ -4,9 +4,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
 import { classifyComparison, comparerProblem, ensureComparer, parseComparerReport, runComparer } from '../comparer.mjs';
 import { fakeComparer, hasPython, makeRebuiltIpa, removeTempDirs, sha256, tempDir } from './helpers.mjs';
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
 afterEach(removeTempDirs);
 
@@ -76,7 +79,14 @@ describe('classifyComparison', () => {
   test('only asset catalogs that could not be compared is inconclusive, never reproducible', () => {
     const result = classifyComparison({ code: 1, output: CATALOG_ONLY });
     assert.equal(result.outcome, 'inconclusive');
-    assert.equal(result.reason, "everything else matches, but the asset catalog could not be compared: that needs Xcode's assetutil, which only a Mac has");
+    assert.equal(result.reason, "everything else matches, but the asset catalog could not be compared: that needs Xcode's assetutil, which the build server does not have");
+  });
+
+  test('only asset catalogs the catalog reader could not read is inconclusive too', () => {
+    const output = CATALOG_ONLY.replace('comparing asset catalogs needs assetutil from Xcode', 'assetutil could not read the catalog');
+    const result = classifyComparison({ code: 1, output });
+    assert.equal(result.outcome, 'inconclusive');
+    assert.equal(result.reason, "everything else matches, but the asset catalog could not be compared: the build server's catalog reader could not read them");
   });
 
   test('an asset catalog next to a real difference is not reproducible', () => {
@@ -249,28 +259,84 @@ describe('runComparer', { skip: !hasPython && 'needs python3' }, () => {
   });
 });
 
-describe('the xcrun stand-in (catalog-listings/xcrun)', { skip: process.platform === 'win32' }, () => {
-  const XCRUN = new URL('../catalog-listings/xcrun', import.meta.url).pathname;
-  const run = (args, listings) => spawnSync(XCRUN, args, { encoding: 'utf8', env: { PATH: process.env.PATH, WS_CATALOG_LISTINGS: listings } });
-
-  test('answers assetutil --info with the listing of a catalog with the same SHA-256, and fails as assetutil for any other', () => {
-    const dir = tempDir('xcrun');
-    const catalog = path.join(dir, 'tmp1234.car');
-    fs.writeFileSync(catalog, 'catalog bytes');
-    const listings = path.join(dir, 'listings');
-    fs.mkdirSync(listings);
-    fs.writeFileSync(path.join(listings, `${sha256('catalog bytes')}.json`), '[{"Name":"listed"}]');
-
-    const listed = run(['assetutil', '--info', catalog], listings);
+describe('the xcrun stand-in (catalog-reader/xcrun)', { skip: (!hasPython && 'needs python3') || (process.platform === 'win32' && 'a script run by its #! line') }, () => {
+  const XCRUN = new URL('../catalog-reader/xcrun', import.meta.url).pathname;
+  const run = args => spawnSync(XCRUN, args, { encoding: 'utf8' });
+  const images = [['logo.png', 2, 'aa'], ['icon@3x.png', 3, 'bbbb']];
+  const write = (name, args) => {
+    const file = path.join(tempDir('car'), name);
+    const made = spawnSync('python3', ['-B', '-c', `import json, sys; sys.path.insert(0, ${JSON.stringify(FIXTURES)}); import make_car
+images = [(name, scale, pixels.encode()) for name, scale, pixels in json.loads(sys.argv[1])]
+open(sys.argv[2], "wb").write(make_car.catalog(images, **json.loads(sys.argv[3])))`, JSON.stringify(args.images ?? images), file, JSON.stringify(args.options ?? {})], { encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    return file;
+  };
+  const listing = file => {
+    const listed = run(['assetutil', '--info', file]);
     assert.equal(listed.status, 0, listed.stderr);
-    assert.equal(listed.stdout, '[{"Name":"listed"}]');
+    return JSON.parse(listed.stdout);
+  };
 
-    fs.writeFileSync(catalog, 'other bytes');
-    const unlisted = run(['assetutil', '--info', catalog], listings);
-    assert.equal(unlisted.status, 1);
-    assert.match(unlisted.stderr, /no listing of the catalog with SHA-256 [0-9a-f]{64}/);
+  test('lists a catalog as assetutil does: a header, then each rendition with the SHA-256 and size of its stored bytes', () => {
+    const file = write('Assets.car', {});
+    const [header, ...renditions] = listing(file);
+    assert.equal(header.CoreUIVersion, 975);
+    assert.equal(header.AssetStorageVersion, 'Xcode 27.2 (27B52)');
+    assert.deepEqual(header['Key Format'], ['kCRThemeAppearanceName', 'kCRThemeScaleName', 'kCRThemeIdiomName', 'kCRThemeIdentifierName', 'kCRThemeElementName', 'kCRThemePartName']);
+    assert.deepEqual(header.Appearances, { UIAppearanceAny: 0 });
+    assert.deepEqual([header.MainVersion, header.SchemaVersion, header.Platform, header.PlatformVersion], ['@(#)PROGRAM:CoreUI  PROJECT:CoreUI-975', 2, 'ios', '17.0']);
+    assert.deepEqual(renditions.map(entry => [entry.Name, entry.RenditionName, entry.Scale, entry.PixelWidth]), [['logo.png', 'logo.png', 2, 2], ['icon', 'icon@3x.png', 3, 2]]);
+    // The stored bytes of a rendition: its 184-byte header, then the pixels.
+    const data = fs.readFileSync(file);
+    const stored = data.subarray(data.indexOf('ISTC'), data.indexOf('ISTC') + 184 + 2);
+    assert.equal(renditions[0].SizeOnDisk, 186);
+    assert.equal(renditions[0].SHA1Digest, sha256(stored).toUpperCase());
+  });
 
-    assert.equal(run(['clang', '--version'], listings).status, 64);
-    assert.notEqual(run(['assetutil', '--info', catalog], '').status, 0);
+  test('two builds of the same catalog list alike; other pixels change only that rendition\'s digest', () => {
+    const built = listing(write('built.car', {}));
+    const rebuilt = listing(write('rebuilt.car', { options: { order: -1, stamp: 7 } }));
+    assert.notDeepEqual(fs.readFileSync(write('a.car', {})), fs.readFileSync(write('b.car', { options: { order: -1, stamp: 7 } })));
+    assert.deepEqual(rebuilt, built);
+    const other = listing(write('other.car', { images: [images[0], ['icon@3x.png', 3, 'cccc']] }));
+    assert.deepEqual(other.slice(0, 2), built.slice(0, 2));
+    assert.notEqual(other[2].SHA1Digest, built[2].SHA1Digest);
+    assert.deepEqual({ ...other[2], SHA1Digest: null }, { ...built[2], SHA1Digest: null });
+  });
+
+  test('reads trees of many leaves under an index node, wherever their blocks lie', () => {
+    const many = Array.from({ length: 10 }, (_, index) => [`image${index}.png`, 2, String(index).repeat(8)]);
+    const oneLeaf = listing(write('one.car', { images: many }));
+    assert.equal(oneLeaf.length, 11);
+    assert.deepEqual(listing(write('leaves.car', { images: many, options: { leaf: 3 } })), oneLeaf);
+    assert.deepEqual(listing(write('moved.car', { images: many, options: { leaf: 3, order: -1, stamp: 5 } })), oneLeaf);
+  });
+
+  test('a tree whose leaves run in a circle fails instead of reading forever', () => {
+    for (const leaf of [1, 3]) {
+      const result = run(['assetutil', '--info', write('circle.car', { options: { leaf, circle: true } })]);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /runs in a circle/);
+    }
+  });
+
+  test('fails as assetutil would on anything that is no catalog, and answers nothing but assetutil --info', () => {
+    const dir = tempDir('car');
+    const good = fs.readFileSync(write('Assets.car', {}));
+    const cases = {
+      'not a BOM store': Buffer.from('no catalog\n'),
+      'the catalog ends early': good.subarray(0, 40),
+      'block lies past the end': good.subarray(0, good.length - 600)
+    };
+    for (const [why, bytes] of Object.entries(cases)) {
+      const file = path.join(dir, 'broken.car');
+      fs.writeFileSync(file, bytes);
+      const result = run(['assetutil', '--info', file]);
+      assert.equal(result.status, 1, why);
+      assert.match(result.stderr, /^cannot read the asset catalog: /, why);
+      assert.equal(result.stdout, '', why);
+    }
+    assert.equal(run(['assetutil', '--info', path.join(dir, 'missing.car')]).status, 1);
+    assert.equal(run(['clang', '--version']).status, 64);
   });
 });

@@ -106,7 +106,7 @@ export async function ensureComparer({ baseDir, source, fetchImpl = globalThis.f
 /**
  * Run compare.py --app-store <rebuilt> <store copy>. Resolves to its exit code
  * and what it printed. `env` is added to ABS's environment: verify.mjs puts
- * its xcrun stand-in on the PATH there (catalog-listings/xcrun). -E and -s keep the environment and the user's
+ * its xcrun stand-in on the PATH there (catalog-reader/xcrun). -E and -s keep the environment and the user's
  * site-packages out; -B keeps Python from writing into the comparer's folder.
  */
 export function runComparer({ script, rebuilt, storeCopy, python = 'python3', timeoutMs = 30 * 60 * 1000, env = {}, onOutput = () => {} }) {
@@ -150,6 +150,9 @@ const STATUSES = [
 const ENTRY = new RegExp(`^(.*?)\\s+(\\d+)\\s+(\\d+) (${STATUSES.join('|')})$`);
 const SUMMARY = /^(\d+) of (\d+) files are byte for byte the same$/;
 const NEEDS_ASSETUTIL = 'comparing asset catalogs needs assetutil from Xcode';
+// What it says when assetutil, here the build server's catalog reader
+// (catalog-reader/xcrun), fails on a catalog.
+const UNREADABLE_CATALOG = 'assetutil could not read the catalog';
 const ONLY_IN_STORE_COPY = 'only in the second';
 
 /**
@@ -228,8 +231,8 @@ function accepted(file) {
  *   the store adds", and every file it accepted is one ABS accepts too.
  * - not_reproducible: it found a difference (exit 1 or 3).
  * - inconclusive: nothing differs, but something was not compared: asset
- *   catalogs (comparing Assets.car needs Xcode's assetutil, which only a Mac
- *   has), encrypted code the store copy keeps no hashes for (exit 2), or
+ *   catalogs the build server's catalog reader could not read (or, without
+ *   it, any catalog: compare.py needs Xcode's assetutil), encrypted code the store copy keeps no hashes for (exit 2), or
  *   files it accepted by a name that is not theirs.
  * `different` and `questioned` are the files that differ and the ones
  * accepted by name only. Their names are the app's own text: clean them
@@ -260,9 +263,12 @@ export function classifyComparison({ code, output }) {
     const uncompared = different.filter(file =>
       file.status === 'DIFFERENT' &&
       path.posix.basename(file.name) === 'Assets.car' &&
-      file.details.length === 1 && file.details[0] === NEEDS_ASSETUTIL);
+      file.details.length === 1 && [NEEDS_ASSETUTIL, UNREADABLE_CATALOG].includes(file.details[0]));
     if (code === 1 && addsUp && different.length > 0 && uncompared.length === different.length) {
-      const catalogs = `everything else matches, but ${plural(uncompared.length, 'the asset catalog', 'asset catalogs')} could not be compared: that needs Xcode's assetutil, which only a Mac has`;
+      const why = uncompared.every(file => file.details[0] === UNREADABLE_CATALOG)
+        ? 'the build server\'s catalog reader could not read them'
+        : 'that needs Xcode\'s assetutil, which the build server does not have';
+      const catalogs = `everything else matches, but ${plural(uncompared.length, 'the asset catalog', 'asset catalogs')} could not be compared: ${why}`;
       return result('inconclusive', questioned.length ? `${catalogs}; also, ${byNameOnly}` : catalogs);
     }
     return result('not_reproducible', different.length

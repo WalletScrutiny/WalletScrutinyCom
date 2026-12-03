@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""A stand-in for Xcode's xcrun, put on the comparer's PATH by verify.mjs.
+
+The comparer (compare.py) calls "xcrun assetutil --info <catalog>" for every
+asset catalog (Assets.car) that is not byte for byte the same in both apps.
+The build server has no Xcode, so this reads the catalog itself and answers
+with a listing in assetutil's shape: a header, then one entry per rendition.
+
+What the comparer compares is what assetutil gives it. Its "SHA1Digest" is
+the SHA-256 of a rendition's bytes as stored in the catalog, and "SizeOnDisk"
+their length; this gives the same two values. Each rendition also names its
+attributes (scale, idiom, appearance and the rest of the catalog's key
+format), its asset name and its file name, so that the comparer can tell a
+rendition with other pixels from one that is not in the other catalog.
+
+A catalog is a BOM store: a table of blocks, named variables and B-trees
+(blog.timac.org/2018/1018-reverse-engineering-the-car-file-format). Anything
+that does not read as one fails as assetutil would: a message, exit code 1.
+"""
+import hashlib
+import json
+import struct
+import sys
+
+# CoreUI's rendition attributes, by the number a catalog's key format uses.
+ATTRIBUTES = [
+    "Look", "Element", "Part", "Size", "Direction", "Placeholder", "Value",
+    "Appearance", "Dimension1", "Dimension2", "State", "Layer", "Scale",
+    "Localization", "PresentationState", "Idiom", "Subtype", "Identifier",
+    "PreviousValue", "PreviousState", "SizeClassHorizontal", "SizeClassVertical",
+    "MemoryClass", "GraphicsClass", "DisplayGamut", "DeploymentTarget",
+    "GlyphWeight", "GlyphSize",
+]
+IDENTIFIER = ATTRIBUTES.index("Identifier")
+# Far more renditions than any app has (Gem Wallet: 768); a tree that claims
+# more is broken.
+MAX_TREE_ENTRIES = 200_000
+MAX_TREE_DEPTH = 64
+
+
+class Unreadable(ValueError):
+    pass
+
+
+def unpack(fmt, data, offset=0):
+    if offset < 0 or offset + struct.calcsize(fmt) > len(data):
+        raise Unreadable("the catalog ends early")
+    return struct.unpack_from(fmt, data, offset)
+
+
+def text(raw):
+    return bytes(raw).split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+class Bom:
+    def __init__(self, data):
+        if data[:8] != b"BOMStore":
+            raise Unreadable("not a BOM store")
+        # Blocks are views into the file, never copies of it.
+        self.data = memoryview(data)
+        _, _, index_at, _, vars_at, _ = unpack(">6I", data, 8)
+        (count,) = unpack(">I", data, index_at)
+        self.blocks = [unpack(">II", data, index_at + 4 + 8 * i) for i in range(count)]
+        (count,) = unpack(">I", data, vars_at)
+        self.vars = {}
+        at = vars_at + 4
+        for _ in range(count):
+            index, length = unpack(">IB", data, at)
+            self.vars[bytes(data[at + 5:at + 5 + length]).decode("ascii", "replace")] = index
+            at += 5 + length
+
+    def block(self, index):
+        if not 0 < index < len(self.blocks):
+            raise Unreadable(f"no block {index}")
+        at, length = self.blocks[index]
+        if at + length > len(self.data):
+            raise Unreadable(f"block {index} lies past the end")
+        return self.data[at:at + length]
+
+    def named(self, name):
+        if name not in self.vars:
+            raise Unreadable(f"no {name}")
+        return self.block(self.vars[name])
+
+    def tree(self, name):
+        """The (key, value) block numbers of a tree, leaf by leaf."""
+        tree = self.named(name)
+        if tree[:4] != b"tree":
+            raise Unreadable(f"{name} is not a tree")
+        node = self.block(unpack(">I", tree, 8)[0])
+        for _ in range(MAX_TREE_DEPTH):
+            if unpack(">H", node)[0]:
+                break
+            node = self.block(unpack(">I", node, 12)[0])
+        else:
+            raise Unreadable(f"{name} is too deep")
+        entries = []
+        visited = set()
+        while True:
+            _, count, forward, _ = unpack(">HHII", node)
+            entries += [unpack(">II", node, 12 + 8 * i)[::-1] for i in range(count)]
+            if len(entries) > MAX_TREE_ENTRIES:
+                raise Unreadable(f"{name} has too many entries")
+            if not forward:
+                return entries
+            if forward in visited:
+                raise Unreadable(f"{name} runs in a circle")
+            visited.add(forward)
+            node = self.block(forward)
+
+
+def header(bom, key_format):
+    car = bom.named("CARHEADER")
+    if car[:4] != b"RATC":
+        raise Unreadable("no catalog header")
+    core_ui, storage, _, _ = unpack("<4I", car, 4)
+    entry = {
+        "CoreUIVersion": core_ui,
+        "StorageVersion": storage,
+        "MainVersion": text(car[20:148]),
+        "AssetStorageVersion": text(car[148:404]),
+        "Key Format": [f"kCRTheme{name}Name" for name in key_format],
+    }
+    if len(car) >= 436:
+        entry["SchemaVersion"] = unpack("<I", car, 424)[0]
+    if "EXTENDED_METADATA" in bom.vars:
+        meta = bom.named("EXTENDED_METADATA")
+        if meta[:4] == b"META":
+            thinning, version, platform, tool = (text(meta[4 + 256 * i:4 + 256 * (i + 1)]) for i in range(4))
+            entry.update({"ThinningParameters": thinning, "PlatformVersion": version, "Platform": platform, "Authoring Tool": tool})
+    if "APPEARANCEKEYS" in bom.vars:
+        entry["Appearances"] = {text(bom.block(key)): unpack("<H", bom.block(value))[0] for key, value in bom.tree("APPEARANCEKEYS")}
+    return entry
+
+
+def facet_names(bom):
+    """Asset names by the identifier their renditions carry."""
+    names = {}
+    for key, value in bom.tree("FACETKEYS"):
+        token = bom.block(value)
+        (count,) = unpack("<H", token, 4)
+        for i in range(count):
+            attribute, number = unpack("<HH", token, 6 + 4 * i)
+            if attribute == IDENTIFIER:
+                names[number] = text(bom.block(key))
+    return names
+
+
+def rendition(key, data, digest, key_format, names):
+    values = unpack(f"<{len(key_format)}H", key)
+    entry = {name: value for name, value in zip(key_format, values)}
+    if entry.get("Identifier") in names:
+        entry["Name"] = names[entry["Identifier"]]
+    if data[:4] == b"ISTC":
+        width, height, scale = unpack("<3I", data, 12)
+        entry.update({"RenditionName": text(data[40:168]), "Layout": unpack("<H", data, 36)[0]})
+        # Colours and vectors have no pixel size.
+        if width or height:
+            entry.update({"PixelWidth": width, "PixelHeight": height, "ScaleFactor": scale / 100})
+    entry["SHA1Digest"] = digest
+    entry["SizeOnDisk"] = len(data)
+    return entry
+
+
+def listing(data):
+    bom = Bom(data)
+    key_format = bom.named("KEYFORMAT")
+    if key_format[:4] != b"tmfk":
+        raise Unreadable("no key format")
+    (count,) = unpack("<I", key_format, 8)
+    key_format = [ATTRIBUTES[number] if number < len(ATTRIBUTES) else f"Attribute{number}"
+                  for number in unpack(f"<{count}I", key_format, 12)]
+    names = facet_names(bom) if "FACETKEYS" in bom.vars else {}
+    # Each rendition's bytes are hashed once, however many entries name them.
+    digests = {}
+    renditions = []
+    for key, value in bom.tree("RENDITIONS"):
+        data = bom.block(value)
+        if value not in digests:
+            digests[value] = hashlib.sha256(data).hexdigest().upper()
+        renditions.append(rendition(bom.block(key), data, digests[value], key_format, names))
+    return [header(bom, key_format), *renditions]
+
+
+def main(args):
+    if len(args) != 3 or args[:2] != ["assetutil", "--info"]:
+        print("this xcrun only answers: assetutil --info <catalog>", file=sys.stderr)
+        return 64
+    try:
+        with open(args[2], "rb") as file:
+            entries = listing(file.read())
+    except (OSError, Unreadable, struct.error, UnicodeError) as error:
+        print(f"cannot read the asset catalog: {error}", file=sys.stderr)
+        return 1
+    json.dump(entries, sys.stdout, indent=1, sort_keys=True)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
