@@ -4,7 +4,7 @@ Checks App Store apps the way ABS checks every other app: an approved verifier p
 
 Two things differ from the other platforms, and this folder is what handles them:
 
-- **The store copy** is tied to an Apple account, so nobody can register it as an asset. ABS downloads it itself with [ipatool](https://github.com/majd/ipatool) and keeps it on the build server. Only its asset catalogs leave the server, for the length of one run (see "Asset catalogs").
+- **The store copy** is tied to an Apple account, so nobody can register it as an asset. ABS downloads it itself with [ipatool](https://github.com/majd/ipatool) and keeps it on the build server. It is never uploaded anywhere.
 - **The build** needs Xcode, so the build script does not run on the build server. ABS sends it to a GitHub-hosted Mac (the workflow of `WalletScrutiny/ios-builds`), fetches the unsigned app it leaves and compares on the build server.
 
 The comparison needs no decryption: the store copy's code is encrypted, but its signature keeps a SHA-256 of every page of the code as it was before encryption, and the rebuild is checked against those.
@@ -18,9 +18,8 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
 3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script.
 4. The job runs `verify.mjs` under asciinema, like a build script. It:
    - starts the workflow with the script, the version, the build number and the Xcode build of the store copy;
-   - puts the store copy's asset catalogs on a draft release for the run, and deletes it when the run is over;
    - waits for the run and prints the Mac's log into the recording;
-   - downloads the unsigned app and the Mac's listings of the asset catalogs, and compares the app with the store copy;
+   - downloads the unsigned app and compares it with the store copy;
    - writes `COMPARISON_RESULTS.yaml`.
 5. ABS posts the result in Buzz and, with `IOS_PUBLISH_VERIFICATIONS` on, publishes it as a WS Bot verification.
 
@@ -31,7 +30,7 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
 | `reproducible` | Every difference is one the App Store or code signing makes | yes |
 | `not_reproducible` | Anything else differs; the recording names the files | yes |
 | `ftbfs` | The build script ended with an error on the Mac: the step named `Build` failed and its log holds the script's exit code | yes |
-| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` the Mac did not list (see "Asset catalogs"), a store copy without pre-encryption hashes, or a file the comparer skipped for its name (see Limits) | never |
+| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` the catalog reader could not read (see "Asset catalogs"), a store copy without pre-encryption hashes, or a file the comparer skipped for its name (see Limits) | never |
 | none | Anything else: no such Xcode on the runner, a cancelled run, a runner that died in the build, GitHub down, a missing token, an app the comparer refuses. The database row becomes `error` | never |
 
 "Published" needs `IOS_PUBLISH_VERIFICATIONS`. While it is `false`, a result only reaches the database and Buzz, so the first ones can be checked by hand.
@@ -42,7 +41,7 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 
 1. **ipatool** on the build server, logged in as the service user with an Apple account that "bought" each app (free apps too; `--purchase` does that on first download). See `store-watch/README.md`. Put the keychain passphrase in a file only the service user can read.
 2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`, again whenever it changes here. ABS never pushes to that repository. The workflow only takes the runner labels it lists; a store copy that needs another image means adding the label there and setting `IOS_RUNNER`.
-3. **A GitHub token** for ABS: fine-grained, access to that one repository, permissions "Actions: Read and write" and "Contents: Read and write" (for the catalog drafts), nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
+3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file loads both secrets from the credential store like the others, so create both credentials before installing it: the service does not start without them.
 5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
 6. Publish the first verification of an app with platform `ios`, its build script attached, like for any other app (next section).
@@ -105,18 +104,12 @@ It prints what ABS would record and writes `COMPARISON_RESULTS.yaml` to `--out`.
 
 ## Asset catalogs
 
-An `Assets.car` is never byte for byte the build's; the comparer compares what Xcode's `assetutil --info` lists of the two (renditions and their pixel hashes), and the build server has no `assetutil`. So the Mac lists them:
+Two builds never write an `Assets.car` with the same bytes. The comparer compares what Xcode's `assetutil --info` lists of the two instead: a header, and each rendition (an image at one scale, a colour, a vector) with its attributes and a digest of its pixels. The build server has no Xcode, so ABS runs the comparer with `catalog-reader/xcrun` first on its PATH: a stand-in that answers `xcrun assetutil --info <file>` by reading the catalog itself. The comparer is unchanged.
 
-1. Before starting the run, ABS reads every `Assets.car` of the store copy and attaches each to a draft release of the builds repository, named after its SHA-256 (`ws-catalogs-<request id>`). Only who can push to the repository sees a draft, and its tag is never created.
-2. The workflow's second job, `Asset catalogs`, starts on a fresh Mac once the build succeeded. It downloads the draft's catalogs (checking each SHA-256) and the unsigned app, runs `assetutil --info` on every catalog of both, and uploads the listings as the artifact `catalog-listings`, one `<SHA-256>.json` per catalog. It never runs the build script.
-3. ABS deletes the draft as soon as the run is over, and on any error before. A draft left behind (ABS stopped mid-run) is deleted by a later verification once it is a day old (`IOS_CATALOG_RELEASE_MAX_AGE_HOURS`).
-4. When the listings cover every catalog of both apps, ABS runs the comparer with `catalog-listings/xcrun` first on its PATH: a stand-in that answers `xcrun assetutil --info <file>` with the listing of the file's SHA-256. The comparer itself is unchanged.
-
-When something in this fails (the draft cannot be created, the job fails, a catalog has no listing), the build still counts and the catalogs stay uncompared, as before: `inconclusive`, with a note that says why. A catalog whose listing differs is `not_reproducible` like any other file.
-
-- The listings are only taken from a job that succeeded. The build job cannot leave listings of its own: an artifact name is taken once per run, so the catalog job's upload would then fail.
-- The catalog job's token can push to the builds repository (drafts are only visible with push access). It is handed to the one step that downloads the catalogs; the rebuilt app's catalogs are then read by Apple's `assetutil` on the same runner.
-- The store's catalogs sit on GitHub for the length of a run, visible to whoever can push to the builds repository. The listings (names and hashes of images, no pixels) are a public artifact for 3 days.
+- assetutil's `SHA1Digest` is the SHA-256 of a rendition's bytes as stored in the catalog, and `SizeOnDisk` their length. The reader gives the same two values. Nothing is decoded: neither tool compares pixels, only the stored bytes. Checked against assetutil's listings of Gem Wallet 2.114.106 (Xcode 27B52): all 768 renditions of its two catalogs, the same digests.
+- The other fields are the reader's own (the attributes of the catalog's key format, the asset and file names, the pixel size), not assetutil's names for them. Both apps go through the same reader, so only the comparison has to agree, not the wording.
+- Xcode packs small images into sheets (`ZZZZPackedAsset-…`) and does not always pack them the same way. Such a sheet then has another digest, and the comparer calls it `DIFFERENT IMAGES`, as it would with assetutil: neither can tell the same images in another place from other images.
+- A catalog the reader cannot read (not a catalog, cut short, a newer layout) is not compared: `inconclusive`, with a note that says so, never `reproducible`.
 
 ## Limits
 
@@ -130,7 +123,7 @@ When something in this fails (the draft cannot be created, the job fails, a cata
 - **Not covered by a match:** entitlements and the provisioning profile (they live in the signature), and whatever an IPA holds outside the app.
 - **The passphrase** is passed to ipatool on its command line (it has no other way), so other users of the build server can see it while a download runs. It only unlocks ipatool's session file in the service user's home.
 - **Other apps' build scripts can read the new secrets.** Every app outside `BUILD_USER_APP_IDS` builds as the service user, so its script can read the GitHub token, the passphrase and ipatool's Apple session, like ABS's other files. Use an Apple account made for this and nothing else.
-- **The workflow runs whatever script it is given.** The build job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflow lists, in the organization's name, can cancel or re-run its runs, and can push to the builds repository and manage its releases. Changing the workflow file needs the "Workflows" permission, which the token does not have.
+- **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflow lists, in the organization's name, and can cancel or re-run its runs; the token reaches nothing outside that repository's Actions.
 - **Text in a Buzz message** comes from ABS's own words, the validated version fields of the store copy and a GitHub run address of the builds repository. File names stay in the recording.
 
 ## Files
@@ -141,8 +134,8 @@ When something in this fails (the draft cannot be created, the job fails, a cata
 | `ios.mjs` | The iOS part of a cycle: which apps, store watch, queueing, what happens with a result |
 | `store-watch.mjs`, `store-watch/` | Runs the store watch and reads the store copies it leaves |
 | `verify.mjs` | The driver a job runs: Mac build, download, comparison, result |
-| `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifacts, the catalog drafts |
-| `catalog-listings/xcrun` | The stand-in that answers the comparer's `assetutil` calls from the Mac's listings |
+| `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifact |
+| `catalog-reader/xcrun` | Reads asset catalogs for the comparer, in place of Xcode's `assetutil` |
 | `comparer.mjs` | Fetches the pinned comparer, runs it and reads its report |
 | `workflow/build.yml` | The workflow of the builds repository |
 | `examples/` | An example build script |

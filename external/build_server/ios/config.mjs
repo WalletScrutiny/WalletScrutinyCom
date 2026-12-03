@@ -50,27 +50,12 @@ export const IOS_BUILD_STEP_NAME = 'Build';
 export const IOS_ARTIFACT_NAME = 'unsigned-app';
 export const IOS_ARTIFACT_FILE = 'unsigned.ipa';
 
-// The second job of the workflow lists the asset catalogs (Assets.car) of the
-// rebuild and of the store copy with Xcode's assetutil, which the comparer
-// needs and the build server does not have. The store's catalogs reach it on
-// a draft release named IOS_CATALOG_RELEASE_PREFIX and the run's request id,
-// which ABS deletes when the run is over; one left behind (ABS stopped
-// mid-run) is deleted by a later verification once it is this old.
-export const IOS_CATALOG_JOB_NAME = 'Asset catalogs';
-export const IOS_CATALOG_ARTIFACT_NAME = 'catalog-listings';
-export const IOS_CATALOG_RELEASE_PREFIX = 'ws-catalogs-';
-export const IOS_CATALOG_RELEASE_MAX_AGE_HOURS = 24;
-// A store copy's catalog larger than this is not sent; nor is a listing larger
-// than this read.
-export const IOS_CATALOG_MAX_BYTES = 256 * 1024 * 1024;
-
 export const GITHUB_API_URL = 'https://api.github.com';
 
-// How long ABS waits for a Mac build: the workflow's own limits (240 minutes
-// for the build, 20 for the catalogs) plus 20 minutes of waiting for the two
-// runners. With the download of the app and the comparison (up to 30 minutes
-// each) and the listings (5) it must stay below QUEUE_TIMEOUT_HOURS.
-export const IOS_BUILD_TIMEOUT_MINUTES = 280;
+// How long ABS waits for a Mac build: the workflow's own limit (240 minutes)
+// plus half an hour of waiting for a runner. With the download of the app and
+// the comparison (up to 30 minutes each) it must stay below QUEUE_TIMEOUT_HOURS.
+export const IOS_BUILD_TIMEOUT_MINUTES = 270;
 export const IOS_BUILD_POLL_SECONDS = 60;
 // GitHub starts a dispatched run within seconds; give it this long to show up.
 export const IOS_RUN_START_TIMEOUT_SECONDS = 300;
@@ -93,8 +78,7 @@ const IOS_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 // Where the store copies are kept: <dir>/<bundle id>/<version>/ with the IPA
 // and its record.json. They are Apple's files, tied to the Apple account that
-// downloaded them. Only their asset catalogs leave the server, for the
-// length of a run, on a draft release of IOS_BUILDS_REPO (see above).
+// downloaded them, and are never uploaded anywhere.
 export const IOS_STORE_DIR = process.env.IOS_STORE_STATE || path.join(home, 'ios-store-copies');
 
 // Secrets, each in a file only the ABS user can read. Both the bare value and

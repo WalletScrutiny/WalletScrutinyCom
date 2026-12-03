@@ -6,13 +6,6 @@
 # the script leaves. The script arrives as an input, so the repository holds
 # nothing about any wallet. The job has no secret and a token without any
 # permission: whatever a script does, all it can reach is its own runner.
-#
-# A second job, on a fresh Mac, lists the asset catalogs (Assets.car) of that
-# app and of the App Store copy with Xcode's assetutil, for the build server's
-# comparer, which has no assetutil. The build server puts the store copy's
-# catalogs on a draft release for it and deletes the draft after the run. This
-# job never runs the build script; it needs its token's "contents: write"
-# because only who can push sees a draft.
 name: iOS build
 run-name: "${{ inputs.app_id }} ${{ inputs.version }} [${{ inputs.request_id }}]"
 
@@ -49,11 +42,6 @@ on:
         required: false
         type: string
         default: manual
-      catalogs_release:
-        description: Id of the draft release with the store copy's asset catalogs; empty for none
-        required: false
-        type: string
-        default: ""
       # A list, so that whoever can start a run cannot send it to a paid or a
       # self-hosted runner. Add a label here when a store copy needs another image.
       runner:
@@ -162,81 +150,3 @@ jobs:
           path: ${{ runner.temp }}/ws/unsigned.ipa
           if-no-files-found: error
           retention-days: 14
-
-  # The name is IOS_CATALOG_JOB_NAME of the build server, the artifact's
-  # IOS_CATALOG_ARTIFACT_NAME. The build job cannot leave listings of its own
-  # under that name: an artifact name is taken once per run, so the upload
-  # here would fail, and the build server only reads the listings of a job
-  # that succeeded.
-  catalogs:
-    name: Asset catalogs
-    needs: build
-    if: inputs.catalogs_release != ''
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      RELEASE_ID: ${{ inputs.catalogs_release }}
-
-    steps:
-      - name: Download the unsigned app
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: unsigned-app
-          path: ${{ runner.temp }}/rebuilt
-
-      # The only step with the token. Each asset is named after its SHA-256,
-      # which is checked.
-      - name: Download the store copy's catalogs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]] || { echo "::error::not a release id: $RELEASE_ID"; exit 1; }
-          store="$RUNNER_TEMP/store"
-          mkdir -p "$store"
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > "$RUNNER_TEMP/assets.txt"
-          while read -r id name; do
-            if [[ ! "$name" =~ ^[0-9a-f]{64}\.car$ ]]; then
-              echo "::error::unexpected asset: $name"
-              exit 1
-            fi
-            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$store/$name"
-            echo "${name%.car}  $store/$name" | shasum -a 256 -c -
-          done < "$RUNNER_TEMP/assets.txt"
-          [ -s "$RUNNER_TEMP/assets.txt" ] || { echo "::error::the release holds no catalog"; exit 1; }
-
-      # One listing per catalog, named after the catalog's SHA-256: what the
-      # build server's xcrun stand-in answers the comparer with. A catalog
-      # assetutil cannot read gets no listing and stays uncompared. Paths in
-      # the app are its own text and are not printed.
-      - name: List the catalogs
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/rebuilt/app" "$RUNNER_TEMP/listings"
-          # Only the catalogs come out of the build script's app (exit code 11:
-          # it has none).
-          status=0
-          unzip -q "$RUNNER_TEMP/rebuilt/unsigned.ipa" 'Payload/*Assets.car' -d "$RUNNER_TEMP/rebuilt/app" || status=$?
-          [ "$status" -eq 0 ] || [ "$status" -eq 11 ] || exit "$status"
-          xcodebuild -version
-          { find "$RUNNER_TEMP/rebuilt/app" -type f -name Assets.car -print0
-            find "$RUNNER_TEMP/store" -type f -name '*.car' -print0; } |
-            while IFS= read -r -d '' catalog; do
-              hash="$(shasum -a 256 "$catalog" | cut -d ' ' -f 1)"
-              if xcrun assetutil --info "$catalog" > "$RUNNER_TEMP/listings/$hash.json"; then
-                echo "listed $hash"
-              else
-                rm -f "$RUNNER_TEMP/listings/$hash.json"
-                echo "::warning::assetutil could not read the catalog $hash"
-              fi
-            done
-
-      - name: Upload the listings
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: catalog-listings
-          path: ${{ runner.temp }}/listings/
-          if-no-files-found: error
-          retention-days: 3

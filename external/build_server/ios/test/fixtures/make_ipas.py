@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a pair of small IPAs that stand in for a rebuild and its App Store copy.
 
-  make_ipas.py <folder> [--tamper code|file|named|catalog|flag] [--version <version>]
+  make_ipas.py <folder> [--tamper code|file|named|catalog|thinned|pixels|unreadable|flag] [--version <version>]
 
 rebuilt.ipa holds an unsigned, unencrypted app. store.ipa holds the same app
 the way the App Store delivers it: part of the executable is "encrypted"
@@ -15,7 +15,11 @@ only the pre-encryption hashes can catch. --tamper file changes another file.
 --tamper named gives both apps a file with other contents whose name only
 ends like a provisioning profile's. --tamper flag is --tamper code in a
 rebuild that also marks its code as encrypted. --tamper catalog gives both
-apps an asset catalog with other bytes.
+apps an asset catalog with the same images in other bytes, as two builds
+make it (make_car.py); --tamper thinned the same, but the store's holds only
+some of the images, as the App Store thins a catalog for a device; --tamper
+pixels the same, but one image has other pixels in the store copy; --tamper unreadable a catalog in the rebuild that
+is no catalog at all.
 --version sets the version both apps claim (1.2.3 unless given).
 """
 import hashlib
@@ -24,6 +28,9 @@ import struct
 import sys
 import zipfile
 from pathlib import Path
+
+sys.dont_write_bytecode = True  # nothing written next to the fixtures
+import make_car  # noqa: E402
 
 PAGE = 4096
 TEXT_SIZE = 8 * PAGE
@@ -128,11 +135,13 @@ def app_files(tamper, version="1.2.3"):
     elif tamper == "named":
         rebuilt["main.jsbundle.embedded.mobileprovision"] = b"console.log('as built')\n"
         store_files["main.jsbundle.embedded.mobileprovision"] = b"console.log('as shipped')\n"
-    elif tamper == "catalog":
-        # Asset catalogs are never the same bytes; only assetutil's listings
-        # of them can be compared.
-        rebuilt["Style.bundle/Assets.car"] = b"catalog as built\n"
-        store_files["Style.bundle/Assets.car"] = b"catalog as shipped\n"
+    elif tamper in ("catalog", "thinned", "pixels", "unreadable"):
+        # Two builds never write a catalog with the same bytes; only what it
+        # holds can be compared.
+        images = [("logo.png", 2, b"\x01" * 64), ("icon@3x.png", 3, b"\x02" * 36)]
+        shipped = {"pixels": images[:1] + [("icon@3x.png", 3, b"\x03" * 36)], "thinned": images[:1]}.get(tamper, images)
+        rebuilt["Style.bundle/Assets.car"] = b"no catalog\n" if tamper == "unreadable" else make_car.catalog(images)
+        store_files["Style.bundle/Assets.car"] = make_car.catalog(shipped, order=-1, stamp=7)
     elif tamper == "flag":
         changed = bytearray(executable(code, linkedit, 1))
         changed[CRYPT_OFFSET + 100] ^= 1

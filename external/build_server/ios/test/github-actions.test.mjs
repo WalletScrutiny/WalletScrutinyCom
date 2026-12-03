@@ -154,29 +154,4 @@ describe('createGithubActions', () => {
     await client(fetchImpl).getRun(1);
     assert.equal(calls[0].redirect, 'error');
   });
-
-  test('a draft release takes the catalogs; the token only goes to the API and the upload host', async () => {
-    const { fetchImpl, calls } = fakeFetch({
-      [`POST ${base}/releases`]: () => new Response(JSON.stringify({ id: 9, upload_url: 'https://uploads.github.com/repos/Owner/builds/releases/9/assets{?name,label}' })),
-      [`POST https://uploads.github.com/repos/Owner/builds/releases/9/assets?name=${'a'.repeat(64)}.car`]: () => new Response(JSON.stringify({ id: 10 })),
-      [`DELETE ${base}/releases/9`]: () => new Response(null, { status: 204 }),
-      [`DELETE ${base}/releases/8`]: () => new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 }),
-      [`GET ${base}/releases?per_page=100`]: () => new Response(JSON.stringify([{ id: 9, draft: true }]))
-    });
-    const github = client(fetchImpl);
-    const release = await github.createDraftRelease('ws-catalogs-x', 'for one run');
-    assert.deepEqual(JSON.parse(calls[0].body), { tag_name: 'ws-catalogs-x', name: 'ws-catalogs-x', body: 'for one run', draft: true });
-    assert.deepEqual(await github.uploadReleaseAsset(release, `${'a'.repeat(64)}.car`, Buffer.from('CATALOG')), { id: 10 });
-    assert.equal(calls[1].headers['Content-Type'], 'application/octet-stream');
-    assert.equal(calls[1].body.toString(), 'CATALOG');
-    assert.equal(calls[1].headers.Authorization, `Bearer ${TOKEN}`);
-    assert.deepEqual(await github.listReleases(), [{ id: 9, draft: true }]);
-    await github.deleteRelease(9);
-    // One that is gone already is what was wanted.
-    await github.deleteRelease(8);
-
-    // An upload address on any other host does not get the token.
-    await assert.rejects(github.uploadReleaseAsset({ id: 9, upload_url: 'https://evil.test/assets{?name}' }, 'x.car', Buffer.from('')), /refusing to send the token to https:\/\/evil\.test/);
-    assert.equal(calls.filter(call => call.url.startsWith('https://evil.test')).length, 0);
-  });
 });

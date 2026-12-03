@@ -1,18 +1,14 @@
-// The few GitHub calls the iOS driver needs: start a workflow run, follow it,
-// fetch its log and its artifacts, and keep the store copy's asset catalogs on
-// a draft release while the run needs them. Everything goes through the REST
-// API with one fine-grained token (Actions and Contents: read and write on the
-// builds repository). The token is only ever sent to apiUrl and to GitHub's
-// upload host: logs and artifacts are served through a redirect to another
-// host, which is followed without it.
+// The few GitHub Actions calls the iOS driver needs: start a workflow run,
+// follow it, and fetch its log and its artifact. Everything goes through the
+// REST API with one fine-grained token (Actions: read and write on the builds
+// repository). The token is only ever sent to apiUrl: logs and artifacts are
+// served through a redirect to another host, which is followed without it.
 
 import fs from 'fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const API_VERSION = '2022-11-28';
-// Where GitHub takes release assets; the only host besides apiUrl that gets the token.
-const UPLOAD_ORIGIN = 'https://uploads.github.com';
 const USER_AGENT = 'walletscrutiny-build-server';
 
 export class GithubError extends Error {
@@ -57,15 +53,15 @@ export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThi
     'User-Agent': USER_AGENT
   };
 
-  async function request(method, path, { body = undefined, redirect = 'error', url = `${base}${path}`, contentType = 'application/json', timeoutMs = requestTimeoutMs } = {}) {
+  async function request(method, path, { body = undefined, redirect = 'error' } = {}) {
     let response;
     try {
-      response = await fetchImpl(url, {
+      response = await fetchImpl(`${base}${path}`, {
         method,
-        headers: body === undefined ? headers : { ...headers, 'Content-Type': contentType },
-        body: body === undefined || Buffer.isBuffer(body) ? body : JSON.stringify(body),
+        headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
         redirect,
-        signal: AbortSignal.timeout(timeoutMs)
+        signal: AbortSignal.timeout(requestTimeoutMs)
       });
     } catch (error) {
       throw new GithubError(`${method} ${path}: ${describeFetchError(error)}`);
@@ -156,44 +152,6 @@ export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThi
     /** The plain-text log of a job. */
     async jobLog(jobId, { timeoutMs = 5 * 60 * 1000 } = {}) {
       return (await fetchTarget(`/actions/jobs/${jobId}/logs`, timeoutMs)).text();
-    },
-
-    /**
-     * A draft release named `tag`. Only who can push to the repository sees a
-     * draft, and its tag is not created until it is published, which ABS
-     * never does.
-     */
-    createDraftRelease(tag, body) {
-      return json('POST', '/releases', { body: { tag_name: tag, name: tag, body, draft: true } });
-    },
-
-    /** Attach `data` to the release as the asset `name`. */
-    async uploadReleaseAsset(release, name, data, { timeoutMs = 30 * 60 * 1000 } = {}) {
-      // upload_url is "https://uploads.github.com/repos/.../assets{?name,label}".
-      const target = new URL(String(release?.upload_url ?? '').replace(/\{[^}]*\}$/, ''));
-      if (![UPLOAD_ORIGIN, new URL(base).origin].includes(target.origin)) {
-        throw new GithubError(`release ${release?.id}: refusing to send the token to ${target.origin}`);
-      }
-      target.searchParams.set('name', name);
-      const path = `/releases/${release.id}/assets?name=${name}`;
-      const response = await request('POST', path, { url: target.href, body: data, contentType: 'application/octet-stream', timeoutMs });
-      if (!response.ok) {
-        throw await failure('POST', path, response);
-      }
-      return response.json();
-    },
-
-    async deleteRelease(releaseId) {
-      const path = `/releases/${Number(releaseId)}`;
-      const response = await request('DELETE', path);
-      // Gone already is what was wanted.
-      if (!response.ok && response.status !== 404) {
-        throw await failure('DELETE', path, response);
-      }
-    },
-
-    async listReleases() {
-      return (await json('GET', '/releases?per_page=100')) ?? [];
     },
 
     /** Save the zip GitHub makes of an artifact to destinationPath. */
