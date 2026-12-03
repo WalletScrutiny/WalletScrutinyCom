@@ -32,6 +32,11 @@ import {
   IOS_BUILDS_RUNNER,
   IOS_BUILDS_TOKEN_FILE,
   IOS_BUILDS_WORKFLOW,
+  IOS_CATALOG_ARTIFACT_NAME,
+  IOS_CATALOG_JOB_NAME,
+  IOS_CATALOG_MAX_BYTES,
+  IOS_CATALOG_RELEASE_MAX_AGE_HOURS,
+  IOS_CATALOG_RELEASE_PREFIX,
   IOS_COMPARER,
   IOS_COMPARER_DIR,
   IOS_RECIPE_INPUT_MAX_CHARS,
@@ -39,7 +44,7 @@ import {
 } from './config.mjs';
 import { classifyComparison, ensureComparer, runComparer } from './comparer.mjs';
 import { createGithubActions } from './github-actions.mjs';
-import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, inspectIpa, plainText, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
+import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, inspectIpa, isAssetCatalog, plainText, readSecretFile, readZipEntries, sha256Hex, sha256OfFile } from './ios-utils.mjs';
 
 export const RESULTS_FILE = 'COMPARISON_RESULTS.yaml';
 // Polls of a running build that may fail in a row (GitHub hiccups) before the
@@ -50,6 +55,10 @@ const MAX_FAILED_POLLS = 10;
 // code (workflow/build.yml). GitHub puts a timestamp before every log line.
 const BUILD_SCRIPT_EXIT = /(?:^|\s)WS_BUILD_SCRIPT_EXIT=(\d+)\s*$/gm;
 const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/\d+$/;
+
+// The xcrun stand-in that answers the comparer from the Mac's catalog listings.
+const XCRUN_STANDIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'catalog-listings');
+const CATALOG_LISTING = /^[0-9a-f]{64}\.json$/;
 
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -121,7 +130,7 @@ export async function readStoreRecord({ recordPath, storeCopy, appId, version })
 }
 
 /** The inputs of workflow/build.yml for one build. */
-export function workflowInputs({ appId, record, recipe, requestId, runner }) {
+export function workflowInputs({ appId, record, recipe, requestId, runner, catalogsRelease = null }) {
   return {
     app_id: appId,
     version: record.version,
@@ -130,6 +139,7 @@ export function workflowInputs({ appId, record, recipe, requestId, runner }) {
     recipe: encodeRecipe(recipe, IOS_RECIPE_INPUT_MAX_CHARS),
     recipe_sha256: sha256Hex(recipe),
     request_id: requestId,
+    catalogs_release: catalogsRelease ? String(catalogsRelease) : '',
     runner
   };
 }
@@ -207,11 +217,17 @@ export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sle
  * failed build step only counts as the script's failure when the log has the
  * line the workflow prints after the script, with its exit code.
  */
-export function classifyRun(run, jobs, { buildStepName = IOS_BUILD_STEP_NAME, log = '' } = {}) {
+export function classifyRun(run, jobs, { buildStepName = IOS_BUILD_STEP_NAME, catalogJobName = IOS_CATALOG_JOB_NAME, log = '' } = {}) {
   if (run.conclusion === 'success') {
     return { state: 'built' };
   }
-  const steps = jobs.flatMap(job => job.steps ?? []);
+  // The catalog job comes after the build and only adds listings: when it
+  // alone failed, the app was built all the same.
+  const buildJobs = jobs.filter(job => job.name !== catalogJobName);
+  if (buildJobs.length && buildJobs.every(job => job.conclusion === 'success')) {
+    return { state: 'built' };
+  }
+  const steps = buildJobs.flatMap(job => job.steps ?? []);
   const failed = steps.filter(step => step.conclusion === 'failure').map(step => step.name);
   if (run.conclusion === 'failure' && failed.length === 1 && failed[0] === buildStepName) {
     const exits = [...log.matchAll(BUILD_SCRIPT_EXIT)];
@@ -222,6 +238,111 @@ export function classifyRun(run, jobs, { buildStepName = IOS_BUILD_STEP_NAME, lo
   }
   const where = failed.length ? ` in step ${failed.map(name => plainText(name, 40)).join(', ')}` : '';
   return { state: 'error', reason: `the run ended as ${plainText(run.conclusion, 20)}${where}, which is not a failure of the build script` };
+}
+
+/**
+ * Delete the catalog drafts an earlier verification left behind (ABS stopped
+ * while its run was going). Only drafts with ABS's prefix that are older than
+ * any run can be; a failure is said and left for the next time.
+ */
+export async function removeStaleCatalogReleases({ github, say, now = Date.now, maxAgeHours = IOS_CATALOG_RELEASE_MAX_AGE_HOURS }) {
+  try {
+    const stale = (await github.listReleases()).filter(release =>
+      release.draft &&
+      String(release.tag_name ?? '').startsWith(IOS_CATALOG_RELEASE_PREFIX) &&
+      now() - Date.parse(release.created_at) > maxAgeHours * 3600 * 1000);
+    for (const release of stale) {
+      await github.deleteRelease(release.id);
+      say(`Deleted a catalog draft left by an earlier run: ${plainText(release.tag_name, 60)}`);
+    }
+  } catch (error) {
+    say(`(could not look for catalog drafts left by earlier runs: ${error.message})`);
+  }
+}
+
+/**
+ * Put the store copy's asset catalogs on a draft release for the workflow's
+ * catalog job, each under its SHA-256. Resolves to { release, count, note }:
+ * release is null when the store copy has no catalog or they could not be
+ * sent, and note then says why, for the results (no catalog: no note). The
+ * build goes ahead either way; its catalogs just stay uncompared.
+ */
+export async function sendStoreCatalogs({ github, storeCopy, requestId, say }) {
+  let catalogs = [];
+  let release = null;
+  try {
+    catalogs = await readZipEntries(storeCopy, isAssetCatalog, { maxBytes: IOS_CATALOG_MAX_BYTES });
+    if (!catalogs.length) {
+      return { release: null, count: 0, note: null };
+    }
+    const unique = new Map(catalogs.map(catalog => [catalog.sha256, catalog.data]));
+    say(`Asset catalogs: ${catalogs.length} in the store copy, sent to the Mac on a draft release for assetutil`);
+    release = await github.createDraftRelease(`${IOS_CATALOG_RELEASE_PREFIX}${requestId}`, 'Asset catalogs of an App Store copy, for one run of the iOS build. The WalletScrutiny build server deletes this draft when the run is over.');
+    for (const [hash, data] of unique) {
+      await github.uploadReleaseAsset(release, `${hash}.car`, data);
+    }
+    return { release, count: catalogs.length, note: null };
+  } catch (error) {
+    say(`Asset catalogs: could not send them to the Mac: ${error.message}`);
+    if (release?.id) {
+      await github.deleteRelease(release.id).catch(deleteError => say(`  and could not delete the draft ${release.id}: ${deleteError.message}`));
+    }
+    return { release: null, count: catalogs.length, note: 'The store copy\'s asset catalogs could not be sent to the Mac, so assetutil did not list them.' };
+  }
+}
+
+/**
+ * The environment that lets the comparer compare asset catalogs: the xcrun
+ * stand-in on its PATH and the folder with the Mac's listings, or null with a
+ * note when the listings do not cover every catalog of both apps. They are
+ * only taken from a catalog job that succeeded: the job uploads them under a
+ * name the build job cannot take first without making it fail.
+ */
+export async function readCatalogListings({ github, run, jobs, outDir, rebuilt, storeCopy, say }) {
+  const uncompared = reason => {
+    say(`Asset catalogs: ${reason}; they stay uncompared`);
+    return { env: null, note: `Asset catalogs: ${reason}.` };
+  };
+  const job = jobs.find(found => found.name === IOS_CATALOG_JOB_NAME);
+  if (job?.conclusion !== 'success') {
+    return uncompared(`the Mac's catalog job ended as ${plainText(job?.conclusion ?? 'missing', 20)}`);
+  }
+  const artifacts = (await github.listArtifacts(run.id)).filter(found => found.name === IOS_CATALOG_ARTIFACT_NAME && !found.expired);
+  if (artifacts.length !== 1) {
+    return uncompared(`the run has ${artifacts.length} artifacts named ${IOS_CATALOG_ARTIFACT_NAME}, not one`);
+  }
+  const zipPath = path.join(outDir, 'catalog-listings.zip');
+  const dir = path.join(outDir, 'catalog-listings');
+  let listings;
+  let catalogs;
+  try {
+    await github.downloadArtifact(artifacts[0].id, zipPath, { timeoutMs: 5 * 60 * 1000 });
+    listings = await readZipEntries(zipPath, name => CATALOG_LISTING.test(name), { maxBytes: IOS_CATALOG_MAX_BYTES, maxEntries: 400 });
+    // Only the hashes: the rebuilt app is the build script's output.
+    catalogs = [
+      ...await readZipEntries(rebuilt, isAssetCatalog, { maxBytes: IOS_CATALOG_MAX_BYTES, keepData: false }),
+      ...await readZipEntries(storeCopy, isAssetCatalog, { maxBytes: IOS_CATALOG_MAX_BYTES, keepData: false })
+    ];
+  } catch (error) {
+    return uncompared(`the listings could not be read (${plainText(error.message, 160)})`);
+  } finally {
+    fs.rmSync(zipPath, { force: true });
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  for (const listing of listings) {
+    fs.writeFileSync(path.join(dir, listing.name), listing.data, { mode: 0o600 });
+  }
+  const listed = new Set(listings.map(listing => listing.name.slice(0, 64)));
+  const missing = catalogs.filter(catalog => !listed.has(catalog.sha256));
+  if (missing.length) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return uncompared(`assetutil on the Mac listed ${catalogs.length - missing.length} of the ${catalogs.length} catalogs of both apps`);
+  }
+  say(`Asset catalogs: assetutil on the Mac listed all ${catalogs.length} of both apps; the comparer reads those listings`);
+  return {
+    env: { PATH: `${XCRUN_STANDIN_DIR}${path.delimiter}${process.env.PATH ?? ''}`, WS_CATALOG_LISTINGS: dir },
+    note: null
+  };
 }
 
 export function writeResults(outDir, { verdict, scriptVersion, notes, hashes }) {
@@ -244,10 +365,16 @@ export function writeResults(outDir, { verdict, scriptVersion, notes, hashes }) 
  */
 export async function verify(options, deps = {}) {
   const progress = { stage: 'reading the store copy and the build script', runUrl: null };
+  // What has to be undone however the verification ends (the catalog draft).
+  const cleanups = [];
   try {
-    return await verifySteps(options, deps, progress);
+    return await verifySteps(options, deps, progress, cleanups);
   } catch (error) {
     throw Object.assign(error, progress);
+  } finally {
+    for (const cleanup of cleanups) {
+      await cleanup();
+    }
   }
 }
 
@@ -257,7 +384,7 @@ async function verifySteps(options, {
   fetchImpl = globalThis.fetch,
   sleep = sleepMs,
   githubFactory = createGithubActions
-}, progress) {
+}, progress, cleanups) {
   const {
     appId,
     recipePath,
@@ -316,6 +443,21 @@ async function verifySteps(options, {
 
   say('');
   say('=== Build on the Mac ===');
+  await removeStaleCatalogReleases({ github, say });
+  progress.stage = 'sending the store copy\'s asset catalogs to the Mac';
+  const sent = await sendStoreCatalogs({ github, storeCopy, requestId, say });
+  // The draft is deleted once the run is over, or however the verification
+  // ends before that.
+  let draft = sent.release;
+  const deleteDraft = async () => {
+    if (draft) {
+      const id = draft.id;
+      draft = null;
+      await github.deleteRelease(id).catch(error => say(`(could not delete the catalog draft ${id}: ${error.message}; a later verification will)`));
+    }
+  };
+  cleanups.push(deleteDraft);
+  progress.stage = 'starting the Mac build';
   const started = await startBuild({
     github,
     workflow,
@@ -324,12 +466,13 @@ async function verifySteps(options, {
     startTimeoutMs,
     sleep,
     say,
-    inputs: workflowInputs({ appId, record, recipe, requestId, runner })
+    inputs: workflowInputs({ appId, record, recipe, requestId, runner, catalogsRelease: sent.release?.id })
   });
   say(`Run: ${runAddress(started, repo)}`);
   progress.runUrl = RUN_URL.test(started.html_url ?? '') ? started.html_url : null;
   progress.stage = 'waiting for the Mac build';
   const run = await waitForRun({ github, runId: started.id, timeoutMs: buildTimeoutMs, pollMs, sleep, say });
+  await deleteDraft();
   progress.stage = 'reading the outcome of the Mac build';
   const jobs = await github.listJobs(run.id);
   for (const job of jobs) {
@@ -404,13 +547,19 @@ async function verifySteps(options, {
     ]);
   }
 
+  let catalogs = { env: null, note: sent.note };
+  if (sent.release) {
+    progress.stage = 'reading the Mac\'s listings of the asset catalogs';
+    catalogs = await readCatalogListings({ github, run, jobs, outDir, rebuilt, storeCopy, say });
+  }
+
   say('');
   say('=== Comparison with the App Store copy ===');
   progress.stage = 'comparing the rebuilt app with the store copy';
   const script = await ensureComparer({ baseDir: comparerDir, source: comparer, fetchImpl });
   say(`Comparer: ${comparer.dir}/compare.py of ${comparer.baseUrl.replace(/^https:\/\/raw\.githubusercontent\.com\//, 'github.com/')} at ${comparer.commit}`);
   say(`$ compare.py --app-store rebuilt.ipa ${path.basename(storeCopy)}`);
-  const comparison = await runComparer({ script, rebuilt, storeCopy, onOutput: write });
+  const comparison = await runComparer({ script, rebuilt, storeCopy, env: catalogs.env ?? {}, onOutput: write });
   say(`(exit code ${comparison.code})`);
   const outcome = classifyComparison(comparison);
 
@@ -423,6 +572,11 @@ async function verifySteps(options, {
   };
   if (outcome.outcome !== 'reproducible' && outcome.different.length) {
     notes.push(`Differing: ${listed(outcome.different)}`);
+  }
+  // Why the catalogs were not compared, where that is what kept the result
+  // from being reproducible.
+  if (catalogs.note && outcome.outcome === 'inconclusive' && /asset catalog/.test(outcome.reason)) {
+    notes.splice(3, 0, catalogs.note);
   }
   if (outcome.questioned.length) {
     notes.push(`Accepted by name only: ${listed(outcome.questioned)}`);

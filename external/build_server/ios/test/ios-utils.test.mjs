@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 
-import { capText, decodeRecipe, encodeRecipe, extractZipEntry, FILE_NAMES_NOTE, formatDuration, inspectIpa, isMarkedEncrypted, plainText, readSecretFile } from '../ios-utils.mjs';
-import { hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
+import { capText, decodeRecipe, encodeRecipe, extractZipEntry, FILE_NAMES_NOTE, formatDuration, inspectIpa, isAssetCatalog, isMarkedEncrypted, plainText, readSecretFile, readZipEntries } from '../ios-utils.mjs';
+import { hasPython, makeStoreCopy, makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
 
 afterEach(removeTempDirs);
 
@@ -185,5 +185,38 @@ describe('formatDuration and capText', () => {
     assert.match(capped, /^START/);
     assert.match(capped, /END$/);
     assert.match(capped, /\[\.\.\. 908 bytes of the log left out \.\.\.\]/);
+  });
+});
+
+describe('readZipEntries and isAssetCatalog', { skip: !hasPython && 'needs python3 to write the zip' }, () => {
+  test('reads the asset catalogs of an app, wherever in it they are, and nothing else', async () => {
+    const zip = makeZip(path.join(tempDir('zip'), 'app.ipa'), {
+      'Payload/Demo.app/Assets.car': 'main',
+      'Payload/Demo.app/Style.bundle/Assets.car': 'style',
+      'Payload/Demo.app/Other.car': 'other',
+      'Assets.car': 'outside the app'
+    });
+    const found = await readZipEntries(zip, isAssetCatalog, { maxBytes: 100 });
+    assert.deepEqual(found.map(entry => [entry.name, entry.data.toString(), entry.sha256]), [
+      ['Payload/Demo.app/Assets.car', 'main', sha256('main')],
+      ['Payload/Demo.app/Style.bundle/Assets.car', 'style', sha256('style')]
+    ]);
+  });
+
+  test('can give the hashes alone, and refuses more entries than allowed', async () => {
+    const zip = makeZip(path.join(tempDir('zip'), 'app.ipa'), { 'Payload/A.app/Assets.car': 'a', 'Payload/A.app/B.bundle/Assets.car': 'b' });
+    assert.deepEqual(await readZipEntries(zip, isAssetCatalog, { maxBytes: 10, keepData: false }), [
+      { name: 'Payload/A.app/Assets.car', data: null, sha256: sha256('a') },
+      { name: 'Payload/A.app/B.bundle/Assets.car', data: null, sha256: sha256('b') }
+    ]);
+    await assert.rejects(readZipEntries(zip, isAssetCatalog, { maxBytes: 10, maxEntries: 1 }), /more than 1 entries/);
+  });
+
+  test('refuses an entry larger than allowed, and a file that is not a zip', async () => {
+    const zip = makeZip(path.join(tempDir('zip'), 'app.ipa'), { 'Payload/Demo.app/Assets.car': 'x'.repeat(50) });
+    await assert.rejects(readZipEntries(zip, isAssetCatalog, { maxBytes: 10 }), /50 bytes, more than the 10 allowed/);
+    const notZip = path.join(tempDir('zip'), 'not.ipa');
+    fs.writeFileSync(notZip, 'plain text');
+    await assert.rejects(readZipEntries(notZip, isAssetCatalog, { maxBytes: 10 }), /cannot read not\.ipa/);
   });
 });
