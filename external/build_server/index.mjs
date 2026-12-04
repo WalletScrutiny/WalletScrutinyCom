@@ -21,7 +21,7 @@ import {
   requestShutdown,
   isShutdownRequested
 } from './utils.mjs';
-import { verifyAssetsFromRegistry, processNewReleaseVerification, queue } from './verifications.mjs';
+import { verifyAssetsFromRegistry, processNewReleaseVerification, queue, stopStartingJobs } from './verifications.mjs';
 import { closeDb, initDb, markStaleQueuedAttemptsAsInterrupted } from './ddbbUtils.mjs';
 import { publishAlertProfile, retryPendingRegressionAlerts } from './regression-alert.mjs';
 import { createAssetWatcher, createWakeDebounce } from './asset-watch.mjs';
@@ -238,6 +238,7 @@ async function gracefulShutdown(signal) {
   shutdownPromise = (async () => {
     appLog.info(`Received ${signal}, shutting down gracefully...`);
     requestShutdown();
+    stopStartingJobs();
     assetWatcher?.stop();
     wake.reset();
     interruptSleep?.();
