@@ -25,7 +25,7 @@ BitcoinPOS is a merchant point-of-sale ("cash register") app for iPhone and iPad
 
 ## Testing and Analysis
 
-We were unable to test the app: it is published for iOS only, and iOS binaries cannot be reproduced in any case. This assessment is based on the provider's published documentation, retrieved 2026-07-24.
+We were unable to test the app: it is published for iOS only. This assessment is based on the provider's published documentation, retrieved 2026-07-24.
 
 **How the Lightning payment works.** BitcoinPOS accepts Bitcoin at the point of sale over the Lightning Network, which is well suited to retail: payments are cheap and confirm in seconds. Per the provider's [Lightning Network page](https://bitcoinpos.americanposllc.com/bitcoinpos-supports-bitcoin-lightning-network), the flow is:
 

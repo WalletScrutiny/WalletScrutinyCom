@@ -1,23 +1,18 @@
 
 
 
-## Why are there no reproducible apps on Apple App Store?
+## Can iPhone apps be reproduced?
 
-WalletScrutiny started out looking only into Android. Mobile wallets are the
-most used wallets and Android the most used among mobile wallets but looking
-into iPhone wallets was high on the list from the start.
+Yes. For years nobody could reproduce an iPhone app, so we listed iPhone apps
+with an empty reproducible section. That changed: Gem Wallet 2.114.106 was
+rebuilt from its source and matched the copy the App Store delivers.
 
-For Android, the process of reproducing builds was relatively clear and some
-apps did this before we started the project. For iPhone this was not the case.
-Reproducibility of iPhone apps was an open question.
-
-One year passed. We asked around. Nobody could reproduce any iPhone app.
-
-At this point we shift the burden of proof onto the providers (or Apple). If you
-want people to trust your app (or platform), explain how it can be audited. We
-will move on in
-the meantime and list iPhone apps with an empty reproducible section until
-then.
+Verifying an iPhone app works like for Android: a verifier publishes a build
+script with a verification on Nostr, and our
+[Automated Build Server](/automated-build-server/) rebuilds every new version
+with it and compares the result with the App Store's copy. What developers and
+verifiers need to do is described in
+[Verifying iPhone apps](/verifications/#iphone).
 
 Else, our methodology is the same as for Android wallets.
 
