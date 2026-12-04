@@ -1173,7 +1173,7 @@ permalink: /new_verification/
             const pubkeyShort = `${pubkey.slice(0, 4)}...${pubkey.slice(-4)}`;
             const verifierHref = `/verifier/?pubkey=${encodeURIComponent(pubkey)}`;
 
-            const app = window.wallets.find(it => it.appId === appId) ?? null;
+            const app = window.wallets.find(it => [it.appId, it.androidAppId, it.iphoneAppId].includes(appId)) ?? null;
             const appTitle = app?.title ?? appId;
             const provenance = version
               ? ` - (from verification for ${appTitle} v${version}${status ? ` - ${status}` : ''})`

@@ -1350,13 +1350,25 @@ function setupAppIdAutocomplete(firstTime = true) {
   const appIdInput = document.getElementById('appId');
   const suggestionsContainer = document.getElementById('appIdSuggestions');
 
+  // A mobile listing covers both stores, and each store has its own app ID
+  // (com.gemwallet.android, com.gemwallet.ios), so offer one entry per platform.
+  function suggestionEntries(wallet) {
+    if (wallet.folder === 'mobile' && (wallet.androidAppId || wallet.iphoneAppId)) {
+      return [
+        wallet.androidAppId && { wallet, appId: wallet.androidAppId, label: 'Android', platform: 'android' },
+        wallet.iphoneAppId && { wallet, appId: wallet.iphoneAppId, label: 'iPhone', platform: 'iphone' },
+      ].filter(Boolean);
+    }
+    return [{ wallet, appId: wallet.appId, label: wallet.folder, platform: null }];
+  }
+
   function filterWallets(searchText) {
     if (!window.wallets) return [];
-    return window.wallets.filter(wallet => {
-      const searchLower = searchText.toLowerCase();
-      return wallet.appId.toLowerCase().includes(searchLower) ||
-        wallet.title.toLowerCase().includes(searchLower);
-    });
+    const searchLower = searchText.toLowerCase();
+    return window.wallets.flatMap(suggestionEntries).filter(entry =>
+      entry.appId.toLowerCase().includes(searchLower) ||
+      entry.wallet.title.toLowerCase().includes(searchLower)
+    );
   }
 
   // Helper function to decode HTML entities
@@ -1375,15 +1387,20 @@ function setupAppIdAutocomplete(firstTime = true) {
 
     const fragment = document.createDocumentFragment();
 
-    suggestions.forEach(wallet => {
+    suggestions.forEach(({ wallet, appId, label, platform }) => {
       const div = document.createElement('div');
       div.className = 'suggestion-item';
       // Decode HTML entities in the title before displaying
       const decodedTitle = decodeHtmlEntities(wallet.title);
-      div.textContent = `${decodedTitle}${wallet.folder ? ' (' + wallet.folder + ')' : ''} - ${wallet.appId}`;
+      div.textContent = `${decodedTitle}${label ? ' (' + label + ')' : ''} - ${appId}`;
       div.onclick = () => {
-        appIdInput.value = wallet.appId;
+        appIdInput.value = appId;
         suggestionsContainer.style.display = 'none';
+        const platformSelect = document.getElementById('platform');
+        if (platform && platformSelect?.querySelector(`option[value="${platform}"]`)) {
+          platformSelect.value = platform;
+          platformSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         appIdInput.dispatchEvent(new Event('input', { bubbles: true }));  // Manually trigger the input event after setting the value
       };
       fragment.appendChild(div);
