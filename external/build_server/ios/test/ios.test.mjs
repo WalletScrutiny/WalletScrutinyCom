@@ -272,8 +272,9 @@ describe('local scripts', () => {
     assert.notEqual(localIosScripts({ 'a.b': 'a.b_build.sh' }, root)[0].verification.id, entry.verification.id);
   });
 
-  test('the committed Gem script is found', () => {
-    const [entry] = localIosScripts();
+  test('no committed script is in use, and the Gem example is still found', () => {
+    assert.deepEqual(localIosScripts(), []);
+    const [entry] = localIosScripts({ 'com.gemwallet.ios': 'examples/com.gemwallet.ios_build.sh' });
     assert.equal(entry.verification.tags[0][1], 'com.gemwallet.ios');
     assert.match(Buffer.from(entry.buildShFileEvent.content, 'base64').toString(), /SCRIPT_VERSION=/);
   });
