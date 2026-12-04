@@ -93,6 +93,67 @@ mkdir /tmp/ios-try && node ios/verify.mjs \
 
 It prints what ABS would record and writes `COMPARISON_RESULTS.yaml` to `--out`. Nothing is published and the database is not touched.
 
+## Trying a script without the service account
+
+A verifier checks that a build script reproduces the store copy before publishing it, since the verification puts the script on Blossom and ABS uses it for every later version. A verifier with a shell on the build server, but not the service account's, does it through `try-script.sh`. It is the only thing a sudo rule lets them run as the service account, and it takes only a bundle id, a version and the script on stdin. A free path would let them pass a file only the service account can read, such as its GitHub token, as the script, and the script goes into the inputs of a public workflow.
+
+### Once, by an admin
+
+1. A group for the verifiers who may try scripts, and each of them in it:
+   ```bash
+   sudo addgroup ios-testers
+   sudo usermod -aG ios-testers <user>   # takes effect at their next login
+   ```
+2. The sudo rule, in a file of its own (`sudo visudo -f /etc/sudoers.d/ios-testers`):
+   ```
+   %ios-testers ALL=(build-server) NOPASSWD: /opt/build-server/walletScrutinyCom/external/build_server/ios/try-script.sh
+   ```
+   - Keep `Defaults env_reset` of the stock `/etc/sudoers`, and never add `SETENV` or an `env_keep` for this rule. ABS reads where its token and folders are from the environment.
+   - The verifiers must not be able to write that file or its folder. The deploy leaves both to the service account.
+   - Under sudo the script uses only `/usr/local/bin:/usr/bin:/bin`, so `node`, `python3` and `ipatool` must be there. Check with `sudo -u build-server -H sh -c 'PATH=/usr/local/bin:/usr/bin:/bin; command -v node python3 ipatool'`.
+3. The GitHub token and ipatool's passphrase as files of the service account. The service gets them from systemd's credential store, which a sudo shell does not reach:
+   ```bash
+   sudo -v
+   sudo systemd-creds decrypt --name=build-server-ios-builds-token /etc/credstore.encrypted/build-server-ios-builds-token - \
+     | sudo -u build-server -H sh -c 'umask 077; cat > ~/.ios-builds-token'
+   sudo systemd-creds decrypt --name=build-server-ipatool-passphrase /etc/credstore.encrypted/build-server-ipatool-passphrase - \
+     | sudo -u build-server -H sh -c 'umask 077; cat > ~/.ipatool-passphrase'
+   ```
+   These are plain copies outside the credential store, readable by the service account only. Repeat this step when either credential changes, or the copies go stale.
+
+### Every try, by the verifier
+
+On the build server, in your own shell. `TRY` stands for the whole command:
+
+```bash
+TRY="sudo -u build-server /opt/build-server/walletScrutinyCom/external/build_server/ios/try-script.sh"
+```
+
+1. **See which store copies there are.** `$TRY list` prints one line per copy: bundle id, version, the Xcode build it was made with, and the `executable_sha256` its verification is filed under.
+2. **Download the version, if it is not listed.** `$TRY download com.example.wallet` fetches the version the App Store offers now, with ABS's Apple account. Notes:
+   - An older version cannot be downloaded this way.
+   - When ABS's store watch has already fetched the current version, it is listed and there is nothing to download.
+   - Download only apps you mean to verify. Each one "buys" the app on ABS's Apple account and stays on the server's disk.
+3. **Copy your build script to the server**, for example `scp example_build.sh buildserver:`. The rules for it are in "A wallet's build script" above.
+4. **Run it:**
+   ```bash
+   $TRY verify com.example.wallet 1.2.3 < example_build.sh
+   ```
+   It starts the build on a GitHub-hosted Mac and prints the link to the run. It follows the run (up to `IOS_BUILD_TIMEOUT_MINUTES`), compares the result with the store copy and prints `COMPARISON_RESULTS.yaml`.
+   - Run it inside `tmux` or `screen`, so a dropped connection does not end it.
+   - The `/tmp/ios-try.*` folder named on the first line keeps the output (`output.log`), the result, the script and the rebuilt app.
+   - Only one try runs at a time, whoever started it. Each holds a GitHub-hosted Mac, and ABS's own builds need one too.
+5. **Read the verdict.** `reproducible` means every file and the entitlements match. Otherwise the notes name the differing files or entitlements. Change the script and repeat from step 3.
+6. **Publish.** Once it says `reproducible`, publish a verification for that version:
+   - platform `ios`
+   - hash: the `executable_sha256` from step 1
+   - the script attached
+
+   ABS takes the script from there for every new version and leaves this one alone.
+7. **Clean up.** `$TRY clean` removes every `/tmp/ios-try.*` folder. Each can hold a rebuilt app of up to a gigabyte, and only the service account can remove them.
+
+Nothing in these steps is published, and ABS's database is not touched. Each try uses the same Mac minutes as an ABS build.
+
 ## Day to day
 
 - Every result is posted in the channel of the regression alerts, first line `📱 [ios]` (`IOS_BUZZ_RESULTS`). A build without a result names the step it stopped at and the Mac run; the reason is in the ABS log and the recording.
@@ -157,6 +218,7 @@ Not checked against a real App Store copy yet: which keys Apple's signing adds o
 | `ios.mjs` | The iOS part of a cycle: which apps, store watch, queueing, what happens with a result |
 | `store-watch.mjs`, `store-watch/` | Runs the store watch and reads the store copies it leaves |
 | `verify.mjs` | The driver a job runs: Mac build, download, comparison, result |
+| `try-script.sh` | Lets a verifier try a script through sudo, with checked arguments |
 | `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifact |
 | `catalog-reader/xcrun` | Reads asset catalogs for the comparer, in place of Xcode's `assetutil` |
 | `comparer.mjs` | Fetches the pinned comparer, runs it and reads its report |
