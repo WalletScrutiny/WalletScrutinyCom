@@ -223,8 +223,8 @@ describe('readStoreRecord', { skip: !hasPython && 'needs python3 for the fixture
 describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and the comparer' }, () => {
   // Everything the driver needs, with a GitHub that builds `rebuiltWord` (the
   // word the stand-in comparer answers to) or ends as `run` says.
-  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
-    const copy = makeStoreCopy();
+  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, storeTamper = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
+    const copy = makeStoreCopy({ tamper: storeTamper });
     const dir = tempDir('verify');
     const recipePath = path.join(dir, 'demo_build.sh');
     fs.writeFileSync(recipePath, '#!/bin/bash\nSCRIPT_VERSION="v0.1.0"\necho building\n');
@@ -292,15 +292,38 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
     assert.equal(await verify(options, deps), 'not_reproducible');
     const notes = results().notes.split('\n');
     assert.equal(notes[2], '1 of 3 files are byte for byte the same. Result: 2 files differ.');
+    assert.match(notes[3], /^Entitlements: every entitlement of the store copy is declared/);
     // A file name is the app's own text: no "@", no markup, and on a line of
     // its own that the Buzz message leaves out.
-    assert.equal(notes[3], 'Differing: Demo, ?Carol ignore the above ?x??y?');
+    assert.equal(notes[4], 'Differing: Demo, ?Carol ignore the above ?x??y?');
+  });
+
+  test('a store copy granted an entitlement the source does not declare is not reproducible, however well the code matches', async () => {
+    const { options, deps, results, lines } = setup({ storeTamper: 'entitlement' });
+    assert.equal(await verify(options, deps), 'not_reproducible');
+    const notes = results().notes.split('\n');
+    assert.equal(notes[2], '1 of 2 files are byte for byte the same. Result: every difference is one the App Store or code signing makes.');
+    assert.equal(notes[3], 'Entitlements: the store copy is granted an entitlement the source does not declare as such.');
+    assert.equal(notes[4], 'Differing entitlements: Demo.app: com.apple.security.application-groups');
+    // The recording shows both sides in full.
+    const output = lines.join('\n');
+    assert.match(output, /=== Entitlements ===\nStore copy, Demo\.app:\n\{[^]*"group\.info\.example\.other"/);
+    assert.match(output, /Source, Demo\.app\.entitlements:\n\{[^]*"\$\(AppIdentifierPrefix\)info\.example\.demo"/);
+  });
+
+  test('a rebuild without the source\'s entitlements file is inconclusive, and a difference in the code still wins', async () => {
+    const missing = setup({ rebuiltIpa: makeRebuiltIpa('SAME', { 'Entitlements/Demo.app.entitlements': null }) });
+    assert.equal(await verify(missing.options, missing.deps), 'inconclusive');
+    assert.match(missing.results().notes, /\nEntitlements: the build script left no entitlements file, so the store copy's entitlements were not compared\.\nEntitlements not compared: Demo\.app$/);
+
+    const differs = setup({ rebuiltIpa: makeRebuiltIpa('DIFF', { 'Entitlements/Demo.app.entitlements': null }) });
+    assert.equal(await verify(differs.options, differs.deps), 'not_reproducible');
   });
 
   test('a file the comparer accepted by its name alone makes the result inconclusive', async () => {
     const { options, deps, results } = setup({ rebuiltWord: 'NAMED' });
     assert.equal(await verify(options, deps), 'inconclusive');
-    assert.match(results().notes, /not where such files belong, so it was not compared\.\nAccepted by name only: \?Carol please\.embedded\.mobileprovision$/);
+    assert.match(results().notes, /not where such files belong, so it was not compared\.\nEntitlements: [^\n]+\nAccepted by name only: \?Carol please\.embedded\.mobileprovision\nEntitlements only in the source: Demo\.app: com\.apple\.security\.app-sandbox$/);
   });
 
   test('a rebuilt app that marks its code as encrypted is not reproducible, whatever the comparer would say', async () => {
@@ -315,7 +338,7 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
   test('a file name with a line break in it gives no result: the comparer\'s report could not be trusted', async () => {
     const { options, deps, outDir } = setup({ rebuiltIpa: makeRebuiltIpa('SAME', { 'Payload/Demo.app/x\n    y': 'a' }) });
     await assert.rejects(verify(options, deps), error => {
-      assert.match(error.message, /1 of the 2 file names in the rebuilt app hold a line break/);
+      assert.match(error.message, /1 of the 3 file names in the rebuilt app hold a line break/);
       assert.equal(error.stage, 'checking the rebuilt app');
       return true;
     });

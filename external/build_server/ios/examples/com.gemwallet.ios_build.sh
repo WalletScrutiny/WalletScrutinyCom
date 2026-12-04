@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Example of a build script for an iOS verification: Gem Wallet (com.gemwallet.ios).
 #
-# NOT RUN YET. It is written from Gem's own instructions (ios/reproducible/README.md
-# in pull request 2071 of gemwalletcom/wallet) to show the shape of such a
-# script. Try it with ios/verify.mjs before attaching it to a verification.
+# Written from Gem's own instructions (ios/reproducible/README.md in pull
+# request 2071 of gemwalletcom/wallet). v0.1.0 reproduced Gem 2.114.106 through
+# ABS; v0.2.0 only adds the entitlements file and has not run on the Mac yet.
 #
 # Runs on the GitHub-hosted Mac, in an empty folder, with the Xcode of the
 # store copy selected:
 #   <script> --version <version> --build <build number> --output <folder>
-# and must leave exactly one unsigned .app in <folder>.
-SCRIPT_VERSION="v0.1.0"
+# and must leave exactly one unsigned .app in <folder>, and next to it the
+# entitlements file the app is signed with, as <app>.app.entitlements.
+SCRIPT_VERSION="v0.2.0"
 set -euo pipefail
 
 version=""
@@ -41,3 +42,6 @@ git rev-parse --verify "refs/tags/$version^{commit}"
 
 ios/reproducible/build.sh "$version"
 cp -R ios/build/reproducible/Gem.app "$output/"
+# The entitlements of the release's own tag (CODE_SIGN_ENTITLEMENTS of the Gem
+# target), not of the recipe commit.
+git show "refs/tags/$version:ios/Gem/Resources/Gem.entitlements" > "$output/Gem.app.entitlements"

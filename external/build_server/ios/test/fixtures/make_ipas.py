@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a pair of small IPAs that stand in for a rebuild and its App Store copy.
 
-  make_ipas.py <folder> [--tamper code|file|named|catalog|thinned|pixels|unreadable|flag] [--version <version>]
+  make_ipas.py <folder> [--tamper code|file|named|catalog|thinned|pixels|unreadable|flag|entitlement|no-entitlements] [--version <version>]
 
 rebuilt.ipa holds an unsigned, unencrypted app. store.ipa holds the same app
 the way the App Store delivers it: part of the executable is "encrypted"
@@ -20,7 +20,15 @@ make it (make_car.py); --tamper thinned the same, but the store's holds only
 some of the images, as the App Store thins a catalog for a device; --tamper
 pixels the same, but one image has other pixels in the store copy; --tamper unreadable a catalog in the rebuild that
 is no catalog at all.
+--tamper entitlement grants the store copy an entitlement the source does not
+declare; --tamper no-entitlements leaves the source's entitlements file out of
+the rebuild.
 --version sets the version both apps claim (1.2.3 unless given).
+
+The store copy's signature also carries entitlements, and the rebuild carries
+the source's entitlements file in Entitlements/Demo.app.entitlements, as the
+workflow packs it. They match: what the source declares, filled in for team
+ABCDE12345, plus the keys Apple's signing adds.
 """
 import hashlib
 import plistlib
@@ -70,8 +78,28 @@ def executable(code, linkedit, crypt_id, signature=b""):
     return head + code + linkedit + signature
 
 
-def code_signature(plain, store, limit):
-    """A signature with one SHA-256 CodeDirectory, version 0x20500."""
+TEAM = "ABCDE12345"
+# The source's entitlements file, as Xcode projects write them.
+DECLARED = plistlib.dumps({
+    "aps-environment": "development",
+    "keychain-access-groups": ["$(AppIdentifierPrefix)info.example.demo"],
+    "com.apple.security.app-sandbox": True,
+})
+# What signing for the App Store makes of it: the variable filled in, the push
+# environment set to production, Apple's own keys added and the macOS-only key
+# dropped.
+SIGNED = {
+    "application-identifier": f"{TEAM}.info.example.demo",
+    "aps-environment": "production",
+    "beta-reports-active": True,
+    "com.apple.developer.team-identifier": TEAM,
+    "get-task-allow": False,
+    "keychain-access-groups": [f"{TEAM}.info.example.demo"],
+}
+
+
+def code_signature(plain, store, limit, entitlements=None):
+    """A signature with one SHA-256 CodeDirectory, version 0x20500, and the entitlements when given."""
     pages = range(0, limit, PAGE)
     code_hashes = b"".join(hashlib.sha256(store[page:min(page + PAGE, limit)]).digest() for page in pages)
     plain_hashes = b"".join(hashlib.sha256(plain[page:min(page + PAGE, limit)]).digest() for page in pages)
@@ -84,7 +112,13 @@ def code_signature(plain, store, limit):
         ">9I4B", 0xFADE0C02, length, 0x20500, 0, hash_offset, header_size, 0, len(pages), limit, 32, 2, 0, 12)
     directory = directory.ljust(92, b"\0") + struct.pack(">I", pre_encrypt_offset) + identifier + code_hashes + plain_hashes
     assert len(directory) == length
-    return struct.pack(">3I", 0xFADE0CC0, 12 + 8 + length, 1) + struct.pack(">2I", 0, 20) + directory
+    if entitlements is None:
+        return struct.pack(">3I", 0xFADE0CC0, 12 + 8 + length, 1) + struct.pack(">2I", 0, 20) + directory
+    xml = plistlib.dumps(entitlements)
+    blob = struct.pack(">2I", 0xFADE7171, 8 + len(xml)) + xml
+    header = 12 + 2 * 8
+    return (struct.pack(">3I", 0xFADE0CC0, header + length + len(blob), 2) + struct.pack(">2I", 0, header)
+            + struct.pack(">2I", 5, header + length) + directory + blob)
 
 
 def app_files(tamper, version="1.2.3"):
@@ -96,12 +130,13 @@ def app_files(tamper, version="1.2.3"):
     for index in range(CRYPT_OFFSET, CRYPT_OFFSET + CRYPT_SIZE):
         scrambled[index] ^= 0x5A
     limit = len(plain)
+    signed = dict(SIGNED, **({"com.apple.security.application-groups": ["group.info.example.other"]} if tamper == "entitlement" else {}))
     unsigned_store = executable(bytes(scrambled[COMMANDS_ROOM + 32:TEXT_SIZE]), linkedit, 1, b"\0" * 16)
-    signature = code_signature(plain, unsigned_store[:limit], limit)
+    signature = code_signature(plain, unsigned_store[:limit], limit, signed)
     store = executable(bytes(scrambled[COMMANDS_ROOM + 32:TEXT_SIZE]), linkedit, 1, signature)
     # The signature's own length is in the load commands it hashes: sign again
     # over the final first page.
-    signature = code_signature(plain, store[:limit], limit)
+    signature = code_signature(plain, store[:limit], limit, signed)
     assert len(signature) == len(store) - limit
     store = executable(bytes(scrambled[COMMANDS_ROOM + 32:TEXT_SIZE]), linkedit, 1, signature)
 
@@ -146,16 +181,22 @@ def app_files(tamper, version="1.2.3"):
         changed = bytearray(executable(code, linkedit, 1))
         changed[CRYPT_OFFSET + 100] ^= 1
         rebuilt["Demo"] = bytes(changed)
-    elif tamper:
+    elif tamper and tamper not in ("entitlement", "no-entitlements"):
         raise SystemExit(f"unknown --tamper {tamper}")
-    return rebuilt, store_files
+    # Outside Payload/, where the workflow packs the source's entitlements files.
+    outside = {} if tamper == "no-entitlements" else {"Entitlements/Demo.app.entitlements": DECLARED}
+    return rebuilt, store_files, outside
 
 
-def write_ipa(path, files):
+def write_ipa(path, files, outside=None):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in files.items():
             entry = zipfile.ZipInfo(f"Payload/Demo.app/{name}", date_time=(2026, 1, 1, 0, 0, 0))
             entry.external_attr = (0o100755 if name == "Demo" else 0o100644) << 16
+            archive.writestr(entry, data)
+        for name, data in (outside or {}).items():
+            entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data)
 
 
@@ -175,8 +216,8 @@ def main():
         raise SystemExit(__doc__)
     folder = Path(arguments[0])
     folder.mkdir(parents=True, exist_ok=True)
-    rebuilt, store = app_files(tamper, version)
-    write_ipa(folder / "rebuilt.ipa", rebuilt)
+    rebuilt, store, outside = app_files(tamper, version)
+    write_ipa(folder / "rebuilt.ipa", rebuilt, outside)
     write_ipa(folder / "store.ipa", store)
 
 

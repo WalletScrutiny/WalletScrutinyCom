@@ -11,9 +11,9 @@ import { open as openZip } from 'yauzl';
 // { stage, runUrl }, for the Buzz message about it.
 export const FAILURE_FILE = 'IOS_FAILURE.json';
 
-// The lines of a result's notes that name files of the app. The names are the
-// app's own text, so these lines never go into a Buzz message.
-export const FILE_NAMES_NOTE = /^(?:Differing|Accepted by name only): /;
+// The lines of a result's notes that name files or entitlements of the app.
+// The names are the app's own text, so these lines never go into a Buzz message.
+export const FILE_NAMES_NOTE = /^(?:Differing|Accepted by name only|Differing entitlements|Entitlements not compared|Entitlements only in the source): /;
 
 export const sha256Hex = data => createHash('sha256').update(data).digest('hex');
 

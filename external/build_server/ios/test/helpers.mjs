@@ -80,12 +80,33 @@ export function makeStoreCopy({ tamper = null, claimedVersion = null } = {}) {
   return { storeDir, appId, version, ipaPath, recordPath, record, rebuilt: path.join(work, 'rebuilt.ipa') };
 }
 
+let declaredEntitlements = null;
+/** The source's entitlements file of the fixture app (DECLARED of make_ipas.py). */
+export function fixtureEntitlementsFile() {
+  declaredEntitlements ??= python(['-c', [
+    'import sys',
+    'sys.dont_write_bytecode = True',
+    'sys.path.insert(0, sys.argv[1])',
+    'import make_ipas',
+    'sys.stdout.write(make_ipas.DECLARED.decode())'
+  ].join('\n'), path.dirname(MAKE_IPAS)]);
+  return declaredEntitlements;
+}
+
 /**
  * A zip that stands in for a rebuilt app in tests with fakeComparer: an app
- * with one file that holds `word`, which decides what the stand-in reports.
+ * with one file that holds `word`, which decides what the stand-in reports,
+ * and the fixture app's entitlements file, which matches the store copy's
+ * (give it as null to leave it out).
  */
 export function makeRebuiltIpa(word, extraEntries = {}) {
-  return makeZip(path.join(tempDir('rebuilt'), 'rebuilt.ipa'), { 'Payload/Demo.app/outcome.txt': word, ...extraEntries });
+  const entries = {
+    'Payload/Demo.app/outcome.txt': word,
+    'Entitlements/Demo.app.entitlements': fixtureEntitlementsFile(),
+    ...extraEntries
+  };
+  // An entry given as null is left out.
+  return makeZip(path.join(tempDir('rebuilt'), 'rebuilt.ipa'), Object.fromEntries(Object.entries(entries).filter(([, data]) => data !== null)));
 }
 
 /**

@@ -38,6 +38,7 @@ import {
   IOS_RUN_START_TIMEOUT_SECONDS
 } from './config.mjs';
 import { classifyComparison, ensureComparer, runComparer } from './comparer.mjs';
+import { compareEntitlements, readEntitlements } from './entitlements.mjs';
 import { createGithubActions } from './github-actions.mjs';
 import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, inspectIpa, plainText, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
 
@@ -55,6 +56,8 @@ const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actio
 const CATALOG_READER_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'catalog-reader');
 
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+// The worse of two outcomes wins: a difference over a part not compared.
+const VERDICT_RANK = { reproducible: 0, inconclusive: 1, not_reproducible: 2 };
 
 /** The address of a run as GitHub gave it, when it is one; a note may carry nothing else. */
 const runAddress = (run, repo) => (RUN_URL.test(run?.html_url ?? '') ? run.html_url : `${repo} run ${Number(run?.id)}`);
@@ -428,20 +431,55 @@ async function verifySteps(options, {
   say(`(exit code ${comparison.code})`);
   const outcome = classifyComparison(comparison);
 
-  const notes = [runNote, storeNote, `${outcome.counts}. Result: ${outcome.reason}.`];
-  // File names are the app's own text: cleaned, and on lines of their own
-  // (FILE_NAMES_NOTE), which the Buzz message leaves out.
-  const listed = files => {
-    const names = files.map(file => plainText(file.name, 80));
-    return `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`;
+  // The comparer leaves the signature out, and with it the entitlements: the
+  // powers the store copy is granted. They are compared with the source's.
+  say('');
+  say('=== Entitlements ===');
+  progress.stage = 'comparing the entitlements';
+  // The store copy is Apple's: a failure to read it is ABS's, and gives no
+  // result. The rebuild's files come from the build script: a failure there
+  // leaves the entitlements uncompared and the comparer's verdict standing.
+  const storeEntitlements = await readEntitlements({ ipa: storeCopy });
+  const rebuiltEntitlements = await readEntitlements({ ipa: rebuilt, declaredOnly: true })
+    .catch(error => ({ bundles: [], declared: [], problems: [error.message] }));
+  for (const bundle of storeEntitlements.bundles) {
+    say(`Store copy, ${plainText(bundle.path, 80)}:`);
+    write(`${JSON.stringify(bundle.entitlements, null, 2)}\n`);
+  }
+  for (const entry of rebuiltEntitlements.declared) {
+    say(`Source, ${plainText(entry.name, 80)}.entitlements:`);
+    write(`${entry.error ? `(${plainText(entry.error, 200)})` : JSON.stringify(entry.entitlements, null, 2)}\n`);
+  }
+  const granted = compareEntitlements({ store: storeEntitlements, rebuilt: rebuiltEntitlements });
+  say(`Entitlements: ${granted.outcome}`);
+  const verdict = VERDICT_RANK[granted.outcome] > VERDICT_RANK[outcome.outcome] ? granted.outcome : outcome.outcome;
+
+  const notes = [runNote, storeNote, `${outcome.counts}. Result: ${outcome.reason}.`, `Entitlements: ${granted.reason}.`];
+  // File names and entitlements are the app's own text: cleaned, and on lines
+  // of their own (FILE_NAMES_NOTE), which the Buzz message leaves out.
+  const cleanName = name => plainText(name, 80);
+  // An entitlement is named "<bundle>: <key>": each part is cleaned on its own.
+  const cleanEntitlement = name => name.split(': ').map(cleanName).join(': ');
+  const listed = (names, clean = cleanName) => {
+    const shown = names.map(clean);
+    return `${shown.slice(0, 10).join(', ')}${shown.length > 10 ? ` and ${shown.length - 10} more` : ''}`;
   };
   if (outcome.outcome !== 'reproducible' && outcome.different.length) {
-    notes.push(`Differing: ${listed(outcome.different)}`);
+    notes.push(`Differing: ${listed(outcome.different.map(file => file.name))}`);
   }
   if (outcome.questioned.length) {
-    notes.push(`Accepted by name only: ${listed(outcome.questioned)}`);
+    notes.push(`Accepted by name only: ${listed(outcome.questioned.map(file => file.name))}`);
   }
-  return finish(outcome.outcome, notes);
+  if (granted.differing.length) {
+    notes.push(`Differing entitlements: ${listed(granted.differing, cleanEntitlement)}`);
+  }
+  if (granted.undeclared.length || granted.unreadable.length) {
+    notes.push(`Entitlements not compared: ${listed([...granted.undeclared, ...granted.unreadable], cleanEntitlement)}`);
+  }
+  if (granted.onlyDeclared.length) {
+    notes.push(`Entitlements only in the source: ${listed(granted.onlyDeclared, cleanEntitlement)}`);
+  }
+  return finish(verdict, notes);
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
