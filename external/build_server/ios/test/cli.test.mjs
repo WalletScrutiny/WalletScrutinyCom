@@ -190,6 +190,16 @@ describe('the driver with the real comparer', { skip: (!hasPython && 'needs pyth
     }
   });
 
+  test('an entitlement only the store copy\'s signature grants is not reproducible, though the comparer finds no difference', async () => {
+    const run = await runDriver({ conclusion: 'success', tamper: 'entitlement', comparerDir: tempDir('real-comparer') });
+    assert.equal(run.code, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /bytes of encrypted code match/);
+    assert.match(run.stdout, /\(exit code 0\)/);
+    const results = yaml.load(run.results);
+    assert.equal(results.verdict, 'not_reproducible', run.stdout);
+    assert.match(results.notes, /Differing entitlements: Demo\.app: com\.apple\.security\.application-groups/);
+  });
+
   test('a file the comparer lets differ for its name alone does not pass as reproducible', async () => {
     const run = await runDriver({ conclusion: 'success', tamper: 'named', comparerDir: tempDir('real-comparer') });
     assert.equal(run.code, 0, run.stdout + run.stderr);

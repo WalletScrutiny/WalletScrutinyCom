@@ -20,6 +20,7 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
    - starts the workflow with the script, the version, the build number and the Xcode build of the store copy;
    - waits for the run and prints the Mac's log into the recording;
    - downloads the unsigned app and compares it with the store copy;
+   - compares the store copy's entitlements with the source's (see "Entitlements");
    - writes `COMPARISON_RESULTS.yaml`.
 5. ABS posts the result in Buzz and, with `IOS_PUBLISH_VERIFICATIONS` on, publishes it as a WS Bot verification.
 
@@ -28,9 +29,9 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
 | Result | When | Published |
 | --- | --- | --- |
 | `reproducible` | Every difference is one the App Store or code signing makes | yes |
-| `not_reproducible` | Anything else differs; the recording names the files | yes |
+| `not_reproducible` | Anything else differs, or the store copy is granted an entitlement the source does not declare; the recording names the files and entitlements | yes |
 | `ftbfs` | The build script ended with an error on the Mac: the step named `Build` failed and its log holds the script's exit code | yes |
-| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` the catalog reader could not read (see "Asset catalogs"), a store copy without pre-encryption hashes, or a file the comparer skipped for its name (see Limits) | never |
+| `inconclusive` | Nothing differed, but a part could not be compared: an `Assets.car` the catalog reader could not read (see "Asset catalogs"), a store copy without pre-encryption hashes, a file the comparer skipped for its name (see Limits), or entitlements that were not compared (see "Entitlements") | never |
 | none | Anything else: no such Xcode on the runner, a cancelled run, a runner that died in the build, GitHub down, a missing token, an app the comparer refuses. The database row becomes `error` | never |
 
 "Published" needs `IOS_PUBLISH_VERIFICATIONS`. While it is `false`, a result only reaches the database and Buzz, so the first ones can be checked by hand.
@@ -55,13 +56,14 @@ One file whose name ends in `build.sh`, attached to a verification with platform
 ```
 
 - It must leave exactly one unsigned `.app` folder in `<folder>`.
+- Next to it, it leaves the entitlements file each signed bundle is built with (the target's `CODE_SIGN_ENTITLEMENTS`), named after the bundle: `Wallet.app.entitlements`, and `Widget.appex.entitlements` for an extension. Take them from the release's own source. Without them the result is at best `inconclusive`.
 - A non-zero exit is `ftbfs`.
 - File names in the app must be plain: no line breaks or other control characters, and no leading space. ABS gives no result for an app that has one.
 - It gets no secret and no token, and the hosted Mac is thrown away after the run.
 - Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
 - At most about 60,000 characters after gzip and base64 (GitHub's limit for a workflow's inputs).
 
-A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape; it has not been run.
+A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape: its v0.1.0 reproduced Gem 2.114.106; v0.2.0 only adds the entitlements file and has not run on the Mac yet.
 
 ### Committed scripts, for trying the flow
 
@@ -111,6 +113,27 @@ Two builds never write an `Assets.car` with the same bytes. The comparer compare
 - Xcode packs small images into sheets (`ZZZZPackedAsset-…`) and does not always pack them the same way. Such a sheet then has another digest, and the comparer calls it `DIFFERENT IMAGES`, as it would with assetutil: neither can tell the same images in another place from other images.
 - A catalog the reader cannot read (not a catalog, cut short, a newer layout) is not compared: `inconclusive`, with a note that says so, never `reproducible`.
 
+## Entitlements
+
+Entitlements are the powers an app is granted: which keychain groups and app groups it shares with other apps, which websites open it, push, iCloud, NFC and so on. They are in the code signature, which the comparer leaves out, so a match of every file says nothing about them. The rebuild is unsigned and has none; what it has is the source's entitlements file, which its build script leaves next to the app and the workflow packs into `Entitlements/` of `unsigned.ipa`, outside the app.
+
+`entitlements.py` reads the entitlements from the signature of every app, extension and XPC service of the store copy, and the files of the rebuild; `entitlements.mjs` compares them, bundle by bundle:
+
+- In the source's file, `$(AppIdentifierPrefix)` and `$(TeamIdentifierPrefix)` become the store copy's team followed by a dot, `$(DEVELOPMENT_TEAM)` the team, `$(PRODUCT_BUNDLE_IDENTIFIER)` the bundle's id. Any other variable makes the result `inconclusive`.
+- Every entitlement of the store copy must be in the source's file with the same value (an array in the same order). Two values may change on the way to the store: `aps-environment` from `development` to `production`, and `com.apple.developer.icloud-container-environment` from `Development` to `Production`.
+- Apple's signing adds four keys of its own. They pass only with the values it gives them: `application-identifier` (team and bundle id), `com.apple.developer.team-identifier`, `get-task-allow` false, `beta-reports-active` true.
+- Anything else the store copy is granted is `not_reproducible`, with `Differing entitlements:` in the notes.
+- An entitlement only the source declares is no power the store copy has: it passes, and is listed as `Entitlements only in the source:`. Gem's file, for one, also declares macOS-only keys.
+- A bundle with entitlements but no file for it, a file that is no property list, a store copy whose signature cannot be read: `inconclusive`, listed as `Entitlements not compared:`.
+
+The recording shows both sides in full. The notes' lines that name entitlements stay out of the Buzz message, like file names.
+
+The source's file is whatever the build script leaves, and the store copy's entitlements are readable by anyone who has it: a script could write those instead of the project's file. The check is only as good as the review of the script, which must take the file from the release's source, as `CODE_SIGN_ENTITLEMENTS` names it.
+
+Only the XML form of the signed entitlements is read; a signature that has them in DER form only (the form iOS goes by) is not compared. Apple's signing writes both.
+
+Not checked against a real App Store copy yet: which keys Apple's signing adds or rewrites comes from Apple's documentation and from Xcode's behaviour, and may need another entry after the first real results.
+
 ## Limits
 
 - **The comparer** is Gem Wallet's `compare.py` (GPL-3.0) at a commit of a pull request that is not merged yet (`IOS_COMPARER` in `config.mjs`). It is not copied into this repository: ABS downloads it once, checks every file's SHA-256 and refuses any change. It runs as the ABS user on a file that comes from the Mac build.
@@ -120,7 +143,7 @@ Two builds never write an `Assets.car` with the same bytes. The comparer compare
   - ABS reads the comparer's report line by line, and a file name with a line break could write lines of its own. ABS refuses both apps before comparing when a name is not plain, and takes no result from a report whose lines do not add up to its own count.
 - **No result for some apps.** The comparer refuses an app with a symbolic link inside, and ABS refuses one with a file name that is not plain. Both end as `error`, not as a verdict.
 - **The signature is not verified.** The comparison trusts the page hashes in the store copy's signature; that the copy is Apple's rests on ABS downloading it itself.
-- **Not covered by a match:** entitlements and the provisioning profile (they live in the signature), and whatever an IPA holds outside the app.
+- **Not covered by a match:** the rest of the signature (entitlements are compared on their own, see "Entitlements"), and whatever an IPA holds outside the app.
 - **The passphrase** is passed to ipatool on its command line (it has no other way), so other users of the build server can see it while a download runs. It only unlocks ipatool's session file in the service user's home.
 - **Other apps' build scripts can read the new secrets.** Every app outside `BUILD_USER_APP_IDS` builds as the service user, so its script can read the GitHub token, the passphrase and ipatool's Apple session, like ABS's other files. Use an Apple account made for this and nothing else.
 - **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflow lists, in the organization's name, and can cancel or re-run its runs; the token reaches nothing outside that repository's Actions.
@@ -137,6 +160,7 @@ Two builds never write an `Assets.car` with the same bytes. The comparer compare
 | `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifact |
 | `catalog-reader/xcrun` | Reads asset catalogs for the comparer, in place of Xcode's `assetutil` |
 | `comparer.mjs` | Fetches the pinned comparer, runs it and reads its report |
+| `entitlements.py`, `entitlements.mjs` | Read the entitlements of both apps and compare them |
 | `workflow/build.yml` | The workflow of the builds repository |
 | `examples/` | An example build script |
 | `test/` | Tests; `npm test` runs them with the others |

@@ -127,9 +127,26 @@ jobs:
             exit 1
           fi
           app="${apps[0]}"
-          mkdir -p "$WORK/package/Payload"
+          mkdir -p "$WORK/package/Payload" "$WORK/package/Entitlements"
           cp -R "$app" "$WORK/package/Payload/"
-          (cd "$WORK/package" && zip -qr "$WORK/unsigned.ipa" Payload)
+          # The source's entitlements files the script left next to the app,
+          # <bundle>.entitlements, go outside Payload/, where the comparer
+          # does not look; the build server compares them on their own.
+          # (No "${entitlements[@]}" of an empty list: bash 3.2 takes it for
+          # an unset variable under set -u.)
+          entitlements=(*.entitlements)
+          if [ "${#entitlements[@]}" -eq 0 ]; then
+            echo "::warning::the build script left no entitlements file, so the app's entitlements cannot be compared"
+          else
+            for file in "${entitlements[@]}"; do
+              if [ -L "$file" ] || [ ! -f "$file" ]; then
+                echo "::error::$file in the output folder is not a plain file"
+                exit 1
+              fi
+              cp -- "$file" "$WORK/package/Entitlements/"
+            done
+          fi
+          (cd "$WORK/package" && zip -qr "$WORK/unsigned.ipa" Payload Entitlements)
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
           {
             echo "| | |"
@@ -140,6 +157,7 @@ jobs:
             echo "| macOS | $(sw_vers -productVersion) ($(sw_vers -buildVersion)) |"
             echo "| \`$executable\` SHA-256 | \`$(shasum -a 256 "$app/$executable" | cut -d ' ' -f 1)\` |"
             echo "| \`unsigned.ipa\` SHA-256 | \`$(shasum -a 256 "$WORK/unsigned.ipa" | cut -d ' ' -f 1)\` |"
+            echo "| Entitlements files | ${#entitlements[@]} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The names are IOS_ARTIFACT_NAME and IOS_ARTIFACT_FILE of the build server.

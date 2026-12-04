@@ -78,6 +78,43 @@ describe('workflow/build.yml', () => {
     assert.equal(classifyRun(failedRun, failedJobs, { log: built.log.replace(/.*WS_BUILD_SCRIPT_EXIT.*/, '') }).state, 'error');
   });
 
+  test('the package step packs the source\'s entitlements files outside Payload/, and refuses a link', { skip: (process.platform === 'win32' || spawnSync('zip', ['-v']).status !== 0) && 'needs bash and zip' }, () => {
+    const packaging = job.steps.find(step => step.name === 'Package');
+    const runStep = entries => {
+      const work = tempDir('package');
+      const output = path.join(work, 'output');
+      fs.mkdirSync(path.join(output, 'Demo.app'), { recursive: true });
+      fs.writeFileSync(path.join(output, 'Demo.app', 'Demo'), 'code');
+      entries(output);
+      // Stand-ins for the Mac's tools; the step's own logic runs as it is.
+      const bin = path.join(work, 'bin');
+      fs.mkdirSync(bin);
+      for (const [name, body] of [['PlistBuddy', 'echo Demo'], ['xcodebuild', 'echo Xcode 27.0'], ['sw_vers', 'echo 26.0']]) {
+        fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      }
+      const script = packaging.run.replaceAll('/usr/libexec/PlistBuddy', path.join(bin, 'PlistBuddy'));
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+        encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH}`, WORK: work, GITHUB_STEP_SUMMARY: path.join(work, 'summary.md'), APP_ID: 'a', APP_VERSION: '1', BUILD_NUMBER: '1', RECIPE_SHA256: 'x' }
+      });
+      const listing = spawnSync('unzip', ['-Z1', path.join(work, 'unsigned.ipa')], { encoding: 'utf8' }).stdout;
+      return { status: result.status, out: result.stdout + result.stderr, files: listing.split('\n').filter(name => name && !name.endsWith('/')).sort() };
+    };
+
+    const packed = runStep(output => fs.writeFileSync(path.join(output, 'Demo.app.entitlements'), '<plist/>'));
+    assert.equal(packed.status, 0, packed.out);
+    assert.deepEqual(packed.files, ['Entitlements/Demo.app.entitlements', 'Payload/Demo.app/Demo']);
+
+    const none = runStep(() => {});
+    assert.equal(none.status, 0, none.out);
+    assert.deepEqual(none.files, ['Payload/Demo.app/Demo']);
+    assert.match(none.out, /::warning::the build script left no entitlements file/);
+
+    const linked = runStep(output => fs.symlinkSync('/etc/passwd', path.join(output, 'Demo.app.entitlements')));
+    assert.notEqual(linked.status, 0);
+    assert.match(linked.out, /::error::Demo\.app\.entitlements in the output folder is not a plain file/);
+  });
+
   test('carries the request id in the run title, where the driver looks for it', () => {
     assert.match(workflow['run-name'], /\$\{\{ inputs\.request_id \}\}/);
   });

@@ -103,7 +103,8 @@ describe('inspectIpa', { skip: !hasPython && 'needs python3 for the fixture apps
   test('finds the encrypted executable of a store copy and none in a rebuild', async () => {
     const copy = makeStoreCopy();
     assert.deepEqual(await inspectIpa(copy.ipaPath), { files: 5, oddNames: 0, encrypted: ['Payload/Demo.app/Demo'] });
-    assert.deepEqual(await inspectIpa(copy.rebuilt), { files: 3, oddNames: 0, encrypted: [] });
+    // The rebuild's third file outside the app is the source's entitlements file.
+    assert.deepEqual(await inspectIpa(copy.rebuilt), { files: 4, oddNames: 0, encrypted: [] });
   });
 
   test('counts the names the comparer\'s report could not carry on one line', async () => {
