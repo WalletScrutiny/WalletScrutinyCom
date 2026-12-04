@@ -217,6 +217,32 @@ export function stopStartingJobs() {
   return dropped;
 }
 
+// Results being handed over: cast upload, database row, Nostr event. A job has
+// left the queue by then, so queue.onIdle() does not wait for this part.
+const resultsBeingHandled = new Set();
+
+function trackResultHandling(handle) {
+  return (...args) => {
+    const handling = handle(...args);
+    resultsBeingHandled.add(handling);
+    const done = () => resultsBeingHandled.delete(handling);
+    handling.then(done, done);
+    return handling;
+  };
+}
+
+/**
+ * Resolves once every result whose handling has begun is published or given
+ * up. An exit in the middle of it leaves a row with a verdict that was never
+ * published, and a release build with such a row is not built again (#1041).
+ * Call it after queue.onIdle() and before closing the database.
+ */
+export async function resultsHandled() {
+  while (resultsBeingHandled.size > 0) {
+    await Promise.allSettled([...resultsBeingHandled]);
+  }
+}
+
 if (process.env.BUILD_SERVER_TEST !== '1') {
   setInterval(() => {
     appLog.info(`[QUEUE_INFO] Waiting (${queue.size})  Running (${queue.pending}): ${JSON.stringify(queue.runningTasks)}`);
@@ -808,7 +834,7 @@ export async function addJobToQueue({
     return true;
   };
 
-  job.then(async returnParamsFromCompilationJob => {
+  job.then(trackResultHandling(async returnParamsFromCompilationJob => {
     if (markInterruptedIfStopping()) {
       return;
     }
@@ -845,7 +871,7 @@ export async function addJobToQueue({
       assetHashes?.length ? assetHashes : [verificationHash ?? fileHash].filter(Boolean),
       dbVerificationRowId
     );
-  }).catch(error => {
+  })).catch(error => {
     if (!markInterruptedIfStopping()) {
       markVerificationAttemptAsError();
     }
@@ -999,6 +1025,14 @@ async function runJobWithPreparation({
   // is what the driver sends to the Mac.
   if (prepareLaunch) {
     scriptToRun = (await prepareLaunch({ buildDir: buildDirForThisVerification, scriptWithPath })).script;
+  }
+
+  // The stop signal may have come while the files were fetched. A script
+  // started now would not get that signal any more, and ABS would wait for it
+  // until systemd kills both (#1041). The caller marks the row interrupted.
+  if (isShutdownRequested()) {
+    appLog.info(`[QUEUE_INFO] Shutdown requested; not starting the script in ${buildDirForThisVerification}. The next start retries the build.`);
+    return null;
   }
 
   const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });

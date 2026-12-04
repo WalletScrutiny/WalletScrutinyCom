@@ -53,6 +53,31 @@ test('a stop marks the running build interrupted and starts no other build', () 
 test('a verdict written after the stop signal is not published', () => {
   const out = runStopFixture('--writes-ftbfs');
 
+  // The script did write its verdict, so the test is about what ABS does with it.
+  assert.equal(out.writtenVerdict, 'verdict: ftbfs');
   assert.equal(out.published, 0);
   assert.equal(out.rows['1.0.0'], 'interrupted');
+});
+
+// A build that is still fetching its files at the stop must not start its
+// script: that script would not get the stop signal, and ABS would wait for it
+// until systemd kills both (#1041).
+test('a stop while a build is made ready starts no script', () => {
+  const out = runStopFixture('--stop-while-preparing');
+
+  // nextStarted: the marker file that the script writes exists.
+  assert.equal(out.nextStarted, false);
+  assert.equal(out.rows['1.0.0'], 'interrupted');
+  assert.equal(out.problems, 0);
+  assert.equal(out.published, 0);
+});
+
+// The result of a build that ended before the stop is published before ABS
+// exits. Cut off in between, a release build keeps a row with a verdict and
+// no published result, and is not built again (#1041).
+test('a stop waits for a result that is being published', () => {
+  const out = runStopFixture('--stop-while-publishing');
+
+  assert.equal(out.publishing, true);
+  assert.equal(out.published, 1);
 });
