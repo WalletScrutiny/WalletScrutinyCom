@@ -67,7 +67,7 @@ A build that matches the store needs the developer's pins (build path, compiler 
 
 ### Committed scripts, for trying the flow
 
-`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. Today it holds Gem Wallet's example.
+`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. It is empty today: Gem Wallet's example is published on Nostr.
 
 - A script published on Nostr for the same app always goes first.
 - A result from a committed script is never published on Nostr, whatever `IOS_PUBLISH_VERIFICATIONS` says; it is only posted in Buzz.
