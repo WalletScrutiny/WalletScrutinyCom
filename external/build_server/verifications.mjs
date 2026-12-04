@@ -709,6 +709,7 @@ export async function addJobToQueue({
     fileEventIdsForSHFiles,
     fileHash,
     assetHashes,
+    assetKey,
     verificationHash,
     jobType,
     asset,
@@ -890,6 +891,7 @@ async function runJobWithPreparation({
   fileEventIdsForSHFiles,
   fileHash,
   assetHashes,
+  assetKey,
   verificationHash,
   jobType,
   asset,
@@ -901,8 +903,11 @@ async function runJobWithPreparation({
 }) {
   const claimedWalletVersion = newWalletVersion;
   const safeVersion = sanitizeFilesystemSegment(newWalletVersion);
+  // An asset's folder is named after its whole file set: two Play split sets
+  // share base.apk, and in one folder the second build would empty it before
+  // the first result is read (#1040). For a single file the key is its hash.
   const buildDirForThisVerification = jobType === 'asset'
-    ? path.join(BUILD_DIR_PREFIX, appId + '_' + fileHash + '_' + safeVersion + (architecture ? '_' + architecture : '') + (type ? '_' + type : ''))
+    ? path.join(BUILD_DIR_PREFIX, appId + '_' + (assetKey || fileHash) + '_' + safeVersion + (architecture ? '_' + architecture : '') + (type ? '_' + type : ''))
     : path.join(BUILD_DIR_PREFIX, appId + '_' + safeVersion + (architecture ? '_' + architecture : '') + (type ? '_' + type : ''));
 
   createCompilationDirectory(buildDirForThisVerification);
