@@ -98,6 +98,44 @@ permalink: /verifications/
   </ol>
 </section>
 
+<section class="guide-section" id="iphone">
+  <h2>Verifying iPhone apps</h2>
+
+  <p>iPhone apps can be reproduced, and they are verified like Android apps: a verifier publishes a build script with a verification, and the <a href="/automated-build-server/">Automated Build Server</a> rebuilds every new version with it and compares the result with what the App Store delivers. Two things differ:</p>
+
+  <ul>
+    <li><strong>Nobody registers the App Store file.</strong> It is tied to the Apple account that downloaded it, so it cannot be shared. The build server downloads each new version itself and keeps it.</li>
+    <li><strong>The build runs on a Mac.</strong> It needs Xcode, so the build server sends the script to a GitHub-hosted Mac and compares the unsigned app it builds.</li>
+  </ul>
+
+  <p>The App Store's code is encrypted, but its signature holds a hash of every page of the code before encryption, and the rebuild is checked against those. Everything Apple's signing adds is ignored. Every other file must match, and the app must not be granted an entitlement (keychain groups, app groups, push, iCloud and so on) that its source does not declare.</p>
+
+  <h3>For developers</h3>
+  <p>An app built twice by Xcode does not come out the same by default. To make yours reproducible:</p>
+  <ul>
+    <li>Publish the source of every release and tag it with the version the App Store shows.</li>
+    <li>Build releases with a released Xcode that GitHub's macOS runners offer, and say which one.</li>
+    <li>Pin what changes between machines: a fixed build folder, path remapping for the compilers (Swift and, if used, Rust or C), a fixed compiler batch count, and no timestamps or machine names in the app.</li>
+    <li>Commit your lockfiles (<code>Package.resolved</code>, <code>Podfile.lock</code>, <code>Cargo.lock</code> and so on) and download nothing unpinned during the build.</li>
+    <li>Keep each target's entitlements file in the repository, with exactly what the released app is granted.</li>
+    <li>No symbolic links inside the app, and only plain file names.</li>
+    <li>Document the build in the repository, ideally as one script that builds a tag.</li>
+  </ul>
+  <p>Gem Wallet's <a href="https://github.com/gemwalletcom/wallet/pull/2071" target="_blank" rel="noopener noreferrer">reproducible build</a> was the first to match the App Store and shows how this is done.</p>
+
+  <h3>For verifiers</h3>
+  <p>Write a build script, one file whose name ends in <code>build.sh</code>. It runs on a fresh Mac, in an empty folder, with the Xcode of the App Store version already selected:</p>
+  <pre><code>&lt;script&gt; --version &lt;version&gt; --build &lt;build number&gt; --output &lt;folder&gt;</code></pre>
+  <ul>
+    <li>It leaves exactly one unsigned <code>.app</code> folder in <code>&lt;folder&gt;</code>.</li>
+    <li>Next to it, it leaves the entitlements file of each signed bundle, taken from the release's own source and named after the bundle: <code>Wallet.app.entitlements</code>, <code>Widget.appex.entitlements</code>.</li>
+    <li>It sets <code>SCRIPT_VERSION="v1.0.0"</code> on a line of its own and exits non-zero when the build fails.</li>
+    <li>It gets no secrets, and it may be at most about 60,000 characters after gzip and base64.</li>
+  </ul>
+  <p><a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/external/build_server/ios/examples/com.gemwallet.ios_build.sh" target="_blank" rel="noopener noreferrer">Gem Wallet's script</a> shows the shape. Before you publish, try it against the App Store version on the build server: <a href="mailto:info@WalletScrutiny.com">write to us</a> for access. Once it reproduces, publish a verification with platform <code>ios</code>, the script attached, and as hash the SHA-256 of the app's main executable (not of the IPA, which carries the Apple account it was downloaded with). From then on the build server builds every new version with your script.</p>
+  <p>The details, including what each result means, are in the <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/external/build_server/ios/README.md" target="_blank" rel="noopener noreferrer">iOS README</a> on GitLab.</p>
+</section>
+
 <section class="guide-section" id="nostr-updates">
   <h2>Subscribe to verification updates on Nostr</h2>
 
