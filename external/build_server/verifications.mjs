@@ -794,21 +794,22 @@ export async function addJobToQueue({
       id: `${appId}_${newWalletVersion}_${architecture ?? ''}_${type ?? ''}_${fileHash ?? 'release'}`
     }
   );
-  // A run that fails once the stop signal came was most likely killed by the
-  // stop, which reaches the script too. As 'error' its script would never be
-  // tried again for this build (#1041); 'interrupted' is retried after the
-  // next start, and no next script is queued for it.
+  // Nothing a run reports once the stop signal came is used: the stop reaches
+  // the script and its tools too. As 'error' the script would never be tried
+  // again for this build, and a script whose tool was killed takes its usual
+  // ftbfs path, which would be published (#1041). 'interrupted' is retried
+  // after the next start, and no next script is queued for it.
   const markInterruptedIfStopping = () => {
     if (!isShutdownRequested()) {
       return false;
     }
     updateVerificationRow(dbVerificationRowId, { endResult: 'interrupted' });
-    appLog.info(`[QUEUE_INFO] Build ended without a result during shutdown: rowId=${dbVerificationRowId}, endResult=interrupted`);
+    appLog.info(`[QUEUE_INFO] Build ended during shutdown; its result is not used: rowId=${dbVerificationRowId}, endResult=interrupted`);
     return true;
   };
 
   job.then(async returnParamsFromCompilationJob => {
-    if ((!returnParamsFromCompilationJob || returnParamsFromCompilationJob.failed) && markInterruptedIfStopping()) {
+    if (markInterruptedIfStopping()) {
       return;
     }
     // An outage run is never published, whether it is tried again or given up.
