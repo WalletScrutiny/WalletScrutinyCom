@@ -202,6 +202,47 @@ export function createVerificationQueue({ gate = buildUserGate, concurrency = QU
 
 export const queue = createVerificationQueue();
 
+/**
+ * Drops the jobs still waiting in the queue, so that none starts after the stop
+ * signal only to be killed by the stop (#1041). Running jobs go on. The rows
+ * of the dropped jobs stay 'queued', which the next start marks 'interrupted'.
+ * @returns {number} Number of jobs dropped
+ */
+export function stopStartingJobs() {
+  const dropped = queue.size;
+  queue.clear();
+  if (dropped > 0) {
+    appLog.info(`[QUEUE_INFO] Shutdown requested; dropped ${dropped} waiting job(s). The next start retries them.`);
+  }
+  return dropped;
+}
+
+// Results being handed over: cast upload, database row, Nostr event. A job has
+// left the queue by then, so queue.onIdle() does not wait for this part.
+const resultsBeingHandled = new Set();
+
+function trackResultHandling(handle) {
+  return (...args) => {
+    const handling = handle(...args);
+    resultsBeingHandled.add(handling);
+    const done = () => resultsBeingHandled.delete(handling);
+    handling.then(done, done);
+    return handling;
+  };
+}
+
+/**
+ * Resolves once every result whose handling has begun is published or given
+ * up. An exit in the middle of it leaves a row with a verdict that was never
+ * published, and a release build with such a row is not built again (#1041).
+ * Call it after queue.onIdle() and before closing the database.
+ */
+export async function resultsHandled() {
+  while (resultsBeingHandled.size > 0) {
+    await Promise.allSettled([...resultsBeingHandled]);
+  }
+}
+
 if (process.env.BUILD_SERVER_TEST !== '1') {
   setInterval(() => {
     appLog.info(`[QUEUE_INFO] Waiting (${queue.size})  Running (${queue.pending}): ${JSON.stringify(queue.runningTasks)}`);
@@ -779,7 +820,24 @@ export async function addJobToQueue({
       id: `${appId}_${newWalletVersion}_${architecture ?? ''}_${type ?? ''}_${fileHash ?? 'release'}`
     }
   );
-  job.then(async returnParamsFromCompilationJob => {
+  // Nothing a run reports once the stop signal came is used: the stop reaches
+  // the script and its tools too. As 'error' the script would never be tried
+  // again for this build, and a script whose tool was killed takes its usual
+  // ftbfs path, which would be published (#1041). 'interrupted' is retried
+  // after the next start, and no next script is queued for it.
+  const markInterruptedIfStopping = () => {
+    if (!isShutdownRequested()) {
+      return false;
+    }
+    updateVerificationRow(dbVerificationRowId, { endResult: 'interrupted' });
+    appLog.info(`[QUEUE_INFO] Build ended during shutdown; its result is not used: rowId=${dbVerificationRowId}, endResult=interrupted`);
+    return true;
+  };
+
+  job.then(trackResultHandling(async returnParamsFromCompilationJob => {
+    if (markInterruptedIfStopping()) {
+      return;
+    }
     // An outage run is never published, whether it is tried again or given up.
     const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId);
     if (heldBack) {
@@ -813,8 +871,10 @@ export async function addJobToQueue({
       assetHashes?.length ? assetHashes : [verificationHash ?? fileHash].filter(Boolean),
       dbVerificationRowId
     );
-  }).catch(error => {
-    markVerificationAttemptAsError();
+  })).catch(error => {
+    if (!markInterruptedIfStopping()) {
+      markVerificationAttemptAsError();
+    }
     appLog.error(`[QUEUE_INFO] Queued compilation job failed before returning a result: rowId=${dbVerificationRowId}`, error);
   });
 }
@@ -965,6 +1025,14 @@ async function runJobWithPreparation({
   // is what the driver sends to the Mac.
   if (prepareLaunch) {
     scriptToRun = (await prepareLaunch({ buildDir: buildDirForThisVerification, scriptWithPath })).script;
+  }
+
+  // The stop signal may have come while the files were fetched. A script
+  // started now would not get that signal any more, and ABS would wait for it
+  // until systemd kills both (#1041). The caller marks the row interrupted.
+  if (isShutdownRequested()) {
+    appLog.info(`[QUEUE_INFO] Shutdown requested; not starting the script in ${buildDirForThisVerification}. The next start retries the build.`);
+    return null;
   }
 
   const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });
