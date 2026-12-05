@@ -1,6 +1,6 @@
 ---
 title: SSP Key
-date: 2026-10-28
+date: 2026-12-05
 authors:
 - leo
 website: https://sspwallet.io
@@ -12,6 +12,7 @@ android:
   released: Jan 22, 2024
   updated: 2026-09-02
   version: 2.1.1
+  repository: https://github.com/RunOnFlux/ssp-key
   icon: io.runonflux.sspkey.webp
   meta: ok
   verdict: sourceavailable
