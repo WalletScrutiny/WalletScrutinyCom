@@ -139,6 +139,25 @@ describe('alertIfRegression', () => {
     assert.equal(calls, 1);
   });
 
+  test('a desktop app with several file types alerts once per version, from the configured list', async () => {
+    // ABS builds every file type of a desktop release from one base
+    // verification, and publishes one verdict per type.
+    const db = new Database(':memory:');
+    let calls = 0;
+    const deliver = async () => { calls++; return 1; };
+    const desktop = { baseVerification: base('reproducible', 'v2.4.0'), appId: 'bitcoin.safe', version: 'v2.4.1', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
+    await alertIfRegression(db, { ...desktop, platform: 'linux', verdict: 'reproducible' }, { enabled: true, deliver });
+    assert.equal(calls, 0);
+    await alertIfRegression(db, { ...desktop, platform: 'linux', verdict: 'ftbfs' }, { enabled: true, deliver });
+    await alertIfRegression(db, { ...desktop, platform: 'windows', verdict: 'not_reproducible' }, { enabled: true, deliver });
+    await alertIfRegression(db, { ...desktop, platform: 'windows', verdict: 'ftbfs' }, { enabled: true, deliver });
+    assert.equal(calls, 1);
+    assert.deepEqual(db.prepare('SELECT appId, version, platform, verdict, baseVersion FROM regression_alerts').all(),
+      [{ appId: 'bitcoin.safe', version: 'v2.4.1', platform: 'linux', verdict: 'ftbfs', baseVersion: '2.4.0' }]);
+    await alertIfRegression(db, { ...desktop, version: 'v2.4.2', platform: 'windows', verdict: 'ftbfs' }, { enabled: true, deliver });
+    assert.equal(calls, 2);
+  });
+
   test('a delivery error is swallowed and retried next cycle', async () => {
     const db = new Database(':memory:');
     await alertIfRegression(db, input, { enabled: true, appIds: [], deliver: async () => { throw new Error('timeout'); } });
