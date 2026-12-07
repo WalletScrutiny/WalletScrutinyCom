@@ -586,6 +586,9 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
         buildShFileEvent: candidate.buildShFileEvent,
         downloadedFileName,
         githubToken,
+        // Asked when this script is given up without a verdict: with another
+        // script left to try, the build is not given up yet.
+        hasNextScript: () => getNextVerificationCandidate(nextIndex, { architecture, type }) !== null,
         onCompilationProblem: () => {
           if (nextIndex >= verificationCandidates.length) {
             appLog.info(`   no more scripts to try for appId=${appId}, version=${version}, and platform=${platform}`);
@@ -722,6 +725,8 @@ export async function addJobToQueue({
   outputFileName,
   githubToken,
   onCompilationProblem,
+  // True while another script is left for the same build (asset jobs).
+  hasNextScript = () => false,
   // iOS only (ios/ios.mjs). prepareLaunch names what runs in place of the
   // saved script; publishResult takes the place of
   // createVerificationAfterCompilation, with the same arguments.
@@ -844,7 +849,7 @@ export async function addJobToQueue({
     // An outage run is never published, whether it is tried again or given up.
     // Nor is any other run without a verdict; iOS reports those itself.
     const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId)
-      ?? (prepareLaunch ? null : await holdBackNoVerdict(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { assetEventId: asset?.id ?? null }));
+      ?? (prepareLaunch ? null : await holdBackNoVerdict(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { assetEventId: asset?.id ?? null, hasNextScript }));
     if (heldBack) {
       if (heldBack === 'gave-up') {
         markVerificationAttemptAsError();
@@ -958,11 +963,12 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
  *
  * Returns 'retry' when the row is now 'no_verdict' and the build is tried
  * again after OUTAGE_RETRY_HOURS, 'gave-up' when this was the last try of
- * OUTAGE_MAX_TRIES, counted together with outage runs (Carol is alerted with
- * the redacted end of the output; the caller marks the row as error), and
- * null for any other run.
+ * OUTAGE_MAX_TRIES, counted together with outage runs (the caller marks the
+ * row as error; Carol is alerted with the redacted end of the output, unless
+ * hasNextScript() says another script is still to be tried for the build),
+ * and null for any other run.
  */
-export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail } = {}) {
+export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail } = {}) {
   if (!enabled || !result?.castFileName) {
     return null;
   }
@@ -982,6 +988,13 @@ export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId,
     appLog.info(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; row set to no_verdict, next try in ${OUTAGE_RETRY_HOURS} h`);
     verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}), try ${tries} of ${maxTries}; next try in ${OUTAGE_RETRY_HOURS} h`);
     return 'retry';
+  }
+  // The alert says ABS gave up on the build. That is only true once no other
+  // script is left: the caller marks this row as error, which tries the next.
+  if (hasNextScript()) {
+    appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; this script is given up, the next one is tried, no alert yet`);
+    verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; script given up, next script is tried`);
+    return 'gave-up';
   }
   appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; giving up`);
   verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; given up, nothing published`);

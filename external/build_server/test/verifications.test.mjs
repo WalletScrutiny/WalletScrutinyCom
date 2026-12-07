@@ -779,6 +779,23 @@ describe('holdBackNoVerdict', () => {
     }]);
   });
 
+  test('no alert while another script is left for the build', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    const rowId = insert(attemptRow());
+    // Given up for this script, so the caller tries the next one; no alert.
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-next', FAILED_LINES), attemptRow(), rowId, { enabled: true, tailOf, alert: noAlert, hasNextScript: () => true }), 'gave-up');
+    // The last script of the build alerts.
+    const last = attemptRow({ buildScriptEventId: '9'.repeat(64) });
+    insert({ ...last, endResult: 'no_verdict' });
+    insert({ ...last, endResult: 'no_verdict' });
+    const lastRowId = insert(last);
+    const alerts = [];
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-last', FAILED_LINES), last, lastRowId, { enabled: true, tailOf, alert: async (db, alertRow) => { alerts.push(alertRow.buildScriptEventId); }, hasNextScript: () => false }), 'gave-up');
+    assert.deepEqual(alerts, ['9'.repeat(64)]);
+  });
+
   test('outage runs and no-verdict runs share the three tries', async () => {
     freshDb();
     insert(attemptRow({ endResult: 'outage' }));
