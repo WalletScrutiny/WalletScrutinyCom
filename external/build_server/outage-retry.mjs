@@ -66,8 +66,9 @@ export function findOutageSigns(output) {
 }
 
 /**
- * Milliseconds until a build whose last run was an outage may be tried again,
- * or 0 when it may run now. lastOutageAt is that run's end, in ms.
+ * Milliseconds until a build whose last run was an outage, or gave no
+ * verdict, may be tried again, or 0 when it may run now. lastOutageAt is that
+ * run's end, in ms.
  */
 export function outageRetryWaitMs(lastOutageAt, retryHours, now = Date.now()) {
   if (lastOutageAt === null || lastOutageAt === undefined) return 0;

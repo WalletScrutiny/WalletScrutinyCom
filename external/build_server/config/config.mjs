@@ -106,6 +106,16 @@ export const FEATURE_OUTAGE_RETRY = true;
 export const OUTAGE_RETRY_HOURS = 6;
 export const OUTAGE_MAX_TRIES = 3;
 
+// Feature flag: when true, any other run that ends without a verdict is not
+// final either: ABS tries it again after OUTAGE_RETRY_HOURS, and gives up
+// after OUTAGE_MAX_TRIES runs in a row, with an 'error' row and a [no verdict]
+// alert to Carol that carries the redacted end of the run's output
+// (output-tail.mjs; #1036, Danny, 2026-12-01; #1043). Outage runs and
+// no-verdict runs count together, so a build gets OUTAGE_MAX_TRIES runs in
+// all. iOS runs are left out: they report their failures themselves. Set to
+// false to mark such runs as 'error' at once, as before.
+export const FEATURE_NO_VERDICT_RETRY = true;
+
 // Apps whose build scripts get the real GITHUB_TOKEN. Every other script gets
 // the public-only token instead, which keeps the real one out of its
 // environment and so out of published recordings (Dan, Luis Miguel,

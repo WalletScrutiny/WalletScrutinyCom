@@ -63,6 +63,9 @@ function withAssetKey(row) {
 // version tag the registration claims; the same version can be registered with
 // different files (e.g. another language split). Release builds have no files,
 // so they are keyed by version.
+// Rows of runs that ABS tries again later (see getRetryTries).
+export const RETRIED_END_RESULTS = ['outage', 'no_verdict'];
+
 const SAME_TARGET = `
       ((@assetKey = '' AND assetKey = '' AND version = @version)
         OR (@assetKey <> '' AND assetKey = @assetKey))`;
@@ -87,7 +90,7 @@ export function insert(row) {
  * Release builds (no assetKey) are also matched when they finished with a
  * verdict: their target is the version itself, so nothing new can turn up and
  * rebuilding it every cycle would only republish the same result. Only
- * 'interrupted' and 'outage' release attempts are retried.
+ * 'interrupted', 'outage' and 'no_verdict' release attempts are retried.
  * @param {Object} row - { appId, platform, version, arch, type, verificationId, buildScriptEventId, assetKey? }
  * @returns {Object|undefined}
  */
@@ -104,7 +107,7 @@ export function findQueuedOrErroredSimilarAttempt(row) {
       AND verificationId = @verificationId
       AND buildScriptEventId = @buildScriptEventId
       AND (endResult IN ('queued', 'error')
-        OR (@assetKey = '' AND endResult NOT IN ('interrupted', 'outage')))
+        OR (@assetKey = '' AND endResult NOT IN ('interrupted', 'outage', 'no_verdict')))
     ORDER BY id DESC
     LIMIT 1
   `);
@@ -138,14 +141,17 @@ export function findErroredAttemptForBuildScript(row) {
 }
 
 /**
- * How often in a row a build script's run on the same build target ended in a
- * package-server outage (endResult 'outage', see outage-retry.mjs), and when
- * the last of those runs ended. Runs still queued or interrupted by a restart
- * neither count nor break the row; any other result does.
+ * How often in a row a build script's run on the same build target ended
+ * without a final result and is to be tried again: a package-server outage
+ * (endResult 'outage', see outage-retry.mjs) or no verdict ('no_verdict', see
+ * holdBackNoVerdict). Both count together, so the two retries cannot add up
+ * to more runs than one of them allows. Also when the last of those runs
+ * ended. Runs still queued or interrupted by a restart neither count nor
+ * break the row; any other result does.
  * @param {Object} row - { appId, platform, version, arch, type, buildScriptEventId, assetKey? }
- * @returns {{ tries: number, lastOutageAt: number|null }} lastOutageAt in ms
+ * @returns {{ tries: number, lastRetryAt: number|null }} lastRetryAt in ms
  */
-export function getOutageTries(row) {
+export function getRetryTries(row) {
   const database = getDb();
   const rows = database.prepare(`
     SELECT endResult, updatedAt
@@ -159,11 +165,11 @@ export function getOutageTries(row) {
       AND endResult NOT IN ('queued', 'interrupted')
     ORDER BY id DESC
   `).all(withAssetKey(row));
-  const firstOther = rows.findIndex(found => found.endResult !== 'outage');
+  const firstOther = rows.findIndex(found => !RETRIED_END_RESULTS.includes(found.endResult));
   const tries = firstOther === -1 ? rows.length : firstOther;
   // updatedAt is SQLite's datetime('now'): UTC, 'YYYY-MM-DD HH:MM:SS'.
-  const lastOutageAt = tries > 0 ? Date.parse(`${rows[0].updatedAt.replace(' ', 'T')}Z`) : null;
-  return { tries, lastOutageAt };
+  const lastRetryAt = tries > 0 ? Date.parse(`${rows[0].updatedAt.replace(' ', 'T')}Z`) : null;
+  return { tries, lastRetryAt };
 }
 
 /**

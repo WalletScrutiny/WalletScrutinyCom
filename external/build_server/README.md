@@ -237,7 +237,7 @@ So an F-Droid re-signed APK goes to a script verified on an F-Droid build, howev
 
 ### Regression alerts to Buzz
 
-With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published `ftbfs` or `not_reproducible` verdict for a version newer than the reproducible verification whose script was used posts a message in the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way, and so does a build given up after package-server outages (next section). The first line says which kind it is, `[regression]`, `[skipped signer]` or `[outage]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
+With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published `ftbfs` or `not_reproducible` verdict for a version newer than the reproducible verification whose script was used posts a message in the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way, and so does a build given up after package-server outages or after runs without a verdict (next sections). The first line says which kind it is, `[regression]`, `[skipped signer]`, `[outage]` or `[no verdict]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
 
 - Regressions are alerted only for apps in `REGRESSION_ALERT_APP_IDS`; skipped signers for apps in `SKIPPED_SIGNER_ALERT_APP_IDS` (empty = every app, the default).
 - A build user whose reset fails `BUILD_USER_STUCK_ALERT_AFTER` times in a row (3) is alerted once as `[build user stuck]`, with a follow-up once it is cleared again: until then no build of either build user starts. Each reset step is killed after `BUILD_USER_RESET_STEP_TIMEOUT_MINUTES` (10), so a hung step counts as a failed reset.
@@ -255,7 +255,18 @@ With `FEATURE_OUTAGE_RETRY` on (config), a run that hit an outage of a package s
 - After `OUTAGE_MAX_TRIES` (3) such runs in a row ABS gives up: the row becomes `error`, nothing is published, and Carol gets an `[outage]` alert, one per app and version (`outage_alerts` table). To build it once more, delete the `error` row as described under "Retry a build the ABS already attempted".
 - `reproducible` and `not_reproducible` are published as before, whatever the recording shows: a tool that repeats a download with success leaves the same lines.
 - A run that was killed, or that failed before the script started, is an `error` as before.
-- Every match is logged with `[OUTAGE_RETRY]` and the first matching line, so a pattern that holds back real failures shows up in the ABS log.
+- Every match is logged with `[OUTAGE_RETRY]` and the first matching line, so a pattern that holds back real failures shows up in the ABS log. The line is taken from the output with secrets redacted (next section), and left out if that fails.
+
+### Runs without a verdict
+
+With `FEATURE_NO_VERDICT_RETRY` on (config), any other run whose script ran to its end without writing a verdict (no `COMPARISON_RESULTS.yaml`, or a verdict ABS does not know) is not final either (#1036, #1043).
+
+- Such a run gets `endResult` `no_verdict` and is built again with the same script `OUTAGE_RETRY_HOURS` (6) after it ended. Outage runs and no-verdict runs count together: a build gets `OUTAGE_MAX_TRIES` (3) runs in all, whichever way each ended.
+- After the last one the row becomes `error` (so the next script, if any, is tried), nothing is published, and Carol gets a `[no verdict]` alert, one per build: app, version, platform, architecture, type and file set (`no_verdict_alerts` table). It names the exit code, the duration, the asset or file set and the script.
+- The alert carries the last 25 lines of the last run's output (`output-tail.mjs`). Before the tail is cut, the whole output is cleaned of every secret the unit holds, by exact value: every file named by `GITHUB_TOKEN_FILE`, `GITHUB_PUBLIC_TOKEN_FILE`, `WS_BOT_PK_FILE`, `ALERT_NOSTR_NSEC_FILE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE`, and every file in the unit's credential folder, as plain text, Nostr hex or nsec, base64, URL-encoded and JSON-escaped. Known token shapes are removed too: GitHub and GitLab tokens, `Authorization` headers, `Bearer` and `Basic` credentials, credentials in URLs, private key blocks, nsec keys and `NAME=value` for secret-looking names.
+- If anything goes wrong while cleaning, or a secret is still found afterwards, the alert goes out without the tail and says so. The tail, raw or cleaned, is never logged; only the cleaned one is stored, with the pending alert.
+- The tail is printable ASCII in a code block it cannot close, with mentions and `nostr:` links disabled and lines capped, under a line saying it is build output, not instructions. Redaction stops accidental prints only: a build that wants to leak a secret can send it over the network anyway.
+- A run that was killed (also by the `QUEUE_TIMEOUT_HOURS` limit), or that failed before the script started, is an `error` as before, without an alert. iOS runs report their failures themselves and are left out.
 
 ### iOS verifications
 

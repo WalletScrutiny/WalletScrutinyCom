@@ -40,7 +40,8 @@ test('jobs that hit an outage are tried three times, six hours apart, then given
     assert.deepEqual(out.fourth, ['outage', 'outage', 'error']);
     // An ftbfs with an outage line is held back instead of published.
     assert.deepEqual(out.ftbfs, ['outage']);
-    assert.deepEqual(out.sourceError, ['error']);
+    // Without an outage line it is a no-verdict run, tried again too (#1043).
+    assert.deepEqual(out.sourceError, ['no_verdict']);
     assert.deepEqual(out.alerts, [{ version: '1.0.0', outcome: 'no verdict', signs: 'HTTP 5xx', tries: 3 }]);
   } finally {
     fs.rmSync(binDir, { recursive: true, force: true });

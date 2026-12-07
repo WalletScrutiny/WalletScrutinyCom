@@ -1,0 +1,91 @@
+// Run by test/no-verdict-jobs.test.mjs as `node no-verdict-jobs.mjs --debug`,
+// so the jobs build in build_server_build_dir. Queues real jobs through
+// addJobToQueue whose scripts end without a verdict and print the secrets
+// they can reach, and prints, as JSON, what the database holds after each.
+import fs from 'fs';
+import path from 'path';
+import { addJobToQueue, queue } from '../../verifications.mjs';
+import { initDb } from '../../ddbbUtils.mjs';
+import { BUILD_DIR_PREFIX, CAST_DIR } from '../../config/config.mjs';
+
+// Nothing may reach a real relay: the alert key is not set up either.
+globalThis.fetch = async () => { throw new Error('no network in this test'); };
+
+const APP_ID = `test.noverdict.${process.pid}`;
+const db = initDb();
+let problems = 0;
+
+function job(version, name, body, extra = {}) {
+  return {
+    verification: { id: 'verif-1', pubkey: 'f'.repeat(64), tags: [] },
+    appId: APP_ID,
+    platform: 'linux',
+    newWalletVersion: version,
+    architecture: 'x86_64',
+    type: 'appimage',
+    fileEventIdsForSHFiles: [name],
+    fileHash: null,
+    jobType: 'newRelease',
+    buildShFileEvent: { id: name, content: Buffer.from(`#!/bin/sh\n${body}\n`).toString('base64') },
+    outputFileName: `${name}.sh`,
+    githubToken: null,
+    onCompilationProblem: () => { problems += 1; },
+    ...extra
+  };
+}
+
+async function runJob(args) {
+  await addJobToQueue(args);
+  await queue.onIdle();
+  for (let i = 0; i < 100 && db.prepare("SELECT 1 FROM verifications WHERE endResult = 'queued'").get(); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  return db.prepare('SELECT endResult FROM verifications WHERE version = ? ORDER BY id').all(args.newWalletVersion).map(row => row.endResult);
+}
+
+const letSixHoursPass = () => db.prepare("UPDATE verifications SET updatedAt = datetime('now', '-7 hours') WHERE endResult IN ('outage', 'no_verdict')").run();
+
+// What a careless script prints: its token, and every credential it can
+// read. ABS does not pass CREDENTIALS_DIRECTORY on; a script that runs as ABS
+// reads the folder by its path.
+const credentialDir = process.env.CREDENTIALS_DIRECTORY;
+if (!credentialDir) throw new Error('CREDENTIALS_DIRECTORY must be set');
+const leaky = [
+  'echo "GITHUB_TOKEN=$GITHUB_TOKEN"',
+  'echo "auth: $(printf "x-access-token:%s" "$GITHUB_TOKEN" | base64 -w0)"',
+  `for f in '${credentialDir}'/*; do echo "$f: $(cat "$f")"; done`,
+  'echo "Step 3/9: docker build failed: permission denied"',
+  'exit 1',
+].join('\n');
+
+const out = {};
+try {
+  const noVerdict = job('1.0.0', 'leaky', leaky);
+  out.first = await runJob(noVerdict);
+  out.againAtOnce = await runJob(noVerdict);
+  letSixHoursPass();
+  out.second = await runJob(noVerdict);
+  letSixHoursPass();
+  out.third = await runJob(noVerdict);
+  out.problemsAfterThird = problems;
+  out.fourth = await runJob(noVerdict);
+  // An outage run and a no-verdict run share the tries.
+  const outage = job('2.0.0', 'mixed', 'echo "E: Failed to fetch https://snapshot.ubuntu.com/x  503  Service Unavailable"; exit 100');
+  out.mixedFirst = await runJob(outage);
+  letSixHoursPass();
+  out.mixedSecond = await runJob({ ...outage, buildShFileEvent: { id: 'mixed', content: Buffer.from('#!/bin/sh\necho no yaml; exit 2\n').toString('base64') } });
+  letSixHoursPass();
+  out.mixedThird = await runJob(outage);
+  // An iOS job (it runs ABS's own driver) reports its failures itself.
+  out.ios = await runJob(job('3.0.0', 'ios', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
+  out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();
+  out.outageAlerts = db.prepare('SELECT version, tries FROM outage_alerts').all();
+} finally {
+  for (const root of [BUILD_DIR_PREFIX, CAST_DIR]) {
+    for (const entry of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+      if (entry.startsWith(APP_ID)) fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+    }
+  }
+}
+console.log(JSON.stringify(out));
+process.exit(0);
