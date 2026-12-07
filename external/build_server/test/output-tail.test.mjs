@@ -145,6 +145,51 @@ describe('outputTail redacts every secret ABS passes to a run', () => {
   });
 });
 
+describe('outputTail sends no tail when a secret is in pieces', () => {
+  const NONE = { tail: null, note: 'a secret was still in it after redaction' };
+  const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'g')).join('\n');
+
+  test('a token a tool wrapped over two lines, with or without an indent', () => {
+    const env = unitEnv();
+    assert.deepEqual(tailWith(`auth failed for token ${GITHUB_TOKEN.slice(0, 12)}\n${GITHUB_TOKEN.slice(12)} please check\n`, env), NONE);
+    assert.deepEqual(tailWith(`error: ${GITHUB_TOKEN.slice(0, 20)}\r\n      ${GITHUB_TOKEN.slice(20)}\r\n`, env), NONE);
+    assert.deepEqual(tailWith(`${wrap(`+ curl -H 'X-Tok: ${PUBLIC_TOKEN}' https://api.github.com/x`, 80)}\n`, env), NONE);
+  });
+
+  test('base64 in its default 76 columns', () => {
+    const encoded = Buffer.from(`x-access-token:${PUBLIC_TOKEN}`).toString('base64');
+    assert.ok(encoded.length > 76);
+    assert.deepEqual(tailWith(`${wrap(encoded, 76)}\n`, unitEnv()), NONE);
+  });
+
+  test('a Nostr key as grouped or wrapped hex, a passphrase over two lines', () => {
+    const env = unitEnv();
+    assert.deepEqual(tailWith(`${WS_BOT_HEX.match(/.{4}/g).join(' ')}\n`, env), NONE);
+    assert.deepEqual(tailWith(`${wrap(ALERT_HEX.toUpperCase(), 60)}\n`, env), NONE);
+    assert.deepEqual(tailWith(`${PASSPHRASE.slice(0, 9)}\n${PASSPHRASE.slice(9)}\n`, env), NONE);
+  });
+
+  test('also far above the cut, and in redactedOutput', () => {
+    const env = unitEnv();
+    const output = `${GITHUB_TOKEN.slice(0, 12)}\n${GITHUB_TOKEN.slice(12)}\n${'later line\n'.repeat(100)}`;
+    assert.deepEqual(tailWith(output, env), NONE);
+    assert.equal(redactedOutput(output, { loadSecrets: () => loadRunSecrets({ env }) }), null);
+  });
+
+  test('an escape sequence or control character inside a token does not hide it', () => {
+    const env = unitEnv();
+    for (const inside of ['\x1b(B', '\x1b]8;;https://example.org\x07', '\x1b]0;title\x1b\\', '\x00', '\x1b[38;5;196m']) {
+      const { tail } = tailWith(`tok ${GITHUB_TOKEN.slice(0, 10)}${inside}${GITHUB_TOKEN.slice(10)}\nscriptrc=1\n`, env);
+      assert.equal(tail, 'tok [REDACTED]\nscriptrc=1', JSON.stringify(inside));
+    }
+  });
+
+  test('output without a secret keeps its tail, whatever its line breaks', () => {
+    const output = `${wrap(Buffer.from('nothing secret in here, only a long harmless line of text '.repeat(4)).toString('base64'), 76)}\ndone\n`;
+    assert.equal(tailWith(output, unitEnv()).tail, output.trimEnd());
+  });
+});
+
 describe('outputTail redacts secrets by pattern', () => {
   const PATTERN_CASES = {
     'ghp_': `fatal: token ghp_${'a1B2'.repeat(9)} rejected`,

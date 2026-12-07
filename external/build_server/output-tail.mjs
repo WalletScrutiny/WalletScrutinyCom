@@ -11,8 +11,9 @@
 // Order matters: the whole output is cleaned before it is cut, so a token split
 // over two cast frames, or a private key whose BEGIN line is above the cut, is
 // still found. If anything goes wrong, or a secret is still there after
-// cleaning, there is no tail at all: the alert goes out without it. The raw
-// output is never logged or stored.
+// cleaning, also one broken up by a line wrap or by spaces, there is no tail
+// at all: the alert goes out without it. The raw output is never logged or
+// stored.
 //
 // The tail is written by upstream build code and read by Carol, who acts on
 // alerts. It is printable ASCII only, without backticks (so it cannot close
@@ -171,15 +172,19 @@ export function secretForms(secrets) {
 
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** `text` with every form of every secret, and every SECRET_PATTERNS match, replaced. */
-export function redactSecrets(text, forms) {
+function redactForms(text, forms) {
   let out = text;
   for (const form of forms) {
     // Hex is printed in either case.
     const flags = /^[0-9a-f]+$/i.test(form) ? 'gi' : 'g';
     out = out.replace(new RegExp(escapeRegExp(form), flags), REDACTED);
   }
-  return redactPatterns(out);
+  return out;
+}
+
+/** `text` with every form of every secret, and every SECRET_PATTERNS match, replaced. */
+export function redactSecrets(text, forms) {
+  return redactPatterns(redactForms(text, forms));
 }
 
 /** True when `text` still holds a form of a secret or a pattern match. */
@@ -190,6 +195,38 @@ export function holdsSecret(text, forms) {
   }
   // The patterns find nothing more in text they already cleaned.
   return redactPatterns(text) !== text;
+}
+
+// A secret shorter than this is not looked for in pieces: a few characters
+// turn up in any long output by chance.
+const SPLIT_SECRET_MIN_CHARS = 8;
+
+/**
+ * True when `text` holds a form of a secret broken up by whitespace: a tool
+ * that wraps its lines, base64 in its default 76 columns, or hex printed in
+ * groups, puts a line break or spaces inside the secret, and redactSecrets
+ * then does not find it. Checked with all whitespace taken out of both.
+ */
+export function holdsSplitSecret(text, forms) {
+  const joined = text.replace(/\s+/g, '');
+  const lower = joined.toLowerCase();
+  for (const form of forms) {
+    const bare = form.replace(/\s+/g, '');
+    if (bare.length < SPLIT_SECRET_MIN_CHARS) continue;
+    if (/^[0-9a-f]+$/i.test(bare) ? lower.includes(bare.toLowerCase()) : joined.includes(bare)) return true;
+  }
+  return false;
+}
+
+// Escape sequences that are not colours (window titles, links, character set
+// switches) and other control characters: readCastOutput leaves them in, and
+// inside a secret they would hide it from every search below.
+function withoutControls(text) {
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '')
+    .replace(/\x1b[()*+][0-9A-Za-z]/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
 }
 
 // What a terminal shows of one line: a carriage return goes back to its start.
@@ -219,7 +256,12 @@ export function outputTail(output, { loadSecrets = loadRunSecrets, lines = OUTPU
   try {
     if (!output?.trim()) return { tail: null, note: 'the run printed nothing' };
     const forms = secretForms(loadSecrets());
-    const redacted = redactSecrets(output, forms);
+    const withoutValues = redactForms(withoutControls(output), forms);
+    // A secret in pieces cannot be cut out; then there is no tail. Looked for
+    // before the patterns run: they would take its first piece and so hide
+    // that the rest is still there.
+    if (holdsSplitSecret(withoutValues, forms)) return { tail: null, note: 'a secret was still in it after redaction' };
+    const redacted = redactPatterns(withoutValues);
     const shown = redacted.split('\n').map(shownLine).map(safeLine);
     while (shown.length && !shown[shown.length - 1].trim()) shown.pop();
     let tail = shown.slice(-lines);
@@ -240,7 +282,9 @@ export function outputTail(output, { loadSecrets = loadRunSecrets, lines = OUTPU
 export function redactedOutput(output, { loadSecrets = loadRunSecrets } = {}) {
   try {
     const forms = secretForms(loadSecrets());
-    const redacted = redactSecrets(output ?? '', forms);
+    const withoutValues = redactForms(withoutControls(output ?? ''), forms);
+    if (holdsSplitSecret(withoutValues, forms)) return null;
+    const redacted = redactPatterns(withoutValues);
     return holdsSecret(redacted, forms) ? null : redacted;
   } catch {
     return null;
