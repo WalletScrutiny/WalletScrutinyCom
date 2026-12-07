@@ -59,6 +59,10 @@ test('builds without a verdict are tried three times, then alerted with a redact
     // Only the given-up run tries the next script.
     assert.equal(out.problemsAfterThird, 1);
     assert.deepEqual(out.fourth, ['no_verdict', 'no_verdict', 'error']);
+    // A script given up while another is left: error row, next script asked
+    // for, and no alert (the one alert below is for 1.0.0).
+    assert.deepEqual(out.chained, ['no_verdict', 'no_verdict', 'error']);
+    assert.equal(out.chainedProblems, 1);
     // Outage, no verdict, outage: three runs in all, given up as an outage.
     assert.deepEqual(out.mixedFirst, ['outage']);
     assert.deepEqual(out.mixedSecond, ['outage', 'no_verdict']);

@@ -69,6 +69,16 @@ try {
   out.third = await runJob(noVerdict);
   out.problemsAfterThird = problems;
   out.fourth = await runJob(noVerdict);
+  // With another script left for the build, the third run gives this script
+  // up without an alert.
+  const chained = job('4.0.0', 'chained', 'echo no yaml; exit 2', { hasNextScript: () => true });
+  await runJob(chained);
+  letSixHoursPass();
+  await runJob(chained);
+  letSixHoursPass();
+  const problemsBeforeChained = problems;
+  out.chained = await runJob(chained);
+  out.chainedProblems = problems - problemsBeforeChained;
   // An outage run and a no-verdict run share the tries.
   const outage = job('2.0.0', 'mixed', 'echo "E: Failed to fetch https://snapshot.ubuntu.com/x  503  Service Unavailable"; exit 100');
   out.mixedFirst = await runJob(outage);
