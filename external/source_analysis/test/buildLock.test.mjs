@@ -371,6 +371,33 @@ test('npmPackages: one package per name and version, with every file it was read
   assert.deepEqual(packages.get('is-odd@3.0.1').from, ['yarn.lock', 'gui/yarn.lock']);
 });
 
+test('npmPackages: a fork from GitHub with the name and version of a registry package is kept beside it, and not looked up', () => {
+  // Verus Mobile, pnpm 11.5.2: bitcoin-ops 1.4.1 from the registry and VerusCoin's fork, which says 1.4.1 too
+  const fork = 'https://codeload.github.com/VerusCoin/bitcoin-ops/tar.gz/a5f8f56e658301bc39881d41740b3a0010530efd';
+  const other = 'https://codeload.github.com/michaeltout/bitcoin-ops/tar.gz/0000000000000000000000000000000000000000';
+  const from = 'node_modules/.pnpm/lock.yaml';
+  for (const artifacts of [
+    [npmArtifact('bitcoin-ops', '1.4.1', from), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: fork, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: other, integrity: '' })],
+    // whichever comes first
+    [npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: other, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: fork, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from)],
+  ]) {
+    const packages = npmPackages(artifacts);
+    assert.deepEqual([...packages.keys()].sort(), ['bitcoin-ops@1.4.1', `bitcoin-ops@1.4.1@${fork}`, `bitcoin-ops@1.4.1@${other}`]);
+    assert.equal(packages.get('bitcoin-ops@1.4.1').resolved, '', 'the registry package is not hidden behind a fork');
+    const { added } = compareNpm(packages, []);
+    const { queries, skipped } = buildQueries([{ ecosystem: 'npm', entries: added }]);
+    assert.deepEqual(queries.map(q => `${q.name}@${q.version}`), ['bitcoin-ops@1.4.1']);
+    assert.deepEqual(skipped, { 'git-or-path': 2 });
+  }
+  // the same fork in two files is one package; a registry tarball URL (yarn 1) is the registry package
+  const merged = npmPackages([
+    npmArtifact('x', '1.0.0', 'a/pnpm-lock.yaml', { resolved: fork }), npmArtifact('x', '1.0.0', 'b/pnpm-lock.yaml', { resolved: fork }),
+    npmArtifact('y', '1.0.0', 'yarn.lock', { resolved: 'https://registry.yarnpkg.com/y/-/y-1.0.0.tgz#abc' }), npmArtifact('y', '1.0.0', 'bun.lock'),
+  ]);
+  assert.deepEqual([...merged.keys()], [`x@1.0.0@${fork}`, 'y@1.0.0']);
+  assert.deepEqual(merged.get(`x@1.0.0@${fork}`).from, ['a/pnpm-lock.yaml', 'b/pnpm-lock.yaml']);
+});
+
 test('compareNpm: packages only the build lists become rows, listed ones are not doubled, both differences, and lists read from a lockfile are named', () => {
   const rows = [{ ecosystem: 'npm', lockfiles: ['package-lock.json'], resolutionNotes: [], entries: [
     npmRow('is-odd', '3.0.1'), npmRow('ms', '2.1.3', { dev: true, scope: 'build' }), npmRow('left-pad', '^1.0.0', { tier: 'floating' }),

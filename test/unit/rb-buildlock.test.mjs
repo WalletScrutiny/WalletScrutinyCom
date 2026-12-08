@@ -372,6 +372,21 @@ test('same as committed: false when the build changed the lockfile, null when th
   assert.ok(untracked.npm.every(a => a.from === 'gui/yarn.lock'));
 });
 
+test('pnpm: a fork from GitHub with the name and version of a registry package keeps its own row', () => {
+  // Verus Mobile, pnpm 11.5.2: bitcoin-ops 1.4.1 from the registry and from VerusCoin's fork; verus-zkedid-utils 1.0.0 from two forks
+  const gh = (repo, commit) => `https://codeload.github.com/${repo}/tar.gz/${commit}`;
+  const forks = [['bitcoin-ops', gh('VerusCoin/bitcoin-ops', 'a5f8f56e658301bc39881d41740b3a0010530efd'), '1.4.1'],
+    ['verus-zkedid-utils', gh('VerusCoin/verus-zkedid-utils', '70d7f5ed6b4787da14b06de5d2d669d714d1860b'), '1.0.0'],
+    ['verus-zkedid-utils', gh('michaeltout/verus-zkedid-utils', 'f9a97d448a0b460794132bea9789e278a0084a62'), '1.0.0']];
+  const entries = '  bitcoin-ops@1.4.1:\n    resolution: {integrity: sha512-registry}\n\n' +
+    forks.map(([name, url, version]) => `  ${name}@${url}:\n    resolution: {gitHosted: true, tarball: ${url}}\n    version: ${version}\n\n`).join('');
+  const text = fixture('pnpm/pnpm-lock.yaml').replace('\npackages:\n\n', `\npackages:\n\n${entries}`);
+  // the same entry twice in one file is still one row
+  const { npm } = jsCheckout({ 'pnpm-lock.yaml': text.replace('\nsnapshots:', `\n${entries.split('\n\n')[1]}\n\nsnapshots:`) });
+  const rows = npm.filter(a => /^(bitcoin-ops|verus-zkedid-utils)$/.test(a.name)).map(a => `${a.name}@${a.version} ${a.resolved}`).sort();
+  assert.deepEqual(rows, ['bitcoin-ops@1.4.1 ', ...forks.map(([name, url, version]) => `${name}@${version} ${url}`)].sort());
+});
+
 test('lockfiles inside node_modules are the packages\' own, not the build\'s', () => {
   const { lock, npm } = jsCheckout({}, {
     'node_modules/.package-lock.json': fixture('npm/installed.package-lock.json'),

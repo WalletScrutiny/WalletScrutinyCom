@@ -145,15 +145,21 @@ export function gradleModules(artifacts) {
 
 /**
  * name@version -> the JavaScript package, from the npm entries, with the
- * files of the checkout it was read from (`from`).
+ * files of the checkout it was read from (`from`). A package from git or a
+ * URL is not the registry package of the same name and version (a fork may
+ * claim both): it is kept beside it, under name@version@source, and stays
+ * one the vulnerability check cannot look up.
  */
 export function npmPackages(artifacts) {
   const packages = new Map();
   for (const a of artifacts) {
     if (a.ecosystem !== 'npm' || typeof a.name !== 'string' || !a.name || !a.version) continue;
-    const key = `${a.name}@${a.version}`;
+    const resolved = typeof a.resolved === 'string' ? a.resolved : '';
+    const version = String(a.version);
+    const elsewhere = uncheckableReason({ ecosystem: 'npm', name: a.name, version, resolved: patchBase(resolved, version) }) === 'git-or-path';
+    const key = elsewhere ? `${a.name}@${version}@${resolved}` : `${a.name}@${version}`;
     if (!packages.has(key)) {
-      packages.set(key, { name: a.name, version: String(a.version), resolved: typeof a.resolved === 'string' ? a.resolved : '', integrity: typeof a.integrity === 'string' ? a.integrity : '', from: [] });
+      packages.set(key, { name: a.name, version, resolved, integrity: typeof a.integrity === 'string' ? a.integrity : '', from: [] });
     }
     const p = packages.get(key);
     if (typeof a.from === 'string' && !p.from.includes(a.from)) p.from.push(a.from);
