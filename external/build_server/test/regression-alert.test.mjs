@@ -139,7 +139,7 @@ describe('alertIfRegression', () => {
     assert.equal(calls, 1);
   });
 
-  test('a desktop app with several file types alerts once per version, from the configured list', async () => {
+  test('a desktop app with several file types alerts once per version', async () => {
     // ABS builds every file type of a desktop release from one base
     // verification, and publishes one verdict per type.
     const db = new Database(':memory:');
@@ -156,6 +156,12 @@ describe('alertIfRegression', () => {
       [{ appId: 'bitcoin.safe', version: 'v2.4.1', platform: 'linux', verdict: 'ftbfs', baseVersion: '2.4.0' }]);
     await alertIfRegression(db, { ...desktop, version: 'v2.4.2', platform: 'windows', verdict: 'ftbfs' }, { enabled: true, deliver });
     assert.equal(calls, 2);
+  });
+
+  test('the configured list alerts every app', async () => {
+    const db = new Database(':memory:');
+    await alertIfRegression(db, { ...input, appId: 'org.never.listed' }, { enabled: true, deliver: async () => 1 });
+    assert.equal(pendingCount(db), 1);
   });
 
   test('a not_reproducible base alerts on ftbfs only, for any app by default (Swiss Bitcoin Pay 3.0.1)', async () => {
