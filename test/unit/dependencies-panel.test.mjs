@@ -1047,5 +1047,12 @@ describe('build-lock notices: JavaScript packages (issue 1045)', () => {
     assert.match(t, /The build downloaded 40 Gradle modules/);
     assert.match(t, /lists 4 JavaScript packages/);
     assert.doesNotMatch(t, /not a record of what was installed/);
+    assert.doesNotMatch(t, /Lockfile changed/);
+  });
+
+  test('a lockfile the build changed is named', () => {
+    const app = withNpm(0, { packages: 4, builtNotResolved: none, resolvedNotBuilt: none, fromLockfile: [] });
+    app.releases[0].buildLock.files[0].changedLockfiles = ['yarn.lock'];
+    assert.match(text(app), /Lockfile changed: the build changed yarn\.lock from what the release commits, so it may have installed other versions than the release lists\./);
   });
 });

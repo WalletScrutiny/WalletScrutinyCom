@@ -359,7 +359,9 @@ files.nostr.info under its sha256.
   row has at that version become rows for the known-vulnerability check, and
   the page names both differences. When a list was read from `yarn.lock`,
   `bun.lock` or `pnpm-lock.yaml`, the page says it may name more than was
-  installed. Files from before 0.4.0 have no `npm` entries.
+  installed, and when `jsLockfiles` says the build changed a lockfile
+  (`sameAsCommitted: false`), the page names it. Files from before 0.4.0
+  have no `npm` entries.
 - Each platform is checked on its own. The rows' lockfile names the
   verification's platform (`build-lock.json (android)`), so they count on that
   platform's page only, never on another product built from the same

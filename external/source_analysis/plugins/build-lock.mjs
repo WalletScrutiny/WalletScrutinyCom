@@ -110,6 +110,10 @@ export function parseBuildLock(text) {
     commit: doc.schema >= 2 ? str(doc.commit) : null,
     generatedAt: str(doc.generatedAt),
     artifacts: doc.artifacts.filter(a => a && typeof a === 'object'),
+    // the release's JavaScript lockfiles and whether the build left them as committed (0.4.0 and later)
+    jsLockfiles: (Array.isArray(doc.jsLockfiles) ? doc.jsLockfiles : [])
+      .filter(j => j && typeof j.path === 'string' && j.path)
+      .map(j => ({ path: j.path, sameAsCommitted: typeof j.sameAsCommitted === 'boolean' ? j.sameAsCommitted : null })),
   };
 }
 
@@ -299,6 +303,7 @@ export function buildLockForReaders(stored) {
       verifier: f.verifier || 'listed', match: f.match || null, problem: f.problem || null, differ: f.differ || null,
       schema: f.schema ?? null, commit: f.commit || null, modules: f.modules ?? null,
       ...(f.npmPackages ? { npmPackages: f.npmPackages } : {}),
+      ...(f.changedLockfiles?.length ? { changedLockfiles: f.changedLockfiles } : {}),
     })),
     misnamed: (stored.misnamed || []).map(m => ({ name: m.name, platform: m.platform || null })),
     platforms: Object.fromEntries(Object.entries(stored.platforms || {}).map(([p, d]) => [p, {
@@ -370,6 +375,9 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
     entry.modules = own.size;
     const ownNpm = npmPackages(file.artifacts);
     if (ownNpm.size) entry.npmPackages = ownNpm.size;
+    // a lockfile the build rewrote: it installed other versions than the release commits
+    const changed = file.jsLockfiles.filter(j => j.sameAsCommitted === false).map(j => j.path);
+    if (changed.length) entry.changedLockfiles = changed;
     // a matched file's platform is its event's, so never null here
     if (!byPlatform.has(entry.platform)) byPlatform.set(entry.platform, new Map());
     const modules = byPlatform.get(entry.platform);
@@ -385,7 +393,8 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
       for (const f of p.from) if (!kept.from.includes(f)) kept.from.push(f);
       if (!kept.integrity) kept.integrity = p.integrity;
     }
-    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, ${ownNpm.size} JavaScript packages, commit ${file.commit || 'not recorded'}`);
+    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, ${ownNpm.size} JavaScript packages, commit ${file.commit || 'not recorded'}` +
+      (changed.length ? `; the build changed ${changed.join(', ')}` : ''));
   }
   for (const m of misnamed) console.log(`  misnamed output file "${m.name}": only "${BUILD_LOCK_LOCKFILE}" is read`);
 

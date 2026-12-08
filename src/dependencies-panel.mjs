@@ -1035,6 +1035,10 @@ function buildLockNotices(model) {
     } else if (f.match === 'not-tied') {
       items.push('A build-lock.json attached to this verification does not say which app, version and platform it was built for, so it is not tied to this build and its list was not used.');
     }
+    // jsLockfiles of ws-buildlock.sh 0.4.0: a lockfile the build left different from the committed one
+    if (!f.problem && f.match === 'ok' && f.changedLockfiles?.length) {
+      items.push(el('span', {}, el('b', {}, 'Lockfile changed: '), `the build changed ${f.changedLockfiles.join(', ')} from what the release commits, so it may have installed other versions than the release lists.`));
+    }
   }
   for (const name of b.misnamed) items.push(el('span', {}, el('b', {}, 'Misnamed: '), `"${name}" looks like the build's download list, but only a file named exactly build-lock.json is read.`));
   // a JavaScript build with no Gradle module says nothing about Gradle

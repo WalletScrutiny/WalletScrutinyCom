@@ -147,7 +147,7 @@ test('parseBuildLock reads the schema 2 fixture; schema 1 says nothing about its
   const file = parseBuildLock(FIXTURE.toString('utf8'));
   assert.deepEqual({ ...file, artifacts: file.artifacts.length }, {
     schema: 2, toolVersion: '0.3.0', appId: 'com.example.wallet', appVersion: '1.2.3', platform: 'android',
-    commit: '0123456789abcdef0123456789abcdef01234567', generatedAt: '2026-11-10T06:00:00Z', artifacts: 8,
+    commit: '0123456789abcdef0123456789abcdef01234567', generatedAt: '2026-11-10T06:00:00Z', artifacts: 8, jsLockfiles: [],
   });
   const v1 = parseBuildLock(JSON.stringify({ schema: 1, tool: 'ws-buildlock', version: '0.2.0', generatedAt: 'x', lockfiles: [], artifacts: [], appId: 'ignored' }));
   assert.equal(v1.appId, null, 'schema 1 has no such field, whatever the file carries');
@@ -448,9 +448,23 @@ test('checkBuildLocks: the build\'s JavaScript packages become rows OSV looks up
   assert.deepEqual(shown.platforms.android.npm.fromLockfile, ['yarn.lock']);
 });
 
+test('checkBuildLocks: a JavaScript lockfile the build changed is named for the page; one left as committed, or unknown, is not', async () => {
+  const jsLockfiles = [{ path: 'yarn.lock', sameAsCommitted: false }, { path: 'gui/bun.lock', sameAsCommitted: true }, { path: 'web/pnpm-lock.yaml', sameAsCommitted: null }];
+  const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', jsLockfiles,
+    artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock')] }));
+  const sha = sha256(file);
+  assert.deepEqual(parseBuildLock(file.toString()).jsLockfiles, jsLockfiles);
+  const result = await checkBuildLocks({ locks: [ref({ sha256: sha })], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [sha]: file }) });
+  assert.deepEqual(result.files[0].changedLockfiles, ['yarn.lock']);
+  assert.deepEqual(buildLockForReaders(result).files[0].changedLockfiles, ['yarn.lock']);
+  // a file before 0.4.0 has no jsLockfiles
+  assert.deepEqual(parseBuildLock(FIXTURE.toString()).jsLockfiles, []);
+});
+
 test('checkBuildLocks: a file without JavaScript packages keeps its old shape', async () => {
   const result = await checkBuildLocks({ locks: [ref()], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [FIXTURE_SHA]: FIXTURE }) });
   assert.equal('npm' in result.platforms.android, false);
   assert.equal('npmPackages' in result.files[0], false);
+  assert.equal('changedLockfiles' in buildLockForReaders(result).files[0], false);
   assert.equal('npm' in buildLockForReaders(result).platforms.android, false);
 });
