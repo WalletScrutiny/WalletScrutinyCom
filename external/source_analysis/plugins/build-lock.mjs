@@ -26,7 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
-import { uncheckableReason } from './osv.mjs';
+import { queryName, uncheckableReason } from './osv.mjs';
 import { COUNTED_TARGETS, buildLockLockfile, targetOfLockfileInRepository } from '../products.mjs';
 
 export const BLOSSOM_SERVER = 'https://files.nostr.info';
@@ -175,10 +175,15 @@ const LOCKFILE_LIST = /(^|\/)(yarn\.lock|bun\.lock|pnpm-lock\.yaml)$/;
 export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, inPlatform = () => true } = {}) {
   const rows = (pinning || []).filter(a => a.ecosystem === 'npm').flatMap(a => a.entries || [])
     .filter(e => e.ecosystem === 'npm' && inPlatform(e));
-  const listed = new Set(rows.map(e => `${e.name}@${e.version}`));
+  // The same package on both sides, whatever name it is installed under: the
+  // lockfile row of a yarn berry alias keeps the alias, the build's list names
+  // the package installed (queryName, as the vulnerability check asks OSV).
+  const id = (e) => `${queryName({ ...e, ecosystem: 'npm' })}@${e.version}`;
+  const listed = new Set(rows.map(id));
+  const built = new Set([...packages.values()].map(id));
   const added = [];
-  for (const [key, p] of packages) {
-    if (listed.has(key)) continue;
+  for (const p of packages.values()) {
+    if (listed.has(id(p))) continue;
     added.push({
       ecosystem: 'npm',
       lockfile,
@@ -194,7 +199,7 @@ export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, 
     });
   }
   const notBuilt = [...new Set(rows
-    .filter(e => uncheckableReason(e) === null && !packages.has(`${e.name}@${e.version}`))
+    .filter(e => uncheckableReason(e) === null && !built.has(id(e)))
     .map(e => `${e.name}@${e.version}`))].sort();
   const fromLockfile = [...new Set([...packages.values()].flatMap(p => p.from).filter(f => LOCKFILE_LIST.test(f)))].sort();
   return { added, builtNotResolved: added.map(r => `${r.name}@${r.version}`).sort(), resolvedNotBuilt: notBuilt, fromLockfile };
