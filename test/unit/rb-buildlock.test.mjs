@@ -327,6 +327,15 @@ test('pnpm: a YAML skipped list, and pnpm-lock.yaml when node_modules is gone', 
   assert.ok(gone.every(a => a.from === 'pnpm-lock.yaml'));
 });
 
+test('pnpm 7 and older: /name/version keys, peers after an underscore', () => {
+  const v5 = 'lockfileVersion: 5.4\n\nspecifiers:\n  is-odd: 3.0.1\n\ndependencies:\n  is-odd: 3.0.1\n\npackages:\n\n' +
+    '  /is-number/6.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n\n' +
+    '  /@babel/core/7.20.0_react@18.2.0:\n    resolution: {integrity: sha512-b}\n    dev: false\n';
+  const { npm } = jsCheckout({ 'pnpm-lock.yaml': v5 });
+  assert.deepEqual(ids(npm), ['@babel/core@7.20.0', 'is-number@6.0.0']);
+  assert.equal(npm.find(a => a.name === '@babel/core').integrity, 'sha512-b');
+});
+
 test('bun: rows from bun.lock, trailing commas and GitHub packages too', () => {
   const github = '    "native-base": ["native-base@github:hsjoberg/NativeBase#ad673eb", { "dependencies": { "x": "github:a/b#c" } }, "hsjoberg-NativeBase-ad673eb", "sha512-vN2c"],\n';
   const text = fixture('bun/bun.lock').replace('  "packages": {\n', `  "packages": {\n${github}\n`);

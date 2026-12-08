@@ -202,7 +202,8 @@ FILENAME == ARGV[1] { next }
 '
 # pnpm: .modules.yaml first (its "skipped" list, JSON or YAML), then a lockfile
 # (node_modules/.pnpm/lock.yaml, or pnpm-lock.yaml): "packages:" keys are
-# name@version, with a resolution: {integrity: ..., tarball: ...} line.
+# name@version (pnpm 7 and older: /name/version), with a resolution:
+# {integrity: ..., tarball: ...} line.
 AWK_PNPM='
 function flush() {
   if (key != "" && !(key in skipped)) {
@@ -225,7 +226,14 @@ FILENAME == ARGV[1] && inskip {
 FILENAME == ARGV[1] { next }
 /^packages:/ { inp = 1; next }
 /^[^ ]/ { flush(); inp = 0; next }
-inp && /^  [^ ].*:[ \t]*$/ { flush(); key = $0; sub(/^  /, "", key); sub(/:[ \t]*$/, "", key); gsub(Q, "", key); sub(/^\//, "", key); sub(/\(.*$/, "", key); next }
+inp && /^  [^ ].*:[ \t]*$/ {
+  flush(); key = $0; sub(/^  /, "", key); sub(/:[ \t]*$/, "", key); gsub(Q, "", key); sub(/^\//, "", key)
+  # pnpm 7 and older: name/version, peers after an underscore (/@babel/core/7.20.0_react@18.2.0)
+  if (match(key, /^(@[^\/@]+\/)?[^\/@]+\//) && substr(key, RLENGTH + 1) ~ /^[0-9]/) {
+    v = substr(key, RLENGTH + 1); sub(/_.*$/, "", v); key = substr(key, 1, RLENGTH - 1) "@" v
+  }
+  sub(/\(.*$/, "", key); next
+}
 inp && /^    resolution: / { integrity = field($0, "integrity"); tarball = field($0, "tarball"); repo = field($0, "repo"); commit = field($0, "commit") }
 END { flush() }
 '
