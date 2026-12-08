@@ -198,7 +198,9 @@ check (Leo, 2026-10-26), and for a project without lockfiles it is the only one.
   Plug'n'Play mode and for pnpm when `node_modules` is gone: the rows then
   come from `yarn.lock` or `pnpm-lock.yaml`. A script that deletes
   `node_modules` before `ws-buildlock.sh` runs gets those rows only.
-  Lockfiles inside `node_modules` are the packages' own and are skipped.
+  Lockfiles inside `node_modules` are the packages' own and are skipped,
+  and so are those inside `.pnpm-store`, pnpm's store when it lies in the
+  checkout.
 - **pub, cargo:** `pubspec.lock` and `Cargo.lock` as the build left them,
   copied under `lockfiles/`, and so are the files the npm rows come from.
 - **committed:** every compiled file the checkout carries in git (`.so`,

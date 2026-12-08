@@ -278,7 +278,10 @@ keep_lock() {
 
 # Lockfiles the build itself wrote or kept, copied under their checkout path.
 # Nothing inside node_modules but the package managers' own lists of what
-# they installed: packages ship lockfiles of their own.
+# they installed: packages ship lockfiles of their own. Nothing inside
+# .pnpm-store either: pnpm puts its store into the checkout when that is a
+# mount of its own, and keeps the packages it fetched from git there, with
+# their lockfiles.
 LOCKS=()
 JS_STATE=()
 if [ -n "$SRC" ]; then
@@ -315,7 +318,7 @@ if [ -n "$SRC" ]; then
         ;;
       *) keep_lock "$rel" ;;
     esac
-  done < <(cd "$SRC" && find . \( -name .git -o -name build -o -name Pods \) -prune \
+  done < <(cd "$SRC" && find . \( -name .git -o -name build -o -name Pods -o -name .pnpm-store \) -prune \
              -o -type d -name node_modules -prune -print \
              -o -type f \( -name pubspec.lock -o -name Cargo.lock -o -name yarn.lock -o -name pnpm-lock.yaml -o -name bun.lock \) -print \
            | sed 's|^\./||' | LC_ALL=C sort)
