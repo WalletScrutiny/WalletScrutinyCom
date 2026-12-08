@@ -192,6 +192,8 @@ FILENAME == ARGV[1] { next }
 !started { flush(); started = 1 }
 /^[^# \t_].*:[ \t]*$/ {
   l = $0; sub(/:[ \t]*$/, "", l); gsub(/"/, "", l)
+  # a package with peer dependencies is installed as name@virtual:<hash>#<its locator in yarn.lock>
+  sub(/@virtual:[^#]*#/, "@", l)
   split_spec(l)
   if (REST ~ /^(workspace|link|portal):/) next
   v = (l in ver) ? ver[l] : REST; sub(/^npm:/, "", v)
