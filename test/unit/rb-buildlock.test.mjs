@@ -387,6 +387,20 @@ test('pnpm: a fork from GitHub with the name and version of a registry package k
   assert.deepEqual(rows, ['bitcoin-ops@1.4.1 ', ...forks.map(([name, url, version]) => `${name}@${version} ${url}`)].sort());
 });
 
+test('lockfiles inside pnpm\'s store are those of fetched packages, not the build\'s', () => {
+  // pnpm 11.5.2 with the checkout as a mount of its own: the store is <checkout>/.pnpm-store, and a
+  // package from GitHub stays unpacked in its tmp folder, yarn.lock included (Verus Mobile: 5,405 rows)
+  const { lock, npm } = jsCheckout({ 'pnpm-lock.yaml': fixture('pnpm/pnpm-lock.yaml') }, {
+    'node_modules/.pnpm/lock.yaml': fixture('pnpm/installed.lock.yaml'),
+    'node_modules/.modules.yaml': fixture('pnpm/installed.modules.yaml'),
+    '.pnpm-store/v11/tmp/_tmp_1_303ee8c02dded36ae5bbaace46f5ee42/yarn.lock': fixture('yarn1/yarn.lock'),
+    '.pnpm-store/v11/tmp/_tmp_1_303ee8c02dded36ae5bbaace46f5ee42/example/Cargo.lock': '',
+  });
+  assert.deepEqual(lock.lockfiles, ['node_modules/.pnpm/lock.yaml', 'pnpm-lock.yaml']);
+  assert.deepEqual(lock.jsLockfiles, [{ path: 'pnpm-lock.yaml', sameAsCommitted: true }]);
+  assert.ok(npm.length > 0 && npm.every(a => a.from === 'node_modules/.pnpm/lock.yaml'));
+});
+
 test('lockfiles inside node_modules are the packages\' own, not the build\'s', () => {
   const { lock, npm } = jsCheckout({}, {
     'node_modules/.package-lock.json': fixture('npm/installed.package-lock.json'),
