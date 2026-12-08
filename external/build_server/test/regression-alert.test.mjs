@@ -139,6 +139,20 @@ describe('alertIfRegression', () => {
     assert.equal(calls, 1);
   });
 
+  test('a not_reproducible base alerts on ftbfs only, from the configured list (Swiss Bitcoin Pay 3.0.1)', async () => {
+    // Script v0.2.2 was verified not_reproducible on 2.7.2; ABS then published 3.0.1 ftbfs.
+    const db = new Database(':memory:');
+    let calls = 0;
+    const deliver = async () => { calls++; return 1; };
+    const sbp = { baseVerification: base('not_reproducible', '2.7.2'), appId: 'ch.swissbitcoinpay.checkout', platform: 'android', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
+    await alertIfRegression(db, { ...sbp, version: '2.7.6', verdict: 'not_reproducible' }, { enabled: true, deliver });
+    assert.equal(calls, 0);
+    await alertIfRegression(db, { ...sbp, version: '3.0.1', verdict: 'ftbfs' }, { enabled: true, deliver });
+    assert.equal(calls, 1);
+    assert.deepEqual(db.prepare('SELECT appId, version, verdict, baseVersion FROM regression_alerts').all(),
+      [{ appId: 'ch.swissbitcoinpay.checkout', version: '3.0.1', verdict: 'ftbfs', baseVersion: '2.7.2' }]);
+  });
+
   test('a delivery error is swallowed and retried next cycle', async () => {
     const db = new Database(':memory:');
     await alertIfRegression(db, input, { enabled: true, appIds: [], deliver: async () => { throw new Error('timeout'); } });

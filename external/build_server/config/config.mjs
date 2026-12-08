@@ -88,8 +88,9 @@ export const REGRESSION_ALERT_PROFILE = {
 // Apps whose regressions are alerted (empty = every app). One test app first
 // (Danny, Luis Miguel, 2026-11-17), the same one BitForBit is scoped to; Bitkey and
 // Unstoppable added (Danny, 2026-11-26); Bitkit, Tangem and Gem added with their
-// move to the build users (Danny, 2026-12-02).
-export const REGRESSION_ALERT_APP_IDS = ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'to.bitkit', 'com.tangem.wallet', 'com.gemwallet.android'];
+// move to the build users (Danny, 2026-12-02). Swiss Bitcoin Pay added: its 3.0.1
+// ftbfs after a not_reproducible base went unalerted for 3 days (Danny, 2026-12-08).
+export const REGRESSION_ALERT_APP_IDS = ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'to.bitkit', 'com.tangem.wallet', 'com.gemwallet.android', 'ch.swissbitcoinpay.checkout'];
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).
