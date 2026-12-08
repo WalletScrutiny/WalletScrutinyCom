@@ -26,7 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
-import { queryName, uncheckableReason } from './osv.mjs';
+import { berryResolution, queryName, uncheckableReason } from './osv.mjs';
 import { COUNTED_TARGETS, buildLockLockfile, targetOfLockfileInRepository } from '../products.mjs';
 
 export const BLOSSOM_SERVER = 'https://files.nostr.info';
@@ -164,6 +164,20 @@ export function npmPackages(artifacts) {
 // packages for other platforms and developer tools.
 const LOCKFILE_LIST = /(^|\/)(yarn\.lock|bun\.lock|pnpm-lock\.yaml)$/;
 
+// A yarn berry patch of a registry package
+// (`resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d`)
+// as the registry package it patches (`resolve@npm:1.22.8`), so the
+// vulnerability check looks it up: a patch rarely fixes an advisory, and OSV
+// cannot look up a patch. The same string for anything else.
+function patchBase(resolved, version) {
+  const b = berryResolution(resolved);
+  if (!b || !b.ref.startsWith('patch:')) return resolved;
+  let inner;
+  try { inner = decodeURIComponent(b.ref.slice('patch:'.length).split('#')[0]); } catch { return resolved; }
+  const base = berryResolution(inner);
+  return base && base.ref === `npm:${version}` ? inner : resolved;
+}
+
 /**
  * The npm rows one platform's build adds, and both differences with the npm
  * rows the checkout gave (pinning, before the build): packages the build
@@ -189,7 +203,7 @@ export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, 
       lockfile,
       name: p.name,
       version: p.version,
-      resolved: p.resolved,
+      resolved: patchBase(p.resolved, p.version),
       integrity: p.integrity,
       direct: null,
       dev: null,

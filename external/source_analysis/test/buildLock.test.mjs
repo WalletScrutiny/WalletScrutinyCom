@@ -409,6 +409,23 @@ test('compareNpm: an alias in the release\'s lockfile and the real name in the b
   assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
 });
 
+test('compareNpm: a yarn berry patch only the build lists is looked up as the registry package it patches', () => {
+  // Yarn 4.12.0 patches resolve and typescript on every install (optional!builtin<compat/...>)
+  const patched = 'resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d';
+  const own = 'left-pad@patch:left-pad@npm%3A1.3.0#./.yarn/patches/left-pad.patch::version=1.3.0&hash=1a2b3c';
+  const packages = npmPackages([
+    npmArtifact('resolve', '1.22.8', 'node_modules/.yarn-state.yml', { resolved: patched }),
+    npmArtifact('left-pad', '1.3.0', 'node_modules/.yarn-state.yml', { resolved: own }),
+    // a patch of a git package stays what it is
+    npmArtifact('x', '1.0.0', 'node_modules/.yarn-state.yml', { resolved: 'x@patch:x@https%3A//github.com/a/x.git%23commit=abc#./p.patch::version=1.0.0&hash=1' }),
+  ]);
+  const { added } = compareNpm(packages, []);
+  assert.deepEqual(added.map(e => e.resolved), ['resolve@npm:1.22.8', 'left-pad@npm:1.3.0', 'x@patch:x@https%3A//github.com/a/x.git%23commit=abc#./p.patch::version=1.0.0&hash=1']);
+  const { queries, skipped } = buildQueries([{ ecosystem: 'npm', entries: added }]);
+  assert.deepEqual(queries.map(q => `${q.name}@${q.version}`), ['resolve@1.22.8', 'left-pad@1.3.0']);
+  assert.deepEqual(skipped, { 'git-or-path': 1 });
+});
+
 test('checkBuildLocks: the build\'s JavaScript packages become rows OSV looks up, with their own counts for the page', async () => {
   const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', lockfiles: ['yarn.lock'], jsLockfiles: [{ path: 'yarn.lock', sameAsCommitted: true }],
     artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock'), npmArtifact('is-number', '6.0.0', 'yarn.lock')] }));
