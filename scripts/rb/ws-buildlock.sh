@@ -203,14 +203,16 @@ FILENAME == ARGV[1] { next }
 # pnpm: .modules.yaml first (its "skipped" list, JSON or YAML), then a lockfile
 # (node_modules/.pnpm/lock.yaml, or pnpm-lock.yaml): "packages:" keys are
 # name@version (pnpm 7 and older: /name/version), with a resolution:
-# {integrity: ..., tarball: ...} line.
+# {integrity: ..., tarball: ...} line. A package from git or a tarball URL has
+# the URL in its key and its real name and version on name: and version: lines.
 AWK_PNPM='
 function flush() {
   if (key != "" && !(key in skipped)) {
     if (tarball != "") res = tarball; else if (repo != "") res = "git+" repo "#" commit; else res = ""
-    split_spec(key); row(NAME, REST, res, integrity)
+    split_spec(key); if (pname != "") NAME = pname; if (pver != "") REST = pver
+    row(NAME, REST, res, integrity)
   }
-  key = ""; integrity = ""; tarball = ""; repo = ""; commit = ""
+  key = ""; integrity = ""; tarball = ""; repo = ""; commit = ""; pname = ""; pver = ""
 }
 function field(line, k,   v) {
   if (!match(line, k ": [^,}]*")) return ""
@@ -235,6 +237,8 @@ inp && /^  [^ ].*:[ \t]*$/ {
   sub(/\(.*$/, "", key); next
 }
 inp && /^    resolution: / { integrity = field($0, "integrity"); tarball = field($0, "tarball"); repo = field($0, "repo"); commit = field($0, "commit") }
+inp && /^    name: / { pname = value($0); gsub(Q, "", pname) }
+inp && /^    version: / { pver = value($0); gsub(Q, "", pver) }
 END { flush() }
 '
 # bun.lock: JSON with trailing commas, one package per line under "packages":

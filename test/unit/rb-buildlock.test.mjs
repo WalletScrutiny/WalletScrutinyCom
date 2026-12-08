@@ -330,10 +330,23 @@ test('pnpm: a YAML skipped list, and pnpm-lock.yaml when node_modules is gone', 
 test('pnpm 7 and older: /name/version keys, peers after an underscore', () => {
   const v5 = 'lockfileVersion: 5.4\n\nspecifiers:\n  is-odd: 3.0.1\n\ndependencies:\n  is-odd: 3.0.1\n\npackages:\n\n' +
     '  /is-number/6.0.0:\n    resolution: {integrity: sha512-a}\n    dev: false\n\n' +
-    '  /@babel/core/7.20.0_react@18.2.0:\n    resolution: {integrity: sha512-b}\n    dev: false\n';
+    '  /@babel/core/7.20.0_react@18.2.0:\n    resolution: {integrity: sha512-b}\n    dev: false\n\n' +
+    '  github.com/juliangruber/isarray/63ea4ca0a0d6b0574d6a470ebd26880c3026db4a:\n' +
+    '    resolution: {tarball: https://codeload.github.com/juliangruber/isarray/tar.gz/63ea4ca0a0d6b0574d6a470ebd26880c3026db4a}\n' +
+    '    name: isarray\n    version: 2.0.5\n    dev: false\n';
   const { npm } = jsCheckout({ 'pnpm-lock.yaml': v5 });
-  assert.deepEqual(ids(npm), ['@babel/core@7.20.0', 'is-number@6.0.0']);
+  assert.deepEqual(ids(npm), ['@babel/core@7.20.0', 'is-number@6.0.0', 'isarray@2.0.5']);
   assert.equal(npm.find(a => a.name === '@babel/core').integrity, 'sha512-b');
+});
+
+test('pnpm: a package from GitHub has its real version, not the URL of its key', () => {
+  // pnpm 10.33.0, `pnpm add github:juliangruber/isarray#v2.0.5`
+  const url = 'https://codeload.github.com/juliangruber/isarray/tar.gz/63ea4ca0a0d6b0574d6a470ebd26880c3026db4a';
+  const text = fixture('pnpm/pnpm-lock.yaml').replace('\npackages:\n\n', `\npackages:\n\n  isarray@${url}:\n    resolution: {tarball: ${url}}\n    version: 2.0.5\n\n`);
+  const { npm } = jsCheckout({ 'pnpm-lock.yaml': text });
+  assert.deepEqual(npm.find(a => a.name === 'isarray'), {
+    ecosystem: 'npm', name: 'isarray', version: '2.0.5', resolved: url, integrity: '', from: 'pnpm-lock.yaml',
+  });
 });
 
 test('bun: rows from bun.lock, trailing commas and GitHub packages too', () => {
