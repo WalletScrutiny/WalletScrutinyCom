@@ -106,9 +106,9 @@ test('schema 2: the flags and the checkout commit go into the file, and the uplo
   assert.equal(r.status, 0, r.stderr);
   const text = fs.readFileSync(path.join(out, 'build-lock.json'), 'utf8');
   const lock = JSON.parse(text);
-  assert.deepEqual(Object.keys(lock), ['schema', 'tool', 'version', 'appId', 'appVersion', 'platform', 'commit', 'generatedAt', 'lockfiles', 'artifacts']);
+  assert.deepEqual(Object.keys(lock), ['schema', 'tool', 'version', 'appId', 'appVersion', 'platform', 'commit', 'generatedAt', 'lockfiles', 'jsLockfiles', 'artifacts']);
   assert.equal(lock.schema, 2);
-  assert.equal(lock.version, '0.3.0');
+  assert.equal(lock.version, '0.4.0');
   assert.deepEqual([lock.appId, lock.appVersion, lock.platform, lock.commit], ['com.example.wallet', '1.2.3', 'android', head]);
   const sha = crypto.createHash('sha256').update(text).digest('hex');
   assert.ok(r.stdout.includes(`=== Upload this file with the verification ===
@@ -195,4 +195,151 @@ test('a --commit that differs from the HEAD of --src warns and is the one kept',
   const r2 = run(['--out', out, '--src', src, ...flags, '--commit', head]);
   assert.equal(readLock(out).commit, head);
   assert.doesNotMatch(r2.stdout, /differs from the HEAD/);
+});
+
+// Issue 1045: one npm row per JavaScript package, from the real output of each
+// package manager (test/unit/fixtures/rb-buildlock/README.md).
+const fixtures = path.join(here, 'fixtures/rb-buildlock');
+const fixture = (rel) => fs.readFileSync(path.join(fixtures, rel), 'utf8');
+
+// a committed checkout with these files, then `after` written over it as the build left it
+function jsCheckout(committed, after = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildlock-'));
+  const src = path.join(root, 'src');
+  write(src, { 'package.json': fixture('package.json'), ...committed });
+  const git = (...a) => spawnSync('git', ['-C', src, ...a], { encoding: 'utf8' });
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+  write(src, after);
+  const out = path.join(root, 'out');
+  const yamlFile = path.join(root, 'y.yaml');
+  const r = run(['--out', out, '--src', src, '--app-id', 'a', '--version', '1', '--platform', 'android', '--yaml', yamlFile]);
+  assert.equal(r.status, 0, r.stderr);
+  const lock = JSON.parse(fs.readFileSync(path.join(out, 'build-lock.json'), 'utf8'));
+  return { lock, out, stdout: r.stdout, yaml: fs.readFileSync(yamlFile, 'utf8'), npm: lock.artifacts.filter(a => a.ecosystem === 'npm') };
+}
+const ids = (rows) => rows.map(a => `${a.name}@${a.version}`).sort();
+
+test('npm: one row per installed package from node_modules/.package-lock.json, nested versions too', () => {
+  const { lock, npm, stdout, yaml } = jsCheckout({}, { 'node_modules/.package-lock.json': fixture('npm/installed.package-lock.json') });
+  // --omit=dev left ms out, and fsevents is macOS only: neither was installed
+  assert.deepEqual(ids(npm), ['@isaacs/string-locale-compare@1.1.0', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1']);
+  assert.deepEqual(npm.find(a => a.version === '6.0.0'), {
+    ecosystem: 'npm', name: 'is-number', version: '6.0.0',
+    resolved: 'https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz',
+    integrity: 'sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==',
+    from: 'node_modules/.package-lock.json',
+  });
+  assert.deepEqual(lock.lockfiles, ['node_modules/.package-lock.json']);
+  assert.deepEqual(lock.jsLockfiles, []);
+  assert.match(stdout, /JavaScript packages: 4/);
+  assert.match(yaml, /\n  npm_packages: 4\n/);
+});
+
+test('npm: an alias is recorded under the package it installs, a workspace link not at all', () => {
+  const tree = JSON.stringify({ name: 'w', lockfileVersion: 3, packages: {
+    'node_modules/fs': { name: '@favware/skip-dependency', version: '1.2.1', resolved: 'https://registry.npmjs.org/@favware/skip-dependency/-/skip-dependency-1.2.1.tgz', integrity: 'sha512-x' },
+    'node_modules/own': { resolved: 'packages/own', link: true },
+    'packages/own': { version: '0.0.1' },
+  } }, null, 2);
+  const { npm } = jsCheckout({}, { 'node_modules/.package-lock.json': tree });
+  assert.deepEqual(ids(npm), ['@favware/skip-dependency@1.2.1']);
+});
+
+test('Yarn 1: rows from yarn.lock, which lists more than was installed', () => {
+  const { lock, npm } = jsCheckout({ 'yarn.lock': fixture('yarn1/yarn.lock') });
+  // ms (dev) and fsevents (macOS) were not installed, but yarn.lock names them
+  assert.deepEqual(ids(npm), ['@isaacs/string-locale-compare@1.1.0', 'fsevents@2.3.3', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1', 'ms@2.1.3']);
+  assert.deepEqual(npm.find(a => a.name === 'is-odd'), {
+    ecosystem: 'npm', name: 'is-odd', version: '3.0.1',
+    resolved: 'https://registry.yarnpkg.com/is-odd/-/is-odd-3.0.1.tgz#65101baf3727d728b66fa62f50cda7f2d3989601',
+    integrity: 'sha512-CQpnWPrDwmP1+SMHXZhtLtJv90yiyVfluGsX5iNCVkrhQtU3TQHsUWPG9wkdk9Lgd5yNpAg9jQEo90CBaXgWMA==',
+    from: 'yarn.lock',
+  });
+  assert.deepEqual(lock.jsLockfiles, [{ path: 'yarn.lock', sameAsCommitted: true }]);
+});
+
+test('Yarn 2+: rows from node_modules/.yarn-state.yml, checksums from yarn.lock', () => {
+  const { lock, npm } = jsCheckout({ 'yarn.lock': fixture('yarn4/yarn.lock') },
+    { 'node_modules/.yarn-state.yml': fixture('yarn4/installed.yarn-state.yml') });
+  // not fsevents and its node-gyp tree, which yarn.lock lists; not the workspace itself
+  assert.deepEqual(ids(npm), ['@isaacs/string-locale-compare@1.1.0', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1', 'ms@2.1.3']);
+  assert.deepEqual(npm.find(a => a.version === '6.0.0'), {
+    ecosystem: 'npm', name: 'is-number', version: '6.0.0', resolved: 'is-number@npm:6.0.0',
+    integrity: '10c0/5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008',
+    from: 'node_modules/.yarn-state.yml',
+  });
+  assert.deepEqual(lock.lockfiles, ['node_modules/.yarn-state.yml', 'yarn.lock']);
+});
+
+test('Yarn 2+ without node_modules (Plug\'n\'Play): rows from yarn.lock, without workspaces', () => {
+  const { npm } = jsCheckout({ 'yarn.lock': fixture('yarn4/yarn.lock') });
+  assert.ok(npm.length > 20);
+  assert.ok(npm.every(a => a.from === 'yarn.lock'));
+  assert.ok(ids(npm).includes('node-gyp@13.1.0'));
+  assert.ok(!npm.some(a => a.name === 'fixture'));
+});
+
+test('pnpm: rows from node_modules/.pnpm/lock.yaml, less what .modules.yaml skipped', () => {
+  const { lock, npm } = jsCheckout({ 'pnpm-lock.yaml': fixture('pnpm/pnpm-lock.yaml') }, {
+    'node_modules/.pnpm/lock.yaml': fixture('pnpm/installed.lock.yaml'),
+    'node_modules/.modules.yaml': fixture('pnpm/installed.modules.yaml'),
+  });
+  // --prod dropped ms from the list; fsevents is in it but skipped on Linux
+  assert.deepEqual(ids(npm), ['@isaacs/string-locale-compare@1.1.0', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1']);
+  assert.deepEqual(npm.find(a => a.name === '@isaacs/string-locale-compare'), {
+    ecosystem: 'npm', name: '@isaacs/string-locale-compare', version: '1.1.0', resolved: '',
+    integrity: 'sha512-SQ7Kzhh9+D+ZW9MA0zkYv3VXhIDNx+LzM6EJ+/65I3QY+enU6Itte7E5XX7EWrqLW2FN4n06GWzBnPoC3th2aQ==',
+    from: 'node_modules/.pnpm/lock.yaml',
+  });
+  assert.deepEqual(lock.lockfiles, ['node_modules/.pnpm/lock.yaml', 'pnpm-lock.yaml']);
+  assert.deepEqual(lock.jsLockfiles, [{ path: 'pnpm-lock.yaml', sameAsCommitted: true }]);
+});
+
+test('pnpm: a YAML skipped list, and pnpm-lock.yaml when node_modules is gone', () => {
+  const yamlSkipped = 'layoutVersion: 5\nskipped:\n  - fsevents@2.3.3\nstoreDir: /tmp/s\n';
+  const { npm } = jsCheckout({ 'pnpm-lock.yaml': fixture('pnpm/pnpm-lock.yaml') }, {
+    'node_modules/.pnpm/lock.yaml': fixture('pnpm/pnpm-lock.yaml'),
+    'node_modules/.modules.yaml': yamlSkipped,
+  });
+  assert.ok(!ids(npm).includes('fsevents@2.3.3'));
+  assert.ok(ids(npm).includes('ms@2.1.3'));
+  const gone = jsCheckout({ 'pnpm-lock.yaml': fixture('pnpm/pnpm-lock.yaml') }).npm;
+  assert.deepEqual(ids(gone), ['@isaacs/string-locale-compare@1.1.0', 'fsevents@2.3.3', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1', 'ms@2.1.3']);
+  assert.ok(gone.every(a => a.from === 'pnpm-lock.yaml'));
+});
+
+test('bun: rows from bun.lock, trailing commas and GitHub packages too', () => {
+  const github = '    "native-base": ["native-base@github:hsjoberg/NativeBase#ad673eb", { "dependencies": { "x": "github:a/b#c" } }, "hsjoberg-NativeBase-ad673eb", "sha512-vN2c"],\n';
+  const text = fixture('bun/bun.lock').replace('  "packages": {\n', `  "packages": {\n${github}\n`);
+  const { lock, npm } = jsCheckout({ 'app/bun.lock': text });
+  assert.deepEqual(ids(npm), ['@isaacs/string-locale-compare@1.1.0', 'fsevents@2.3.3', 'is-number@6.0.0', 'is-number@7.0.0', 'is-odd@3.0.1', 'ms@2.1.3',
+    'native-base@github:hsjoberg/NativeBase#ad673eb']);
+  assert.deepEqual(npm.find(a => a.name === 'native-base'), {
+    ecosystem: 'npm', name: 'native-base', version: 'github:hsjoberg/NativeBase#ad673eb', resolved: 'github:hsjoberg/NativeBase#ad673eb',
+    integrity: 'sha512-vN2c', from: 'app/bun.lock',
+  });
+  assert.equal(npm.find(a => a.name === 'ms').resolved, '');
+  assert.deepEqual(lock.jsLockfiles, [{ path: 'app/bun.lock', sameAsCommitted: true }]);
+});
+
+test('same as committed: false when the build changed the lockfile, null when the checkout does not commit it', () => {
+  const lock = fixture('yarn1/yarn.lock');
+  const changed = jsCheckout({ 'yarn.lock': lock }, { 'yarn.lock': lock.replace(/\nms@2\.1\.3:[\s\S]*$/, '\n') }).lock;
+  assert.deepEqual(changed.jsLockfiles, [{ path: 'yarn.lock', sameAsCommitted: false }]);
+  const untracked = jsCheckout({}, { 'gui/yarn.lock': lock });
+  assert.deepEqual(untracked.lock.jsLockfiles, [{ path: 'gui/yarn.lock', sameAsCommitted: null }]);
+  assert.ok(untracked.npm.every(a => a.from === 'gui/yarn.lock'));
+});
+
+test('lockfiles inside node_modules are the packages\' own, not the build\'s', () => {
+  const { lock, npm } = jsCheckout({}, {
+    'node_modules/.package-lock.json': fixture('npm/installed.package-lock.json'),
+    'node_modules/react-native-quick-crypto/Cargo.lock': '',
+    'node_modules/some-dep/yarn.lock': fixture('yarn1/yarn.lock'),
+    'node_modules/some-dep/node_modules/.package-lock.json': '{}',
+  });
+  assert.deepEqual(lock.lockfiles, ['node_modules/.package-lock.json']);
+  assert.ok(npm.every(a => a.from === 'node_modules/.package-lock.json'));
 });

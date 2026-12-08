@@ -12,7 +12,7 @@ import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { buildLockRefs, reproducibleVersions } from '../reproducible.mjs';
 import { initDatabase, saveReproducibleVersions, getReproducibleVersions, getBuildLockRefs, saveVerifiedRef, recordAnalysis, getAnalyses } from '../ddbbUtils.mjs';
-import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
+import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, npmPackages, compareNpm, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
 import { buildQueries } from '../plugins/osv.mjs';
 import { summarizeResults } from '../appAnalysis.mjs';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
@@ -353,4 +353,68 @@ test('the export gives the wallet page each file\'s outcome, the misnamed names 
   assert.deepEqual(shown.misnamed, [{ name: 'build-lock (1).json', platform: 'android' }]);
   assert.deepEqual(shown.platforms.android.builtNotResolved, { count: 25, names: names.slice(0, 20) });
   assert.equal(buildLockForReaders(null), null);
+});
+
+// Issue 1045: the build's JavaScript packages (ws-buildlock.sh 0.4.0 npm entries)
+const npmRow = (name, version, extra = {}) => ({ ecosystem: 'npm', lockfile: 'yarn.lock', name, version, resolved: '', integrity: 'sha512-x', direct: true, dev: false, scope: 'app', dependants: null, tier: 'hash-pinned', ...extra });
+const npmArtifact = (name, version, from, extra = {}) => ({ ecosystem: 'npm', name, version, resolved: '', integrity: `sha512-${name}`, from, ...extra });
+
+test('npmPackages: one package per name and version, with every file it was read from', () => {
+  const packages = npmPackages([
+    npmArtifact('is-odd', '3.0.1', 'yarn.lock'),
+    npmArtifact('is-odd', '3.0.1', 'gui/yarn.lock'),
+    npmArtifact('is-number', '6.0.0', 'yarn.lock'),
+    { ecosystem: 'gradle', name: 'g:a', version: '1' },
+    { ecosystem: 'npm', name: 'no-version' },
+  ]);
+  assert.deepEqual([...packages.keys()], ['is-odd@3.0.1', 'is-number@6.0.0']);
+  assert.deepEqual(packages.get('is-odd@3.0.1').from, ['yarn.lock', 'gui/yarn.lock']);
+});
+
+test('compareNpm: packages only the build lists become rows, listed ones are not doubled, both differences, and lists read from a lockfile are named', () => {
+  const rows = [{ ecosystem: 'npm', lockfiles: ['package-lock.json'], resolutionNotes: [], entries: [
+    npmRow('is-odd', '3.0.1'), npmRow('ms', '2.1.3', { dev: true, scope: 'build' }), npmRow('left-pad', '^1.0.0', { tier: 'floating' }),
+  ] }];
+  const packages = npmPackages([
+    npmArtifact('is-odd', '3.0.1', 'node_modules/.package-lock.json'),
+    npmArtifact('is-number', '6.0.0', 'node_modules/.package-lock.json'),
+    npmArtifact('native-base', 'github:hsjoberg/NativeBase#ad673eb', 'gui/bun.lock', { resolved: 'github:hsjoberg/NativeBase#ad673eb', integrity: '' }),
+  ]);
+  const diff = compareNpm(packages, rows, { lockfile: 'build-lock.json (android)' });
+  assert.deepEqual(diff.builtNotResolved, ['is-number@6.0.0', 'native-base@github:hsjoberg/NativeBase#ad673eb']);
+  // the floating range is no exact version to miss
+  assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
+  assert.deepEqual(diff.fromLockfile, ['gui/bun.lock']);
+  assert.deepEqual(diff.added[0], { ecosystem: 'npm', lockfile: 'build-lock.json (android)', name: 'is-number', version: '6.0.0', resolved: '',
+    integrity: 'sha512-is-number', direct: null, dev: null, scope: null, dependants: null, tier: 'hash-pinned' });
+  assert.equal(diff.added[1].tier, 'version-pinned');
+});
+
+test('checkBuildLocks: the build\'s JavaScript packages become rows OSV looks up, with their own counts for the page', async () => {
+  const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', lockfiles: ['yarn.lock'], jsLockfiles: [{ path: 'yarn.lock', sameAsCommitted: true }],
+    artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock'), npmArtifact('is-number', '6.0.0', 'yarn.lock')] }));
+  const sha = sha256(file);
+  const rows = [...pinning(), { ecosystem: 'npm', lockfiles: ['yarn.lock'], resolutionNotes: [], entries: [npmRow('is-odd', '3.0.1'), npmRow('ms', '2.1.3')] }];
+  const result = await checkBuildLocks({ locks: [ref({ sha256: sha })], misnamed: [] }, rows, { dir: tmpDir(), fetchImpl: blossom({ [sha]: file }) });
+  const added = rows.find(a => a.ecosystem === 'npm' && a.lockfiles[0] === 'build-lock.json (android)');
+  assert.deepEqual(added.entries.map(e => `${e.name}@${e.version}`), ['is-number@6.0.0']);
+  const { queries } = buildQueries(rows);
+  assert.ok(queries.some(q => q.ecosystem === 'npm' && q.name === 'is-number' && q.version === '6.0.0'));
+  assert.equal(queries.filter(q => q.name === 'is-odd').length, 1);
+  assert.equal(result.files[0].npmPackages, 2);
+  assert.equal(result.files[0].modules, 4);
+  assert.deepEqual(result.platforms.android.npm, { packages: 2,
+    builtNotResolved: { count: 1, names: ['is-number@6.0.0'] },
+    resolvedNotBuilt: { count: 1, names: ['ms@2.1.3'] },
+    fromLockfile: ['yarn.lock'] });
+  const shown = buildLockForReaders(result);
+  assert.equal(shown.files[0].npmPackages, 2);
+  assert.deepEqual(shown.platforms.android.npm.fromLockfile, ['yarn.lock']);
+});
+
+test('checkBuildLocks: a file without JavaScript packages keeps its old shape', async () => {
+  const result = await checkBuildLocks({ locks: [ref()], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [FIXTURE_SHA]: FIXTURE }) });
+  assert.equal('npm' in result.platforms.android, false);
+  assert.equal('npmPackages' in result.files[0], false);
+  assert.equal('npm' in buildLockForReaders(result).platforms.android, false);
 });

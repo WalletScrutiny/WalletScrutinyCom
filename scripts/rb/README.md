@@ -180,8 +180,27 @@ check (Leo, 2026-10-26), and for a project without lockfiles it is the only one.
 - **gradle:** every artifact in the module cache
   (`caches/modules-2/files-2.1/<group>/<artifact>/<version>/<sha1>/<file>`),
   with its sha256. The directory name is the file's sha1, as Gradle stores it.
-- **npm, pub, cargo:** `node_modules/.package-lock.json`, `pubspec.lock` and
-  `Cargo.lock` as the build left them, copied under `lockfiles/`.
+- **npm** (0.4.0 and later, issue 1045): one row per JavaScript package,
+  with name, version, what it was resolved from, its integrity hash, and
+  `from`, the file of the checkout the row was read from:
+
+  | Tool | Rows from |
+  |---|---|
+  | npm | `node_modules/.package-lock.json`, what npm installed |
+  | Yarn 2 or newer | `node_modules/.yarn-state.yml`, what yarn installed; hashes from `yarn.lock` |
+  | pnpm | `node_modules/.pnpm/lock.yaml`, without what `node_modules/.modules.yaml` lists as `skipped` |
+  | Yarn 1 | `yarn.lock` as the build left it |
+  | bun | `bun.lock` as the build left it |
+
+  Yarn 1 and bun keep no record of what they installed, so their rows come
+  from the lockfile. Such a list can name more than was installed: packages
+  for other platforms and developer tools. The same goes for Yarn 2+ in
+  Plug'n'Play mode and for pnpm when `node_modules` is gone: the rows then
+  come from `yarn.lock` or `pnpm-lock.yaml`. A script that deletes
+  `node_modules` before `ws-buildlock.sh` runs gets those rows only.
+  Lockfiles inside `node_modules` are the packages' own and are skipped.
+- **pub, cargo:** `pubspec.lock` and `Cargo.lock` as the build left them,
+  copied under `lockfiles/`, and so are the files the npm rows come from.
 - **committed:** every compiled file the checkout carries in git (`.so`,
   `.a`, `.jar`, `.aar`, `.dll`, ...), with its sha256. No lockfile lists
   those, and leaving something out of a lockfile must not hide it (Leo,
@@ -256,7 +275,7 @@ messages:
 
 Like ws-depcheck, it never changes the verdict and exits 0. With `--yaml` it
 appends a `build_lock:` block (status `ok` or `empty`, the artifact count, the
-lockfiles, and the sha256 of `build-lock.json`). The ABS publishes the file
+lockfiles, the JavaScript package count, and the sha256 of `build-lock.json`). The ABS publishes the file
 with its verification when the script writes it to `build-lock/build-lock.json`
 under the workspace, as above. Not covered: CocoaPods and SwiftPM builds, and
 anything a build downloads outside Gradle, npm, pub or cargo.
@@ -270,15 +289,17 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 {
   "schema": 2,
   "tool": "ws-buildlock",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "appId": "com.example.wallet",
   "appVersion": "1.2.3",
   "platform": "android",
   "commit": "0123456789abcdef0123456789abcdef01234567",
   "generatedAt": "2026-11-10T06:00:00Z",
-  "lockfiles": ["app/node_modules/.package-lock.json"],
+  "lockfiles": ["app/yarn.lock"],
+  "jsLockfiles": [{"path": "app/yarn.lock", "sameAsCommitted": true}],
   "artifacts": [
     {"ecosystem": "gradle", "name": "androidx.core:core", "version": "1.13.1", "file": "core-1.13.1.aar", "sha1": "<40 hex>", "sha256": "<64 hex>"},
+    {"ecosystem": "npm", "name": "is-odd", "version": "3.0.1", "resolved": "https://registry.yarnpkg.com/is-odd/-/is-odd-3.0.1.tgz#<sha1>", "integrity": "sha512-<base64>", "from": "app/yarn.lock"},
     {"ecosystem": "committed", "name": "gradle/wrapper/gradle-wrapper.jar", "sha256": "<64 hex>"}
   ]
 }
@@ -295,7 +316,8 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 | `commit` | the full commit hash of the checkout that was built (`git rev-parse HEAD`), or `null` when `--src` is not a git checkout |
 | `generatedAt` | when the file was written, UTC |
 | `lockfiles` | paths, relative to the checkout, of the lockfiles copied under `lockfiles/` next to the file. Only their names are in the file. |
-| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
+| `jsLockfiles` | 0.4.0 and later: per `yarn.lock`, `pnpm-lock.yaml` and `bun.lock`, its `path` and `sameAsCommitted`: `true` when the build left it as the checkout commits it, `false` when the build changed it, `null` when git does not know it (not committed, or no git checkout) |
+| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then one per JavaScript package (`ecosystem` `npm`: `name`, `version`, `resolved` as the file says it (a URL, a yarn berry locator, a git reference, or empty when the file names none, as pnpm and bun do for the npm registry), `integrity` (yarn berry: its checksum) and `from`), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
 
 `appId`, `appVersion` and `platform` are `null` when the script did not pass
 them; `ws-buildlock.sh` warns then, and the file cannot be tied to a build,
@@ -332,6 +354,12 @@ files.nostr.info under its sha256.
   Gradle's own resolution: modules the build downloaded that the resolution
   does not list, and resolved modules the build never downloaded. `commit` is
   shown, not matched: the event has no commit.
+- The `npm` entries do the same with the release's own JavaScript lockfiles
+  (test 7, read before the build): packages the build lists that no lockfile
+  row has at that version become rows for the known-vulnerability check, and
+  the page names both differences. When a list was read from `yarn.lock`,
+  `bun.lock` or `pnpm-lock.yaml`, the page says it may name more than was
+  installed. Files from before 0.4.0 have no `npm` entries.
 - Each platform is checked on its own. The rows' lockfile names the
   verification's platform (`build-lock.json (android)`), so they count on that
   platform's page only, never on another product built from the same
