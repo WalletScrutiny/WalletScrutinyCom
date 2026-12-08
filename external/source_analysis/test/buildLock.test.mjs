@@ -390,6 +390,25 @@ test('compareNpm: packages only the build lists become rows, listed ones are not
   assert.equal(diff.added[1].tier, 'version-pinned');
 });
 
+test('compareNpm: an alias in the release\'s lockfile and the real name in the build\'s list are the same package', () => {
+  // yarn berry: "react-loadable@npm:@docusaurus/react-loadable@6.0.0"; the lockfile row keeps the alias,
+  // ws-buildlock.sh names the package installed. Yarn 1 keeps the alias on both sides.
+  const berry = '@docusaurus/react-loadable@npm:6.0.0';
+  const tarball = 'https://registry.yarnpkg.com/@bitgo-forks/io-ts/-/io-ts-2.1.4.tgz#a7431bb5473c5d5f9a94de8f8b058e189a298423';
+  const rows = [{ ecosystem: 'npm', lockfiles: ['yarn.lock'], resolutionNotes: [], entries: [
+    npmRow('react-loadable', '6.0.0', { resolved: berry }), npmRow('io-ts', '2.1.4', { resolved: tarball }), npmRow('ms', '2.1.3', { resolved: 'ms@npm:2.1.3' }),
+  ] }];
+  const packages = npmPackages([
+    npmArtifact('@docusaurus/react-loadable', '6.0.0', 'node_modules/.yarn-state.yml', { resolved: berry }),
+    npmArtifact('io-ts', '2.1.4', 'gui/yarn.lock', { resolved: tarball }),
+    npmArtifact('is-number', '6.0.0', 'node_modules/.yarn-state.yml', { resolved: 'is-number@npm:6.0.0' }),
+  ]);
+  const diff = compareNpm(packages, rows);
+  // each difference under the name its own side gives it
+  assert.deepEqual(diff.builtNotResolved, ['is-number@6.0.0']);
+  assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
+});
+
 test('checkBuildLocks: the build\'s JavaScript packages become rows OSV looks up, with their own counts for the page', async () => {
   const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', lockfiles: ['yarn.lock'], jsLockfiles: [{ path: 'yarn.lock', sameAsCommitted: true }],
     artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock'), npmArtifact('is-number', '6.0.0', 'yarn.lock')] }));
