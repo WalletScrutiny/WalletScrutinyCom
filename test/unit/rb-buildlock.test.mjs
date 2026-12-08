@@ -273,6 +273,23 @@ test('Yarn 2+: rows from node_modules/.yarn-state.yml, checksums from yarn.lock'
   assert.deepEqual(lock.lockfiles, ['node_modules/.yarn-state.yml', 'yarn.lock']);
 });
 
+test('Yarn 2+: a package with peer dependencies is installed as a virtual copy, and listed under its real version', () => {
+  // react-dom has a peer dependency on react: .yarn-state.yml names it
+  // react-dom@virtual:<hash>#npm:18.2.0, yarn.lock react-dom@npm:18.2.0
+  const state = fixture('yarn4-peer/installed.yarn-state.yml');
+  assert.match(state, /^"react-dom@virtual:[0-9a-f]+#npm:18\.2\.0":$/m);
+  const { npm } = jsCheckout({ 'yarn.lock': fixture('yarn4-peer/yarn.lock') }, { 'node_modules/.yarn-state.yml': state });
+  assert.deepEqual(ids(npm), ['function-bind@1.1.2', 'hasown@2.0.4', 'is-core-module@2.18.0', 'js-tokens@4.0.0', 'loose-envify@1.4.0', 'path-parse@1.0.7',
+    'react-dom@18.2.0', 'react@18.2.0', 'resolve@1.22.8', 'scheduler@0.23.2', 'supports-preserve-symlinks-flag@1.0.0']);
+  assert.deepEqual(npm.find(a => a.name === 'react-dom'), {
+    ecosystem: 'npm', name: 'react-dom', version: '18.2.0', resolved: 'react-dom@npm:18.2.0',
+    integrity: '10c0/66dfc5f93e13d0674e78ef41f92ed21dfb80f9c4ac4ac25a4b51046d41d4d2186abc915b897f69d3d0ebbffe6184e7c5876f2af26bfa956f179225d921be713a',
+    from: 'node_modules/.yarn-state.yml',
+  });
+  // a patched package (yarn's own patch of resolve) keeps its patch locator and gets its version from yarn.lock
+  assert.match(npm.find(a => a.name === 'resolve').resolved, /^resolve@patch:resolve@npm%3A1\.22\.8#/);
+});
+
 test('Yarn 2+ without node_modules (Plug\'n\'Play): rows from yarn.lock, without workspaces', () => {
   const { npm } = jsCheckout({ 'yarn.lock': fixture('yarn4/yarn.lock') });
   assert.ok(npm.length > 20);
