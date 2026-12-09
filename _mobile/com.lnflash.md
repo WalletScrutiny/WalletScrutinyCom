@@ -74,6 +74,8 @@ release and check it.
 - [PR 846](https://github.com/lnflash/flash-mobile/pull/846) says Google Play
   already had versionCode 97 while `main` still read 96. So 97 was built
   outside the tagged deploy.
+- We asked upstream which commit built 0.9.2 and to tag it:
+  [lnflash/flash-mobile#851](https://github.com/lnflash/flash-mobile/issues/851).
 
 Version 0.9.3 has a tag (`android/v0.9.3-121`). Once Google Play serves a
 tagged release, the verdict can change back.
