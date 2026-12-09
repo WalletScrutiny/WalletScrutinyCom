@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://www.schemastore.org/dependabot-2.0.json
+version: 2
+updates:
+  # Frozen package-manager output for test/unit/rb-buildlock.test.mjs.
+  # These lockfiles are not installed. ignore "*" is what stops security
+  # update pull requests; exclude-paths only skips version updates.
+  - package-ecosystem: npm
+    directories:
+      - /test/unit/fixtures/rb-buildlock
+      - /test/unit/fixtures/rb-buildlock/yarn1
+      - /test/unit/fixtures/rb-buildlock/yarn4
+      - /test/unit/fixtures/rb-buildlock/yarn4-peer
+      - /test/unit/fixtures/rb-buildlock/npm
+      - /test/unit/fixtures/rb-buildlock/pnpm
+      - /test/unit/fixtures/rb-buildlock/bun
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
