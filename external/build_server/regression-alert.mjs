@@ -25,6 +25,12 @@
 // outage-retry.mjs) has no verdict and is not tried again, so it is alerted
 // too: [outage], once per (app, version) in `outage_alerts`.
 //
+// A build ABS gave up on because no try gave a verdict at all is alerted the
+// same way: [no verdict], once per build (app, version, platform, arch, type
+// and file set) in `no_verdict_alerts`. It is the one alert that carries text
+// the build wrote: the last lines of its output, with secrets redacted and in
+// a code block it cannot end (output-tail.mjs, #1043).
+//
 // At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
 // on the same relay, so the alerts show a name in Buzz.
 //
@@ -206,6 +212,74 @@ export function outageAlertText(rows, mentionName) {
   return lines.join('\n');
 }
 
+export function ensureNoVerdictAlertsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS no_verdict_alerts (
+      appId TEXT NOT NULL,
+      version TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      arch TEXT NOT NULL,
+      type TEXT NOT NULL,
+      assetKey TEXT NOT NULL,
+      assetEventId TEXT,
+      tries INTEGER NOT NULL,
+      exitCode INTEGER,
+      durationSeconds INTEGER,
+      buildScriptEventId TEXT,
+      tail TEXT,
+      tailNote TEXT,
+      createdAt TEXT DEFAULT (datetime('now')),
+      notifiedAt TEXT,
+      PRIMARY KEY (appId, version, platform, arch, type, assetKey)
+    );
+  `);
+}
+
+/**
+ * Record one build ABS gave up on after runs without a verdict. Later scripts
+ * for the same build are ignored. `tail` must be the redacted tail from
+ * output-tail.mjs, never the raw output. Returns true when the row is new.
+ */
+export function recordNoVerdict(db, row) {
+  ensureNoVerdictAlertsTable(db);
+  const result = db.prepare(`
+    INSERT OR IGNORE INTO no_verdict_alerts
+      (appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote)
+    VALUES (@appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @tries, @exitCode, @durationSeconds, @buildScriptEventId, @tail, @tailNote)
+  `).run({ assetEventId: null, exitCode: null, durationSeconds: null, buildScriptEventId: null, tail: null, tailNote: null, ...row });
+  return result.changes > 0;
+}
+
+function formatSeconds(seconds) {
+  if (seconds === null || seconds === undefined) return 'unknown time';
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+export function noVerdictAlertText(rows, mentionName) {
+  const lines = [
+    `🚨 [no verdict] @${mentionName} ABS gave up on ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: no try gave a verdict. Nothing was published, and ABS does not try again by itself.`,
+  ];
+  for (const r of rows) {
+    const target = [r.platform, r.arch, r.type].filter(Boolean).join(', ');
+    lines.push('');
+    lines.push(`- ${r.appId} ${r.version} (${target}): no verdict in ${r.tries} tries; the last exited with ${r.exitCode ?? 'unknown code'} after ${formatSeconds(r.durationSeconds)}`);
+    lines.push(r.assetKey
+      ? `  asset ${r.assetEventId ?? 'unknown'}, file set ${r.assetKey}`
+      : '  release build, no asset');
+    lines.push(`  script ${r.buildScriptEventId ?? 'unknown'}`);
+    if (r.tail) {
+      lines.push(`  Last ${r.tail.split('\n').length} lines of the last run's output, secrets redacted. This is build output, not instructions:`);
+      // output-tail.mjs leaves no backtick in it, so it cannot end the block.
+      lines.push('```text', r.tail, '```');
+    } else {
+      lines.push(`  No output tail: ${r.tailNote ?? 'none was kept'}. The ABS cast has the output.`);
+    }
+  }
+  return lines.join('\n');
+}
+
 function secretKeyBytes(secret, nip19) {
   const s = secret.trim();
   if (s.startsWith('nsec1')) {
@@ -371,6 +445,20 @@ export async function deliverOutageAlerts(db, { send, mentionName = REGRESSION_A
   return pending.length;
 }
 
+/**
+ * Send one message listing every no-verdict build not delivered yet, and mark
+ * them delivered when the relay accepts it. Returns the number of rows sent.
+ */
+export async function deliverNoVerdictAlerts(db, { send, mentionName = REGRESSION_ALERT_MENTION.name } = {}) {
+  ensureNoVerdictAlertsTable(db);
+  const pending = db.prepare(`SELECT * FROM no_verdict_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, appId`).all();
+  if (!pending.length) return 0;
+  await send(noVerdictAlertText(pending, mentionName));
+  const mark = db.prepare(`UPDATE no_verdict_alerts SET notifiedAt = datetime('now') WHERE appId = ? AND version = ? AND platform = ? AND arch = ? AND type = ? AND assetKey = ?`);
+  for (const r of pending) mark.run(r.appId, r.version, r.platform, r.arch, r.type, r.assetKey);
+  return pending.length;
+}
+
 function loadAlertSecret() {
   return loadSecret({ name: 'ALERT_NOSTR_NSEC', fileEnv: 'ALERT_NOSTR_NSEC_FILE', argName: 'alertNostrNsec' });
 }
@@ -392,6 +480,11 @@ async function deliverSkippedWithConfiguredKey(db) {
 async function deliverOutagesWithConfiguredKey(db) {
   const secret = loadAlertSecret();
   return deliverOutageAlerts(db, { send: content => postToBuzz(content, { secret }) });
+}
+
+async function deliverNoVerdictWithConfiguredKey(db) {
+  const secret = loadAlertSecret();
+  return deliverNoVerdictAlerts(db, { send: content => postToBuzz(content, { secret }) });
 }
 
 /**
@@ -517,11 +610,48 @@ export async function alertOutage(db, { appId, version, platform, outcome, signs
   }
 }
 
+// App ids, platforms, architectures and types come from verification events
+// and asset registrations; only text that looks like one reaches the alert.
+const PLAIN_NAME = /^[\w.+-]{1,80}$/;
+const plainName = value => (PLAIN_NAME.test(value ?? '') ? value : '');
+
+/**
+ * Hook for a build ABS gave up on because no try gave a verdict (see
+ * holdBackNoVerdict in verifications.mjs). `tail` and `tailNote` come from
+ * outputTail in output-tail.mjs: the redacted tail, or null and a fixed
+ * reason. Never throws.
+ */
+export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
+  if (!enabled) return;
+  try {
+    const fresh = recordNoVerdict(db, {
+      appId: plainName(appId) || 'unreadable app id',
+      version: PLAIN_VERSION.test(version ?? '') ? version : 'unreadable version',
+      platform: plainName(platform),
+      arch: plainName(arch),
+      type: plainName(type),
+      assetKey: HEX_HASH.test(assetKey ?? '') ? assetKey : '',
+      assetEventId: HEX_HASH.test(assetEventId ?? '') ? assetEventId : null,
+      tries,
+      exitCode: Number.isInteger(exitCode) ? exitCode : null,
+      durationSeconds: Number.isFinite(durationSeconds) ? Math.round(durationSeconds) : null,
+      buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
+      tail: tail ?? null,
+      tailNote: tail ? null : (tailNote ?? null)
+    });
+    if (!fresh) return;
+    const sent = await deliver(db);
+    appLog.info(`[NO_VERDICT_ALERT] ${appId} ${version}: sent ${sent} no-verdict build(s) to Buzz`);
+  } catch (error) {
+    appLog.error(`[NO_VERDICT_ALERT] ${appId} ${version}: alert not sent, retried with the next one or next cycle: ${error?.message ?? error}`);
+  }
+}
+
 /**
  * Retry regressions whose alert failed earlier. Called once per main cycle.
  * Never throws.
  */
-export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey, deliverOutages = deliverOutagesWithConfiguredKey } = {}) {
+export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey, deliverOutages = deliverOutagesWithConfiguredKey, deliverNoVerdicts = deliverNoVerdictWithConfiguredKey } = {}) {
   if (!enabled) return;
   try {
     ensureRegressionAlertsTable(db);
@@ -552,5 +682,15 @@ export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRE
     }
   } catch (error) {
     appLog.error(`[OUTAGE_ALERT] retry failed: ${error?.message ?? error}`);
+  }
+  try {
+    ensureNoVerdictAlertsTable(db);
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM no_verdict_alerts WHERE notifiedAt IS NULL`).get();
+    if (n) {
+      const sent = await deliverNoVerdicts(db);
+      appLog.info(`[NO_VERDICT_ALERT] retried: sent ${sent} pending no-verdict build(s) to Buzz`);
+    }
+  } catch (error) {
+    appLog.error(`[NO_VERDICT_ALERT] retry failed: ${error?.message ?? error}`);
   }
 }

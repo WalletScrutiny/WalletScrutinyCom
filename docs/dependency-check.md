@@ -402,7 +402,8 @@ Weak points, as an attacker would use them (Danny's red-team round):
   the lock verdict `unlocked`, CI configs included, since a CI job may build
   the release. URLs assembled at build time stay invisible to a static scan.
   For verified builds, `ws-buildlock.sh` records what the build fetched
-  through Gradle and the binaries the checkout commits, with their hashes.
+  through Gradle, the JavaScript packages it installed (npm, Yarn, pnpm,
+  bun), and the binaries the checkout commits, with their hashes.
 - Publish a malicious package before OSV lists it; old scans are never
   re-checked.
 - Plant a Gradle init script in the package cache. Closed: each wallet has

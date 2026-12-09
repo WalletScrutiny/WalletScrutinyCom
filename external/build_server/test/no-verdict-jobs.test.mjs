@@ -1,0 +1,91 @@
+import './setup.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { nip19 } from 'nostr-tools';
+
+// Stand-in for `asciinema rec --overwrite -c <command> <castFile>`: runs the
+// command without its sleeps and records its output as one cast frame.
+function installFakeAsciinema(binDir) {
+  fs.writeFileSync(path.join(binDir, 'asciinema'), [
+    '#!/bin/sh',
+    'cmd=$(printf "%s" "$4" | sed -e "s/sleep [0-9]* *;//g")',
+    `sh -c "$cmd" 2>&1 | "${process.execPath}" -e 'let d = ""; process.stdin.on("data", c => { d += c; }).on("end", () => console.log(JSON.stringify({ version: 2 }) + "\\n" + JSON.stringify([0, "o", d])))' > "$5"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+}
+
+// Made-up secrets, laid out as the unit's credential folder.
+const PUBLIC_TOKEN = `github_pat_11FAKE0000_${'pUbLiCoNlY'.repeat(6)}`;
+const GITHUB_TOKEN = `ghp_${'FakeRealTok'.repeat(3)}xyz`;
+const ALERT_HEX = '5e'.repeat(32);
+const ALERT_NSEC = nip19.nsecEncode(Uint8Array.from(Buffer.from(ALERT_HEX, 'hex')));
+const WS_BOT_HEX = '9d'.repeat(32);
+const PASSPHRASE = 'not a real passphrase 42';
+
+test('builds without a verdict are tried three times, then alerted with a redacted tail', () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-noverdict-bin-'));
+  const credDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-noverdict-cred-'));
+  try {
+    installFakeAsciinema(binDir);
+    const cred = (name, value) => { fs.writeFileSync(path.join(credDir, name), `${value}\n`); return path.join(credDir, name); };
+    const env = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH}`,
+      BUILD_SERVER_TEST: '1',
+      BUILD_SERVER_DB_PATH: ':memory:',
+      CREDENTIALS_DIRECTORY: credDir,
+      GITHUB_TOKEN_FILE: cred('build-server-gh-token', GITHUB_TOKEN),
+      GITHUB_PUBLIC_TOKEN_FILE: cred('build-server-gh-public-token', PUBLIC_TOKEN),
+      WS_BOT_PK_FILE: cred('build-server-ws-bot-pk', WS_BOT_HEX),
+      IPATOOL_PASSPHRASE_FILE: cred('build-server-ipatool-passphrase', PASSPHRASE),
+    };
+    // In the folder, but not named in the environment: the alert key must
+    // stay unset here, so nothing is sent.
+    cred('source-analysis-alert-nsec', ALERT_NSEC);
+    delete env.ALERT_NOSTR_NSEC_FILE;
+    const fixture = fileURLToPath(new URL('./fixtures/no-verdict-jobs.mjs', import.meta.url));
+    const stdout = execFileSync(process.execPath, [fixture, '--debug'], { env, encoding: 'utf8', timeout: 60000 });
+    const out = JSON.parse(stdout.trim().split('\n').pop());
+
+    assert.deepEqual(out.first, ['no_verdict']);
+    assert.deepEqual(out.againAtOnce, ['no_verdict']);
+    assert.deepEqual(out.second, ['no_verdict', 'no_verdict']);
+    assert.deepEqual(out.third, ['no_verdict', 'no_verdict', 'error']);
+    // Only the given-up run tries the next script.
+    assert.equal(out.problemsAfterThird, 1);
+    assert.deepEqual(out.fourth, ['no_verdict', 'no_verdict', 'error']);
+    // A script given up while another is left: error row, next script asked
+    // for, and no alert (the one alert below is for 1.0.0).
+    assert.deepEqual(out.chained, ['no_verdict', 'no_verdict', 'error']);
+    assert.equal(out.chainedProblems, 1);
+    // Outage, no verdict, outage: three runs in all, given up as an outage.
+    assert.deepEqual(out.mixedFirst, ['outage']);
+    assert.deepEqual(out.mixedSecond, ['outage', 'no_verdict']);
+    assert.deepEqual(out.mixedThird, ['outage', 'no_verdict', 'error']);
+    assert.deepEqual(out.outageAlerts, [{ version: '2.0.0', tries: 3 }]);
+    assert.deepEqual(out.ios, ['error']);
+
+    assert.equal(out.alerts.length, 1);
+    const [alert] = out.alerts;
+    assert.deepEqual(
+      { ...alert, tail: undefined, durationSeconds: undefined },
+      { version: '1.0.0', platform: 'linux', arch: 'x86_64', type: 'appimage', tries: 3, exitCode: 1, durationSeconds: undefined, tail: undefined, tailNote: null, notifiedAt: null }
+    );
+    assert.ok(Number.isInteger(alert.durationSeconds));
+    // The script printed every secret; the tail keeps none of them.
+    assert.match(alert.tail, /Step 3\/9: docker build failed: permission denied/);
+    const basic = Buffer.from(`x-access-token:${PUBLIC_TOKEN}`).toString('base64');
+    for (const secret of [PUBLIC_TOKEN, GITHUB_TOKEN, ALERT_NSEC, ALERT_HEX, WS_BOT_HEX, PASSPHRASE, basic.slice(20, 60)]) {
+      assert.ok(!alert.tail.includes(secret), `left in the tail: ${secret.slice(0, 8)}`);
+    }
+    assert.match(alert.tail, /GITHUB_TOKEN=\[REDACTED\]/);
+  } finally {
+    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.rmSync(credDir, { recursive: true, force: true });
+  }
+});

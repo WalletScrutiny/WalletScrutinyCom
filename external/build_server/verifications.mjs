@@ -32,14 +32,15 @@ import { appLog, verificationsLog } from './logger.mjs';
 import { buildVerificationContent } from '../../src/build-server-report.mjs';
 
 export { buildVerificationContent };
-import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
+import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, FEATURE_NO_VERDICT_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
 import { IOS_PLATFORM } from './ios/config.mjs';
 import { readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
-import { findErroredAttemptForBuildScript, initDb, findQueuedOrErroredSimilarAttempt, getOutageTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
-import { alertIfRegression, alertOutage, alertSkippedSigner } from './regression-alert.mjs';
+import { findErroredAttemptForBuildScript, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
+import { alertIfRegression, alertNoVerdict, alertOutage, alertSkippedSigner } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
+import { outputTail, redactedOutput } from './output-tail.mjs';
 import {
   getAssetFileEntries,
   pickScriptBinaryEntry,
@@ -594,6 +595,9 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
         buildShFileEvent: candidate.buildShFileEvent,
         downloadedFileName,
         githubToken,
+        // Asked when this script is given up without a verdict: with another
+        // script left to try, the build is not given up yet.
+        hasNextScript: () => getNextVerificationCandidate(nextIndex, { architecture, type }) !== null,
         onCompilationProblem: () => {
           if (nextIndex >= verificationCandidates.length) {
             appLog.info(`   no more scripts to try for appId=${appId}, version=${version}, and platform=${platform}`);
@@ -730,6 +734,8 @@ export async function addJobToQueue({
   outputFileName,
   githubToken,
   onCompilationProblem,
+  // True while another script is left for the same build (asset jobs).
+  hasNextScript = () => false,
   // iOS only (ios/ios.mjs). prepareLaunch names what runs in place of the
   // saved script; publishResult takes the place of
   // createVerificationAfterCompilation, with the same arguments.
@@ -794,12 +800,12 @@ export async function addJobToQueue({
     return;
   }
 
-  if (FEATURE_OUTAGE_RETRY && !forceRebuild) {
-    const waitMs = outageRetryWaitMs(getOutageTries(verificationAttemptRow).lastOutageAt, OUTAGE_RETRY_HOURS);
+  if ((FEATURE_OUTAGE_RETRY || FEATURE_NO_VERDICT_RETRY) && !forceRebuild) {
+    const waitMs = outageRetryWaitMs(getRetryTries(verificationAttemptRow).lastRetryAt, OUTAGE_RETRY_HOURS);
     if (waitMs > 0) {
       appLog.info(
-        `[OUTAGE_RETRY] appId=${appId} version=${newWalletVersion} platform=${platform}: the last run showed a ` +
-        `package-server outage; next try in ${Math.ceil(waitMs / 60000)} min.`
+        `[RETRY] appId=${appId} version=${newWalletVersion} platform=${platform}: the last run showed a ` +
+        `package-server outage or gave no verdict; next try in ${Math.ceil(waitMs / 60000)} min.`
       );
       return;
     }
@@ -821,8 +827,9 @@ export async function addJobToQueue({
     () => runJobWithPreparation(jobPayload).catch(err => {
       appLog.error('Script execution job failed:', err);
       verificationsLog.info(`--- ${appId} ${newWalletVersion} | Script execution job failed: ${architecture ? architecture : ''} ${type ? type : ''} ${err?.message ?? String(err)}`);
-      // A script that ran to its end leaves a cast, which holdBackOutage reads.
-      return { failed: true, castFileName: err?.castFileName ?? null };
+      // A script that ran to its end leaves a cast, which holdBackOutage and
+      // holdBackNoVerdict read.
+      return { failed: true, castFileName: err?.castFileName ?? null, exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null };
     }),
     {
       appId,
@@ -849,7 +856,9 @@ export async function addJobToQueue({
       return;
     }
     // An outage run is never published, whether it is tried again or given up.
-    const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId);
+    // Nor is any other run without a verdict; iOS reports those itself.
+    const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId)
+      ?? (prepareLaunch ? null : await holdBackNoVerdict(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { assetEventId: asset?.id ?? null, hasNextScript }));
     if (heldBack) {
       if (heldBack === 'gave-up') {
         markVerificationAttemptAsError();
@@ -901,7 +910,7 @@ export async function addJobToQueue({
  * later, 'gave-up' when this was the last try (Carol is alerted; the caller
  * marks the row as error and publishes nothing), and null for any other run.
  */
-export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { enabled = FEATURE_OUTAGE_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertOutage } = {}) {
+export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { enabled = FEATURE_OUTAGE_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertOutage, redactOutput = redactedOutput } = {}) {
   if (!enabled || !result?.castFileName) {
     return null;
   }
@@ -919,16 +928,21 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
       outcome = 'ftbfs, held back';
     }
   }
-  const signs = findOutageSigns(readCastOutput(result.castFileName));
+  const output = readCastOutput(result.castFileName);
+  const signs = findOutageSigns(output);
   if (signs.length === 0) {
     return null;
   }
 
   const jobInfo = `appId=${appId} version=${version} platform=${platform} arch=${arch || 'n/a'} type=${type || 'n/a'} rowId=${dbVerificationRowId}`;
+  // The first line goes to the log only from the redacted output; any
+  // account that reads the log may not read the cast.
+  const redactedSigns = new Map(findOutageSigns(redactOutput(output) ?? '').map(sign => [sign.label, sign.firstLine]));
   for (const sign of signs) {
-    appLog.info(`[OUTAGE_RETRY] ${jobInfo}: ${sign.label} on ${sign.count} line(s), first: ${sign.firstLine}`);
+    const firstLine = redactedSigns.get(sign.label);
+    appLog.info(`[OUTAGE_RETRY] ${jobInfo}: ${sign.label} on ${sign.count} line(s)${firstLine ? `, first: ${firstLine}` : ''}`);
   }
-  const tries = getOutageTries(attemptRow).tries + 1;
+  const tries = getRetryTries(attemptRow).tries + 1;
   if (tries < maxTries) {
     updateVerificationRow(dbVerificationRowId, { endResult: 'outage' });
     appLog.info(`[OUTAGE_RETRY] ${jobInfo}: ${outcome} with a package-server outage, try ${tries} of ${maxTries}; row set to outage, next try in ${OUTAGE_RETRY_HOURS} h`);
@@ -945,6 +959,70 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
     signs: signs.map(sign => sign.label),
     tries,
     buildScriptEventId: attemptRow.buildScriptEventId || null
+  });
+  return 'gave-up';
+}
+
+/**
+ * Holds back a finished run that gave no verdict, for any reason other than
+ * an outage (holdBackOutage runs first). `result` is as for holdBackOutage. A
+ * run counts when its script ran to its end and left a cast, but wrote no
+ * verdict, or one ABS does not know. Runs that were killed, or never reached
+ * the script, have no cast here and take the usual path.
+ *
+ * Returns 'retry' when the row is now 'no_verdict' and the build is tried
+ * again after OUTAGE_RETRY_HOURS, 'gave-up' when this was the last try of
+ * OUTAGE_MAX_TRIES, counted together with outage runs (the caller marks the
+ * row as error; Carol is alerted with the redacted end of the output, unless
+ * hasNextScript() says another script is still to be tried for the build),
+ * and null for any other run.
+ */
+export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail } = {}) {
+  if (!enabled || !result?.castFileName) {
+    return null;
+  }
+  const { appId, platform, version, arch, type } = attemptRow;
+  if (!result.failed) {
+    const verdict = readComparisonResults(result.buildDirForThisVerification, arch, appId, version, type)?.verdict;
+    if (PUBLISHABLE_VERDICTS.includes(verdict) || RECORDED_ONLY_VERDICTS.includes(verdict)) {
+      return null;
+    }
+  }
+
+  const jobInfo = `appId=${appId} version=${version} platform=${platform} arch=${arch || 'n/a'} type=${type || 'n/a'} rowId=${dbVerificationRowId}`;
+  const ran = `exit code ${result.exitCode ?? 'unknown'} after ${result.durationSeconds ?? '?'} s`;
+  const tries = getRetryTries(attemptRow).tries + 1;
+  if (tries < maxTries) {
+    updateVerificationRow(dbVerificationRowId, { endResult: 'no_verdict' });
+    appLog.info(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; row set to no_verdict, next try in ${OUTAGE_RETRY_HOURS} h`);
+    verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}), try ${tries} of ${maxTries}; next try in ${OUTAGE_RETRY_HOURS} h`);
+    return 'retry';
+  }
+  // The alert says ABS gave up on the build. That is only true once no other
+  // script is left: the caller marks this row as error, which tries the next.
+  if (hasNextScript()) {
+    appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; this script is given up, the next one is tried, no alert yet`);
+    verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; script given up, next script is tried`);
+    return 'gave-up';
+  }
+  appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; giving up`);
+  verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; given up, nothing published`);
+  // Only the redacted tail leaves this function, and only to the alert.
+  const { tail, note } = tailOf(readCastOutput(result.castFileName));
+  await alert(initDb(), {
+    appId,
+    version,
+    platform,
+    arch,
+    type,
+    assetKey: attemptRow.assetKey,
+    assetEventId,
+    tries,
+    exitCode: result.exitCode ?? null,
+    durationSeconds: result.durationSeconds ?? null,
+    buildScriptEventId: attemptRow.buildScriptEventId || null,
+    tail,
+    tailNote: note ?? null
   });
   return 'gave-up';
 }
@@ -1265,6 +1343,7 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     const recorderEnv = !buildUser && findRealDocker(env.PATH)
       ? { ...env, PATH: `${SHIM_DIR}:${env.PATH}` }
       : env;
+    const startedAt = Date.now();
     child = spawn(
       'asciinema',
       ['rec', '--overwrite', '-c', asciinemaInnerCommand, castFileName],
@@ -1281,8 +1360,11 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     child.stderr?.on('data', chunk => stderrChunks.push(chunk));
 
     child.on('close', (code, signal) => {
-      const stdoutStr = Buffer.concat(stdoutChunks).toString('utf8');
-      const stderrStr = Buffer.concat(stderrChunks).toString('utf8');
+      // What the run printed reaches the log and error messages only with
+      // secrets redacted (output-tail.mjs), or not at all.
+      const forLog = text => (text ? (redactedOutput(text) ?? '[not shown: redaction failed]') : '');
+      const stdoutStr = forLog(Buffer.concat(stdoutChunks).toString('utf8'));
+      const stderrStr = forLog(Buffer.concat(stderrChunks).toString('utf8'));
       let recordedScriptExitCode = null;
       try {
         if (castFileName && fs.existsSync(castFileName)) {
@@ -1306,10 +1388,14 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
       if (stderrStr) {
         appLog.warn(`[QUEUE_INFO] child close stderr (first 500 chars). ${jobInfo} -> ${stderrStr.slice(0, 500)}`);
       }
+      // For the no-verdict alert (holdBackNoVerdict).
+      const durationSeconds = Math.round((Date.now() - startedAt) / 1000);
       const compilationResult = {
         castFileName: castFileName,
         finalScriptExecutionCommand: finalScriptExecutionCommand,
-        buildDirForThisVerification: buildDirForThisVerification
+        buildDirForThisVerification: buildDirForThisVerification,
+        exitCode: recordedScriptExitCode ?? code,
+        durationSeconds
       };
       const scriptFailed = (recordedScriptExitCode !== null && recordedScriptExitCode !== 0) || code !== 0;
       // Scripts commonly exit non-zero after writing verdict ftbfs (or
@@ -1332,12 +1418,12 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
         done(
           Object.assign(
             new Error(`Recorded script exited with code ${recordedScriptExitCode}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`),
-            { code: recordedScriptExitCode, signal: null, castFileName }
+            { code: recordedScriptExitCode, signal: null, castFileName, durationSeconds }
           ),
           null
         );
       } else if (code !== 0) {
-        done(Object.assign(new Error(`Process exited with code ${code}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`), { code, signal: null, castFileName }), null);
+        done(Object.assign(new Error(`Process exited with code ${code}${stderrStr ? `: ${stderrStr.slice(0, 200)}` : ''}`), { code, signal: null, castFileName, durationSeconds }), null);
       } else {
         done(null, compilationResult);
       }

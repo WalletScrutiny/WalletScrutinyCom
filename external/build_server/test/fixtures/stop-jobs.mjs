@@ -77,7 +77,7 @@ try {
   } else if (process.argv.includes('--stop-while-publishing')) {
     // The build has ended and its result is on its way out when the stop comes.
     let publishing = false;
-    await addJobToQueue(job('1.0.0', 'running', 'true', {
+    await addJobToQueue(job('1.0.0', 'running', 'printf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml', {
       publishResult: async () => {
         publishing = true;
         await sleep(1500);

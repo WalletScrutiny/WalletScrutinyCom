@@ -1021,3 +1021,38 @@ describe('upstream git fixes', () => {
     assert.deepEqual(panelModel(app).backported.map(b => b.id), ['A', 'B', 'C']);
   });
 });
+
+describe('build-lock notices: JavaScript packages (issue 1045)', () => {
+  const none = { count: 0, names: [] };
+  const withNpm = (modules, npm) => ({ ...APP, releases: [{ ...APP.releases[0], buildLock: {
+    files: [{ platform: 'android', verifier: 'listed', match: 'ok', problem: null, differ: null, schema: 2, commit: 'c0ffee', modules, npmPackages: npm.packages }],
+    misnamed: [],
+    platforms: { android: { modules, builtNotResolved: none, descriptionsOnly: none, resolvedNotBuilt: none, npm } },
+  } }] });
+  const text = (app) => panelElement(panelModel(app, { platform: 'android' }), { appId: 'app.android' }).querySelector('.dp-notices')?.textContent || '';
+
+  test('how many packages, both differences, and the note on a list read from a lockfile', () => {
+    const t = text(withNpm(0, { packages: 1228, builtNotResolved: { count: 2, names: ['is-number@6.0.0', 'ms@2.1.3'] },
+      resolvedNotBuilt: { count: 1, names: ['left-pad@1.3.0'] }, fromLockfile: ['bun.lock'] }));
+    assert.match(t, /The verifier's build-lock\.json lists 1228 JavaScript packages for this build, and they were checked for advisories too\./);
+    assert.match(t, /2 of them are not in the release's lockfiles: is-number@6\.0\.0, ms@2\.1\.3\./);
+    assert.match(t, /1 packages in the release's lockfiles are not in the build's list: left-pad@1\.3\.0\./);
+    assert.match(t, /The list from bun\.lock is the lockfile as the build left it, not a record of what was installed, so it may name more than the app uses/);
+    // a JavaScript build without Gradle says nothing about Gradle modules
+    assert.doesNotMatch(t, /Gradle modules/);
+  });
+
+  test('a list of what was installed gets no note, and Gradle modules are still told', () => {
+    const t = text(withNpm(40, { packages: 4, builtNotResolved: none, resolvedNotBuilt: none, fromLockfile: [] }));
+    assert.match(t, /The build downloaded 40 Gradle modules/);
+    assert.match(t, /lists 4 JavaScript packages/);
+    assert.doesNotMatch(t, /not a record of what was installed/);
+    assert.doesNotMatch(t, /Lockfile changed/);
+  });
+
+  test('a lockfile the build changed is named', () => {
+    const app = withNpm(0, { packages: 4, builtNotResolved: none, resolvedNotBuilt: none, fromLockfile: [] });
+    app.releases[0].buildLock.files[0].changedLockfiles = ['yarn.lock'];
+    assert.match(text(app), /Lockfile changed: the build changed yarn\.lock from what the release commits, so it may have installed other versions than the release lists\./);
+  });
+});

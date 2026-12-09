@@ -28,8 +28,13 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // BitForBit (Carol): one test app first (Danny, Luis Miguel, 2026-11-17),
   // then the apps whose alerts Carol triages (Danny, 2026-11-26), Keystone 3
   // Pro so ABS runs the firmware scripts Carol publishes (Danny, 2026-11-27),
-  // and BlueWallet for its v0.1.6 script (Danny, 2026-12-02)
-  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet'],
+  // BlueWallet for its v0.1.6 script (Danny, 2026-12-02), Bitkit for its
+  // v0.7.0 script and Swiss Bitcoin Pay for its v0.3.0 script (Danny,
+  // 2026-12-09), and the other apps Carol has published verifications for, so
+  // ABS can use her scripts for them (Danny, 2026-12-09)
+  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
+    'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
+    'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask'],
 };
 
 /**
@@ -88,8 +93,10 @@ export const REGRESSION_ALERT_PROFILE = {
 // Apps whose regressions are alerted (empty = every app). One test app first
 // (Danny, Luis Miguel, 2026-11-17), the same one BitForBit is scoped to; Bitkey and
 // Unstoppable added (Danny, 2026-11-26); Bitkit, Tangem and Gem added with their
-// move to the build users (Danny, 2026-12-02).
-export const REGRESSION_ALERT_APP_IDS = ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'to.bitkit', 'com.tangem.wallet', 'com.gemwallet.android'];
+// move to the build users (Danny, 2026-12-02). Every app since Danny's go of
+// 2026-12-08: Swiss Bitcoin Pay's 3.0.1 ftbfs after a not_reproducible base went
+// unalerted for 3 days because the app was not listed.
+export const REGRESSION_ALERT_APP_IDS = [];
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).
@@ -105,6 +112,16 @@ export const SKIPPED_SIGNER_ALERT_APP_IDS = [];
 export const FEATURE_OUTAGE_RETRY = true;
 export const OUTAGE_RETRY_HOURS = 6;
 export const OUTAGE_MAX_TRIES = 3;
+
+// Feature flag: when true, any other run that ends without a verdict is not
+// final either: ABS tries it again after OUTAGE_RETRY_HOURS, and gives up
+// after OUTAGE_MAX_TRIES runs in a row, with an 'error' row and a [no verdict]
+// alert to Carol that carries the redacted end of the run's output
+// (output-tail.mjs; #1036, Danny, 2026-12-01; #1043). Outage runs and
+// no-verdict runs count together, so a build gets OUTAGE_MAX_TRIES runs in
+// all. iOS runs are left out: they report their failures themselves. Set to
+// false to mark such runs as 'error' at once, as before.
+export const FEATURE_NO_VERDICT_RETRY = true;
 
 // Apps whose build scripts get the real GITHUB_TOKEN. Every other script gets
 // the public-only token instead, which keeps the real one out of its
