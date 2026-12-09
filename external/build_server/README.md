@@ -257,6 +257,16 @@ With `FEATURE_OUTAGE_RETRY` on (config), a run that hit an outage of a package s
 - A run that was killed, or that failed before the script started, is an `error` as before.
 - Every match is logged with `[OUTAGE_RETRY]` and the first matching line, so a pattern that holds back real failures shows up in the ABS log.
 
+### The time limit
+
+A script that runs longer than `QUEUE_TIMEOUT_HOURS` (6) is stopped with everything it started (`stop-build.mjs`, #1050). The job ends only after that, so the app's next script never starts next to a build that still runs.
+
+- ABS kills the recorder and every process below it with SIGKILL. asciinema ignores SIGTERM and would go on recording.
+- Containers are not child processes of the script, so ABS finds them by `WS_ABS_JOB`, a value it sets in the script's environment for each run. podman hands it on to conmon. For docker, `bin/docker` is put first on the script's PATH and adds the label `ws.abs.job` to `docker run` and `docker create`; a script that calls docker by its full path, puts an option before `run` (`docker --context x run`), or uses `docker compose`, escapes it.
+- A build user's processes and containers are removed by its reset after the job, as after every job.
+- The row becomes `error`, and the next candidate script is tried as before. The limit hit itself is not retried.
+- The queue's own limit is twice as long, as a backstop for a job that hangs outside its script.
+
 ### iOS verifications
 
 App Store apps are rebuilt on a GitHub-hosted Mac and compared on the build server; switched by `FEATURE_IOS`. Everything about it, setup included, is in [`ios/README.md`](ios/README.md).
