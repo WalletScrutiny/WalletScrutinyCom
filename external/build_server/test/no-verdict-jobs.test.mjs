@@ -69,6 +69,11 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.deepEqual(out.mixedThird, ['outage', 'no_verdict', 'error']);
     assert.deepEqual(out.outageAlerts, [{ version: '2.0.0', tries: 3 }]);
     assert.deepEqual(out.ios, ['error']);
+    // A time-limit hit is an error at once, tries the next script, and is not
+    // tried again; the outage alerts above and the one alert below are not its.
+    assert.deepEqual(out.timedOut, ['error']);
+    assert.equal(out.timedOutProblems, 1);
+    assert.deepEqual(out.timedOutAgain, ['error']);
 
     assert.equal(out.alerts.length, 1);
     const [alert] = out.alerts;

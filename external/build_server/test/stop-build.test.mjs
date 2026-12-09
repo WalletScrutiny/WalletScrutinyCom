@@ -63,10 +63,36 @@ describe('killProcessTree', () => {
     const all = [child.pid, ...readPids(pids)];
     for (const pid of all) assert.ok(processTree(child.pid).has(pid), `pid ${pid} is in the tree`);
 
-    const killed = await killProcessTree(child.pid);
+    const { killed, denied } = await killProcessTree(child.pid);
 
     assert.ok(killed >= all.length);
+    assert.equal(denied, 0);
     assert.ok(await waitFor(() => all.every(pid => !alive(pid))), 'every process of the tree is gone');
+  });
+});
+
+describe('killProcessTree for a build user', () => {
+  test('counts the processes that refuse the signal (EPERM) apart from those killed', async () => {
+    const dir = makeTempDir('eperm');
+    const pids = path.join(dir, 'pids');
+    // Stands in for asciinema's shell and sudo with the user's build below it.
+    const child = spawn('sh', ['-c', `sh -c 'sleep 60 & echo $! >> ${pids}; echo $$ >> ${pids}; wait' & wait`]);
+    children.push(child);
+    assert.ok(await waitFor(() => readPids(pids).length === 2));
+    const others = new Set(readPids(pids));
+    // As for sudo (root) and the build user's processes, seen from ABS.
+    const kill = (pid, sig) => {
+      if (others.has(pid)) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+      process.kill(pid, sig);
+    };
+
+    const { killed, denied } = await killProcessTree(child.pid, { kill });
+
+    assert.equal(denied, 2);
+    assert.ok(killed >= 1);
+    assert.ok(await waitFor(() => !alive(child.pid)), 'what ABS may signal is gone');
+    for (const pid of others) process.kill(pid, 'SIGCONT');
+    for (const pid of others) process.kill(pid, 'SIGKILL');
   });
 });
 

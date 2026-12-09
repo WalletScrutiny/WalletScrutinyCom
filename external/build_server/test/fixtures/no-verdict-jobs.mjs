@@ -86,6 +86,14 @@ try {
   out.mixedSecond = await runJob({ ...outage, buildShFileEvent: { id: 'mixed', content: Buffer.from('#!/bin/sh\necho no yaml; exit 2\n').toString('base64') } });
   letSixHoursPass();
   out.mixedThird = await runJob(outage);
+  // A script stopped at the time limit stays an error: not a run without a
+  // verdict, nor an outage, though it printed outage signs (#1050).
+  const slow = job('5.0.0', 'slow', 'echo "E: Failed to fetch https://snapshot.ubuntu.com/x  503  Service Unavailable"\nexec sleep 30', { timeoutMs: 2000 });
+  const problemsBeforeSlow = problems;
+  out.timedOut = await runJob(slow);
+  out.timedOutProblems = problems - problemsBeforeSlow;
+  letSixHoursPass();
+  out.timedOutAgain = await runJob(slow);
   // An iOS job (it runs ABS's own driver) reports its failures itself.
   out.ios = await runJob(job('3.0.0', 'ios', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
   out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();

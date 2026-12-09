@@ -274,8 +274,8 @@ A script that runs longer than `QUEUE_TIMEOUT_HOURS` (6) is stopped with everyth
 
 - ABS kills the recorder and every process below it with SIGKILL. asciinema ignores SIGTERM and would go on recording.
 - Containers are not child processes of the script, so ABS finds them by `WS_ABS_JOB`, a value it sets in the script's environment for each run. podman hands it on to conmon. For docker, `bin/docker` is put first on the script's PATH and adds the label `ws.abs.job` to `docker run` and `docker create`; a script that calls docker by its full path, puts an option before `run` (`docker --context x run`), or uses `docker compose`, escapes it.
-- A build user's processes and containers are removed by its reset after the job, as after every job.
-- The row becomes `error`, and the next candidate script is tried as before. The limit hit itself is not retried.
+- For a build user, the reset after the job, not the kill, ends the build. ABS runs its script through sudo, so ABS can kill only the recorder and its shell; sudo and the user's processes refuse the signal (EPERM, logged as "could not kill N process(es) of another user"). The reset kills all of them and removes the user's containers, and the gate starts no build of that user, nor of the other one, until the reset has succeeded.
+- The row becomes `error`, and the next candidate script is tried as before. The limit hit itself is not retried, and never counts as a run without a verdict (`no_verdict`), whatever its output shows.
 - The queue's own limit is twice as long, as a backstop for a job that hangs outside its script.
 
 ### iOS verifications
