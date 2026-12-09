@@ -25,11 +25,14 @@
 
 // Intro: headline, the way to the search, terminal, new features
 .home-intro {
-  // one fill colour per feature card, the same in the light and dark theme;
-  // the glow behind the terminal mixes the three
-  --home-reproduced: #2fd6c7;
-  --home-news: #ffa02e;
-  --home-android: #ab94ff;
+  // One fill colour per feature card; the glow behind the terminal mixes the
+  // three. All are colours the site already has: the brand teal, the Bitcoin
+  // orange and the Tor purple of the dark theme (the light theme's is too
+  // dark for the ink text). Around the colour wheel the three sit a third
+  // apart (OKLCH hue 189, 63 and 312 in the light theme).
+  --home-reproduced: var(--accent);
+  --home-news: var(--orange);
+  --home-android: #b27fd0;
   --home-ink: #0d1117; // the terminal's background
 
   display: grid;
