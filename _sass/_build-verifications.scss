@@ -466,12 +466,12 @@ body.dark .bv-build + .bv-build {
   }
 }
 
-// Two 22px icons 2px apart are easy to mis-tap with a finger
+// Two 22px icons 2px apart are easy to mis-tap with a finger, so they get wider. They keep
+// the 22px height, or every file row grows and a split-APK hash list spreads out.
 @media (pointer: coarse) {
   .bv-file__hash .hash-copy-btn,
   .bv-file__download {
     width: 32px;
-    height: 32px;
   }
 
   .bv-file__download {
