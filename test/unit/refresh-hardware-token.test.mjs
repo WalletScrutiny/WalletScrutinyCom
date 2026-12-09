@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -29,6 +31,24 @@ test('fetchTrezorVersion passes the GitHub token in the environment, never as an
     assert.equal(env, `env=${token}`);
   } finally {
     process.env.PATH = savedPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The script only runs when started directly. A path through a symlink is
+// still "directly": it must not end silently with exit code 0.
+test('refreshHardware.mjs runs when started through a symlinked path', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-hardware-link-'));
+  try {
+    const scripts = path.dirname(fileURLToPath(new URL('../../scripts/refreshHardware.mjs', import.meta.url)));
+    const link = path.join(dir, 'scripts');
+    fs.symlinkSync(scripts, link);
+    for (const script of [path.join(scripts, 'refreshHardware.mjs'), path.join(link, 'refreshHardware.mjs')]) {
+      const run = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stdout, /Usage: node scripts\/refreshHardware\.mjs/, `no output from ${script}`);
+    }
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

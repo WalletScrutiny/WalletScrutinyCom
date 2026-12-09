@@ -5,9 +5,10 @@
  * Updates version information for hardware wallet markdown files
  */
 
+import fs from 'fs';
 import path from 'path';
 import { parseCliFlags } from './helper.mjs';
-import { fileURLToPath, pathToFileURL } from 'url';
+import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import {
   colors,
@@ -485,8 +486,9 @@ Examples:
   }
 }
 
-// Run the script
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run the script when started directly, also through a symlinked path
+// (import.meta.url is the resolved path, process.argv[1] is not).
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(error => {
     console.error(`${colors.red}Unexpected error:${colors.reset} ${error.message}`);
     process.exit(1);
