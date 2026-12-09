@@ -1,0 +1,32 @@
+#!/bin/sh
+# ABS puts this first on a verification script's PATH. It labels the docker
+# containers the script starts with the job's WS_ABS_JOB, so that ABS can
+# remove them when the build hits the time limit (stop-build.mjs, #1050).
+# Everything else passes through unchanged.
+self_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+real=
+IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] || continue
+  [ "$(cd -- "$dir" 2>/dev/null && pwd -P)" = "$self_dir" ] && continue
+  if [ -f "$dir/docker" ] && [ -x "$dir/docker" ]; then real="$dir/docker"; break; fi
+done
+unset IFS
+if [ -z "$real" ]; then
+  echo "docker: command not found" >&2
+  exit 127
+fi
+if [ -n "$WS_ABS_JOB" ]; then
+  case "$1" in
+    run|create)
+      sub=$1; shift
+      set -- "$sub" --label "ws.abs.job=$WS_ABS_JOB" "$@" ;;
+    container)
+      case "$2" in
+        run|create)
+          group=$1; sub=$2; shift 2
+          set -- "$group" "$sub" --label "ws.abs.job=$WS_ABS_JOB" "$@" ;;
+      esac ;;
+  esac
+fi
+exec "$real" "$@"

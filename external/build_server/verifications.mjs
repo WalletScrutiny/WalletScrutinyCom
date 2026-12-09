@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Readable } from 'node:stream';
@@ -47,6 +48,7 @@ import {
   getAssetAttemptKey,
 } from './asset-utils.mjs';
 import { buildScriptExecutionEnv } from './script-env.mjs';
+import { JOB_MARK_ENV, SHIM_DIR, findRealDocker, stopBuild } from './stop-build.mjs';
 import { describeVersionOverride, resolveAndroidWalletVersion } from './apk-version.mjs';
 import { getApkSignerForHashes, missedApkSignerLookups, selectCandidatesBySigner, startApkSignerCycle, verificationHashes } from './apk-signer.mjs';
 
@@ -57,6 +59,13 @@ export const PUBLISHABLE_VERDICTS = ['reproducible', 'not_reproducible', 'ftbfs'
 // differed, but a part could not be compared (iOS, see ios/README.md).
 export const RECORDED_ONLY_VERDICTS = ['inconclusive'];
 
+// The queue's own limit is a backstop for a job that hangs outside its
+// script. It counts from the pick, downloads included, so it is twice the
+// script's limit in startCompilationJob, which stops the build: firing first,
+// it would free the slot and set the row to error while the build still runs
+// (#1050).
+const QUEUE_BACKSTOP_TIMEOUT_MS = 2 * QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000;
+
 /**
  * The verification queue: a p-queue that runs at most one job per appId at a
  * time, and starts a job of a build user only once the gate lets that user
@@ -65,7 +74,7 @@ export const RECORDED_ONLY_VERDICTS = ['inconclusive'];
  * run meanwhile (Bob, 2026-11-27). Add jobs with addJob, which also releases
  * the build user when the job ends.
  */
-export function createVerificationQueue({ gate = buildUserGate, concurrency = QUEUE_CONCURRENCY, timeout = QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000 } = {}) {
+export function createVerificationQueue({ gate = buildUserGate, concurrency = QUEUE_CONCURRENCY, timeout = QUEUE_BACKSTOP_TIMEOUT_MS } = {}) {
   // appIds of the running jobs.
   const runningAppIds = new Set();
   // Set when dequeue pauses because no queued job may start yet: its app is
@@ -1216,9 +1225,15 @@ export async function uploadBuildLock(buildDirForThisVerification, upload = uplo
   }
 }
 
+// How long after the kill at the time limit ABS waits for the recorder to
+// exit before it gives up on it and ends the job anyway.
+const STOPPED_BUILD_EXIT_WAIT_MS = 5 * 60 * 1000;
+
 // With buildUser, the script runs as that user (see build-users.mjs). The
 // caller must hold that user in the gate; the queue's addJob does.
-export async function startCompilationJob(buildDirForThisVerification, script, newWalletVersion, architecture, type, binaryFilePath = null, platform, appId = null, githubToken = null, { buildUser = null, castDir = CAST_DIR } = {}) {
+// A script that outlasts timeoutMs is stopped with everything it started
+// (stop-build.mjs), and the job ends with an error only once it is gone (#1050).
+export async function startCompilationJob(buildDirForThisVerification, script, newWalletVersion, architecture, type, binaryFilePath = null, platform, appId = null, githubToken = null, { buildUser = null, castDir = CAST_DIR, timeoutMs = QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000, exitWaitMs = STOPPED_BUILD_EXIT_WAIT_MS } = {}) {
   const jobInfo = `appId=${appId ?? 'n/a'} version=${newWalletVersion} platform=${platform} arch=${architecture ?? 'n/a'} type=${type ?? 'n/a'}${buildUser ? ` user=${buildUser}` : ''}`;
 
   // The cast goes where the script cannot write, so it cannot be swapped for a
@@ -1229,11 +1244,26 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
   fs.chmodSync(castDirForThisBuild, 0o700);
 
   return new Promise((resolve, reject) => {
-    const controller = new AbortController();
-    const timeoutMs = QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000;
+    const jobMark = randomUUID();
+    let child = null;
+    let timedOut = false;
+    // Settles once the processes are killed and the containers removed.
+    let stopping = null;
+    let exitWaitId = null;
+    const limit = timeoutMs >= 60 * 60 * 1000 ? `${timeoutMs / (60 * 60 * 1000)}h` : `${timeoutMs / 1000}s`;
+    const timeoutError = () => Object.assign(new Error(`Build stopped at the time limit of ${limit}`), { code: null, signal: 'SIGKILL', timedOut: true });
     const timeoutId = setTimeout(() => {
-      appLog.warn(`[QUEUE_INFO] Job timeout after ${QUEUE_TIMEOUT_HOURS}h - aborting process to free queue slot. ${jobInfo} Script: ${script}`);
-      controller.abort();
+      timedOut = true;
+      appLog.warn(`[QUEUE_INFO] Job timeout after ${limit} - stopping the build. ${jobInfo} Script: ${script}`);
+      stopping = stopBuild(child?.pid, jobMark).catch(error => {
+        appLog.error(`[QUEUE_INFO] Stopping the build failed. ${jobInfo} error=${error?.message ?? error}`);
+      });
+      void stopping.then(() => {
+        exitWaitId = setTimeout(() => {
+          appLog.error(`[QUEUE_INFO] Recorder still running ${Math.round(exitWaitMs / 1000)} s after the kill; ending the job without it. ${jobInfo} pid=${child?.pid ?? 'n/a'}`);
+          done(timeoutError());
+        }, exitWaitMs);
+      });
     }, timeoutMs);
 
     let debugTimeoutId = null;
@@ -1244,8 +1274,12 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
       }, debugMs);
     }
 
+    let settled = false;
     const done = (err, result) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeoutId);
+      clearTimeout(exitWaitId);
       if (debugTimeoutId) clearTimeout(debugTimeoutId);
       if (err) {
         appLog.error(`Error recording and executing script: ${err}`);
@@ -1281,6 +1315,7 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
     const env = buildScriptExecutionEnv({ githubToken, appId });
+    env[JOB_MARK_ENV] = jobMark;
     const quotedScriptInvocation = [script, ...scriptArgv].map(shQuote).join(' ');
     const scriptCommand = buildUser
       ? buildUserCommand({
@@ -1303,15 +1338,19 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     );
     appLog.debug(`asciinema inner command: ${asciinemaInnerCommand}`);
 
+    // The docker shim labels the script's containers with jobMark. A build
+    // user's containers need no label: its reset removes them all.
+    const recorderEnv = !buildUser && findRealDocker(env.PATH)
+      ? { ...env, PATH: `${SHIM_DIR}:${env.PATH}` }
+      : env;
     const startedAt = Date.now();
-    const child = spawn(
+    child = spawn(
       'asciinema',
       ['rec', '--overwrite', '-c', asciinemaInnerCommand, castFileName],
       {
         cwd: buildDirForThisVerification,
-        signal: controller.signal,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env
+        env: recorderEnv
       }
     );
 
@@ -1365,7 +1404,10 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
       const writtenVerdict = !signal && scriptFailed
         ? readComparisonResults(buildDirForThisVerification, architecture, appId, newWalletVersion, type)?.verdict
         : null;
-      if (signal) {
+      if (timedOut) {
+        // The recorder dies first; its containers may still be going.
+        void stopping.then(() => done(timeoutError(), null));
+      } else if (signal) {
         done(Object.assign(new Error(`Process killed: ${signal}`), { code: null, signal }), null);
       } else if (PUBLISHABLE_VERDICTS.includes(writtenVerdict)) {
         appLog.info(
