@@ -57,6 +57,43 @@ test.describe('Homepage', () => {
     assertNoConsoleErrors();
   });
 
+  test('the search box at the top searches the wallet directory', async ({ page }, testInfo) => {
+    const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
+
+    await page.goto('/');
+    await expect(page.locator('.AppDisplayCard').first()).toBeVisible({ timeout: 30_000 });
+    await waitForNostrAssetInformation(page);
+
+    await page.locator('#homeIntroSearchInput').fill('mycelium');
+    await page.keyboard.press('Enter');
+
+    await waitForHomepageQueryApplied(page, 'mycelium');
+    await expect(page.locator('#homepageSearch .query-string')).toHaveValue('mycelium');
+    await expect(page.locator('.AppDisplayCard').filter({ hasText: /mycelium/i }).first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.locator('#wallet-directory .home-section__title')).toBeInViewport();
+
+    assertNoConsoleErrors();
+  });
+
+  test('the top of the page links the new features', async ({ page }, testInfo) => {
+    const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
+
+    await page.goto('/');
+    const links = page.locator('.home-features .home-feature');
+    await expect(links).toHaveCount(3);
+
+    const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute('href')));
+    expect(hrefs).toEqual(['/reproduced/', '/news/', '/androidApp/']);
+    for (const href of hrefs) {
+      const response = await page.request.get(href);
+      expect(response.status(), href).toBe(200);
+    }
+
+    assertNoConsoleErrors();
+  });
+
   test('filters a common term within a performance budget', async ({ page }, testInfo) => {
     const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
 
