@@ -277,7 +277,8 @@
         color: var(--text);
         font-weight: 400;
         text-align: left;
-        grid-template-columns: auto 1fr 130px;
+        // name and icon take the left half, the stats the right half
+        grid-template-columns: auto minmax(0, 1fr) calc((100% - 15px) / 2);
         column-gap: 15px;
         row-gap: 5px;
         padding: 15px 20px;
