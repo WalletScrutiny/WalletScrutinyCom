@@ -63,6 +63,7 @@ export function reproducedRows(verifications, wallets, now = Math.floor(Date.now
       date: entry.first,
       lastDate: entry.last,
       verifiers: entry.reproducedBy.size,
+      verifierPubkeys: [...entry.reproducedBy],
       against: entry.against.size,
     });
   }

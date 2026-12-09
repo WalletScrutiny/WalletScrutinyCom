@@ -10,7 +10,8 @@ import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
 import { loadTip } from './source-analysis-export.mjs';
 import { walletOf, walletItem } from './used-by-wallets.mjs';
 import { wsIcon } from './icon.mjs';
-import { el } from './html-utils.mjs';
+import { el, isSha256Hex } from './html-utils.mjs';
+import { renderProfilePictures } from './assets-table-profiles.js';
 
 const PAGE_ROWS = 100;
 
@@ -40,7 +41,7 @@ function rowNode({ date, title, url, external = false, version, tag, note }) {
 
 /** A list by month under its lead line (and [extra], if any), [PAGE_ROWS] rows at a time; [empty] when there are no rows. */
 function renderList(root, list, shown = PAGE_ROWS) {
-  const { rows, lead, extra = null, empty, toRow } = list;
+  const { rows, lead, extra = null, empty, toRow, painted = null } = list;
   root.replaceChildren();
   if (!rows.length) {
     root.append(el('p', { className: 'reproduced__status' }, empty));
@@ -65,6 +66,15 @@ function renderList(root, list, shown = PAGE_ROWS) {
     more.addEventListener('click', () => renderList(root, list, shown + PAGE_ROWS));
     root.append(more);
   }
+  painted?.(rows.slice(0, shown));
+}
+
+/** The pictures of the verifiers who reproduced it, filled in by renderProfilePictures, then their count. */
+function verifiersNote(row) {
+  const pubkeys = (row.verifierPubkeys || []).filter(isSha256Hex);
+  return el('span', { className: 'reproduced__verifiers' },
+    ...pubkeys.map(pubkey => el('span', { className: `reproduced__avatar profile-${pubkey}` })),
+    plural(row.verifiers, 'verifier', 'verifiers'));
 }
 
 export function renderReproduced(root, { rows, summary }) {
@@ -75,9 +85,14 @@ export function renderReproduced(root, { rows, summary }) {
       + `In the last 30 days: ${plural(summary.recentVersions, 'version', 'versions')} of ${plural(summary.recentWallets, 'wallet', 'wallets')}.`,
     toRow: row => ({
       date: row.date, title: row.title, url: row.url, version: row.version, tag: row.platform,
-      note: [plural(row.verifiers, 'verifier', 'verifiers'),
-        row.against ? `${plural(row.against, 'verifier', 'verifiers')} could not reproduce it` : ''].filter(Boolean).join(' · '),
+      note: el('span', {}, verifiersNote(row),
+        row.against ? ` · ${plural(row.against, 'verifier', 'verifiers')} could not reproduce it` : null),
     }),
+    painted: shownRows => {
+      if (typeof window !== 'undefined' && window.getNostrProfile) {
+        renderProfilePictures([...new Set(shownRows.flatMap(row => row.verifierPubkeys || []).filter(isSha256Hex))]);
+      }
+    },
   });
 }
 
