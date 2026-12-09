@@ -740,7 +740,9 @@ export async function addJobToQueue({
   // saved script; publishResult takes the place of
   // createVerificationAfterCompilation, with the same arguments.
   prepareLaunch = null,
-  publishResult = createVerificationAfterCompilation
+  publishResult = createVerificationAfterCompilation,
+  // Tests only: a time limit shorter than QUEUE_TIMEOUT_HOURS.
+  timeoutMs = undefined
 }) {
   if (isShutdownRequested()) {
     appLog.info('[QUEUE_INFO] Shutdown requested; not queueing new job.');
@@ -773,7 +775,8 @@ export async function addJobToQueue({
     downloadedFileName,
     outputFileName,
     githubToken,
-    prepareLaunch
+    prepareLaunch,
+    timeoutMs
   };
 
   const verificationAttemptRow = {
@@ -828,8 +831,9 @@ export async function addJobToQueue({
       appLog.error('Script execution job failed:', err);
       verificationsLog.info(`--- ${appId} ${newWalletVersion} | Script execution job failed: ${architecture ? architecture : ''} ${type ? type : ''} ${err?.message ?? String(err)}`);
       // A script that ran to its end leaves a cast, which holdBackOutage and
-      // holdBackNoVerdict read.
-      return { failed: true, castFileName: err?.castFileName ?? null, exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null };
+      // holdBackNoVerdict read. A script stopped at the time limit did not: it
+      // stays an error, never retried or alerted as a run without a verdict.
+      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null };
     }),
     {
       appId,
@@ -1046,7 +1050,8 @@ async function runJobWithPreparation({
   downloadedFileName,
   outputFileName,
   githubToken,
-  prepareLaunch
+  prepareLaunch,
+  timeoutMs
 }) {
   const claimedWalletVersion = newWalletVersion;
   const safeVersion = sanitizeFilesystemSegment(newWalletVersion);
@@ -1127,7 +1132,7 @@ async function runJobWithPreparation({
     return null;
   }
 
-  const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser });
+  const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser, timeoutMs });
   return {
     ...result,
     binaryFilePath,

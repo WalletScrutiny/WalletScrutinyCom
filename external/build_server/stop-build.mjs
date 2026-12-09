@@ -62,12 +62,13 @@ export function processTree(rootPid, parents = readParentPids()) {
   return tree;
 }
 
-function signal(pid, sig) {
+/** Sends sig to pid; returns null when it was sent, else the error code. */
+function signal(pid, sig, kill) {
   try {
-    process.kill(pid, sig);
-    return true;
-  } catch {
-    return false;
+    kill(pid, sig);
+    return null;
+  } catch (error) {
+    return error?.code ?? 'unknown';
   }
 }
 
@@ -75,24 +76,30 @@ function signal(pid, sig) {
  * Kills rootPid and everything below it. The tree is first frozen with
  * SIGSTOP, so that no process forks a new child or is handed to init when its
  * parent dies before the kill reaches it.
- * @returns {number} Number of processes killed
+ * Processes of another user, such as sudo and a build user's build, cannot
+ * be signalled (EPERM); the build user's reset after the job ends those.
+ * @returns {{killed: number, denied: number}} Processes killed, and those not
+ *   killed for lack of permission
  */
-export async function killProcessTree(rootPid) {
+export async function killProcessTree(rootPid, { kill = (pid, sig) => process.kill(pid, sig) } = {}) {
   const stopped = new Set();
   for (let round = 0; round < 50; round++) {
     const fresh = [...processTree(rootPid)].filter(pid => !stopped.has(pid));
     if (fresh.length === 0) break;
     for (const pid of fresh) {
-      signal(pid, 'SIGSTOP');
+      void signal(pid, 'SIGSTOP', kill);
       stopped.add(pid);
     }
     await sleep(20);
   }
   let killed = 0;
+  let denied = 0;
   for (const pid of stopped) {
-    if (signal(pid, 'SIGKILL')) killed++;
+    const failure = signal(pid, 'SIGKILL', kill);
+    if (failure === null) killed++;
+    else if (failure === 'EPERM') denied++;
   }
-  return killed;
+  return { killed, denied };
 }
 
 /** Ids of the podman containers whose conmon carries the job's mark. */
@@ -163,8 +170,9 @@ export async function removeJobContainers(mark, { runCommand = run } = {}) {
  * Containers go second, so the killed client cannot start a new one.
  */
 export async function stopBuild(rootPid, mark) {
-  const killed = rootPid ? await killProcessTree(rootPid) : 0;
+  const { killed, denied } = rootPid ? await killProcessTree(rootPid) : { killed: 0, denied: 0 };
   const containers = await removeJobContainers(mark);
-  appLog.warn(`[QUEUE_INFO] Stopped build ${mark}: killed ${killed} process(es), removed ${containers.length} container(s)${containers.length ? ` (${containers.map(id => id.slice(0, 12)).join(', ')})` : ''}.`);
-  return { killed, containers };
+  const deniedNote = denied ? `, could not kill ${denied} process(es) of another user (EPERM; a build user's reset ends them after the job)` : '';
+  appLog.warn(`[QUEUE_INFO] Stopped build ${mark}: killed ${killed} process(es)${deniedNote}, removed ${containers.length} container(s)${containers.length ? ` (${containers.map(id => id.slice(0, 12)).join(', ')})` : ''}.`);
+  return { killed, denied, containers };
 }
