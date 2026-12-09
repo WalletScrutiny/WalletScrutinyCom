@@ -22,8 +22,9 @@
 #                  can read a command line.
 #
 # Environment:
-# GITHUB_TOKEN     Same as -g; -g wins if both are given. The steps below get the
-#                  token through the environment, never as an argument.
+# GITHUB_TOKEN     Same as -g; -g wins if both are given. Only the three steps
+#                  that ask GitHub (removed check, desktop, hardware) get the
+#                  token, through their environment, never as an argument.
 # PPQ_API_KEY      Optional key that enables the feature verification step.
 
 set -e    # Enable strict mode: stop on any error
@@ -45,11 +46,9 @@ do
 
   esac
 done
-if [ -n "$githubToken" ]; then
-  export GITHUB_TOKEN="$githubToken"
-else
-  unset GITHUB_TOKEN
-fi
+# Keep the token out of the environment of every other step (npm install and
+# its install scripts, the other checks); the three GitHub steps get it below.
+unset GITHUB_TOKEN
 
 print_refresh_section "Installing node packages"
 if ! npm install; then
@@ -101,7 +100,7 @@ if ! node scripts/zapstoreCheck.mjs; then
 fi
 
 print_refresh_section "Removed check (Play delistings vs. F-Droid, Zapstore, GitHub releases)"
-if ! node scripts/removedCheck.mjs; then
+if ! GITHUB_TOKEN="$githubToken" node scripts/removedCheck.mjs; then
   echo "ERROR: Failed to run removedCheck.mjs"
   exit 1
 fi
@@ -114,7 +113,7 @@ fi
 
 print_refresh_section "Refreshing Desktop apps"
 if [ -n "$githubToken" ]; then
-  if ! node scripts/refreshDesktop.mjs -r; then
+  if ! GITHUB_TOKEN="$githubToken" node scripts/refreshDesktop.mjs -r; then
     echo "ERROR: Failed to refresh Desktop apps"
     exit 1
   fi
@@ -124,7 +123,7 @@ fi
 
 print_refresh_section "Refreshing Hardware apps"
 if [ -n "$githubToken" ]; then
-  if ! node scripts/refreshHardware.mjs; then
+  if ! GITHUB_TOKEN="$githubToken" node scripts/refreshHardware.mjs; then
     echo "ERROR: Failed to refresh Hardware apps"
     exit 1
   fi
