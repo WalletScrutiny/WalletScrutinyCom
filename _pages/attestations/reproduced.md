@@ -49,6 +49,12 @@ permalink: /reproduced/
   .reproduced__list { list-style: none; margin: 0; padding: 0; }
   .reproduced__row { display: grid; grid-template-columns: 7.5em 1fr auto; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
   .reproduced__date, .reproduced__who, .reproduced__platform { color: var(--neutral-3); font-size: .9em; }
+  /* the verifiers' pictures before their count; hovering one shows the profile card */
+  .reproduced__verifiers { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+  .reproduced__avatar { display: inline-flex; }
+  .reproduced__avatar .profile-circle-container { display: flex; }
+  .reproduced__avatar .profile-circle { width: 22px; height: 22px; margin: 0; }
+  .reproduced__avatar:last-of-type { margin-right: .3em; }
   .reproduced__version { font-variant-numeric: tabular-nums; opacity: .8; }
   .reproduced__more { margin-top: 1em; }
   @media (max-width: 600px) {
