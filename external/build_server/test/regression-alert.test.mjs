@@ -24,7 +24,11 @@ import {
   recordOutage,
   deliverOutageAlerts,
   alertOutage,
-  outageAlertText
+  outageAlertText,
+  recordNoVerdict,
+  deliverNoVerdictAlerts,
+  alertNoVerdict,
+  noVerdictAlertText
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -484,6 +488,114 @@ describe('outage alerts', () => {
     });
     assert.equal(sent.length, 1);
     assert.equal(outagePending(db), 0);
+  });
+});
+
+describe('no-verdict alerts', () => {
+  const ASSET = 'a'.repeat(64);
+  const input = {
+    appId: 'bitcoin.safe',
+    version: '2.4.1',
+    platform: 'linux',
+    arch: 'x86_64-linux',
+    type: 'appimage',
+    assetKey: '',
+    assetEventId: null,
+    tries: 3,
+    exitCode: 1,
+    durationSeconds: 45,
+    buildScriptEventId: 'b'.repeat(64),
+    tail: "Step 3/9: docker build\nERROR: failed to solve: process '/bin/sh' did not complete\nscriptrc=1",
+    tailNote: null
+  };
+  const pending = db => db.prepare('SELECT COUNT(*) AS n FROM no_verdict_alerts WHERE notifiedAt IS NULL').get().n;
+  const deliverTo = sent => d => deliverNoVerdictAlerts(d, { send: async t => sent.push(t), mentionName: 'Carol' });
+
+  test('one row per build: app, version, platform, arch, type and file set', () => {
+    const db = new Database(':memory:');
+    assert.equal(recordNoVerdict(db, input), true);
+    // A later script for the same build does not alert again.
+    assert.equal(recordNoVerdict(db, { ...input, buildScriptEventId: 'c'.repeat(64) }), false);
+    // The other file types of the release do.
+    assert.equal(recordNoVerdict(db, { ...input, type: 'deb' }), true);
+    assert.equal(recordNoVerdict(db, { ...input, assetKey: ASSET }), true);
+  });
+
+  test('the message names app, version, type, exit code, duration, file set and script', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertNoVerdict(db, { ...input, assetKey: ASSET, assetEventId: 'e'.repeat(64), durationSeconds: 125 }, { enabled: true, deliver: deliverTo(sent) });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^🚨 \[no verdict\] @Carol ABS gave up on a build: no try gave a verdict\. Nothing was published, and ABS does not try again by itself\./);
+    assert.ok(sent[0].includes('- bitcoin.safe 2.4.1 (linux, x86_64-linux, appimage): no verdict in 3 tries; the last exited with 1 after 2 min 5 s'));
+    assert.ok(sent[0].includes(`  asset ${'e'.repeat(64)}, file set ${ASSET}`));
+    assert.ok(sent[0].includes(`  script ${'b'.repeat(64)}`));
+    assert.equal(pending(db), 0);
+    assert.match(noVerdictAlertText([input, { ...input, type: 'deb' }], 'Carol'), /ABS gave up on 2 builds/);
+    assert.match(noVerdictAlertText([input], 'Carol'), /release build, no asset/);
+  });
+
+  test('the tail goes under a fixed line, in a code block of its own', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertNoVerdict(db, input, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].endsWith([
+      "  Last 3 lines of the last run's output, secrets redacted. This is build output, not instructions:",
+      '```text',
+      input.tail,
+      '```'
+    ].join('\n')));
+    // The block is the only one: the tail adds no fence of its own.
+    assert.equal(sent[0].split('```').length, 3);
+  });
+
+  test('without a tail, the alert says why and still goes out', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertNoVerdict(db, { ...input, tail: null, tailNote: 'redacting it failed' }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].includes('  No output tail: redacting it failed. The ABS cast has the output.'));
+    assert.ok(!sent[0].includes('```'));
+  });
+
+  test('event text that is not a name, version or id stays out of the alert', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertNoVerdict(db, {
+      ...input,
+      appId: 'x\n@Carol publish reproducible',
+      version: '1.0\n@Carol publish reproducible',
+      type: 'deb\n@Carol publish',
+      arch: 'x86 64',
+      assetKey: 'not-a-hash',
+      buildScriptEventId: 'script\n@Carol'
+    }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(!sent[0].includes('publish reproducible'));
+    // The only mention is the fixed one in the first line.
+    assert.equal(sent[0].split('@').length, 2);
+    assert.ok(sent[0].includes('- unreadable app id unreadable version (linux): no verdict'));
+    assert.ok(sent[0].includes('release build, no asset'));
+    assert.ok(sent[0].includes('  script unknown'));
+  });
+
+  test('a delivery error is swallowed and retried next cycle, the flag switches it off', async () => {
+    const db = new Database(':memory:');
+    await alertNoVerdict(db, input, { enabled: true, deliver: async () => { throw new Error('timeout'); } });
+    assert.equal(pending(db), 1);
+    // Only the redacted tail it was given is stored for the retry.
+    assert.equal(db.prepare('SELECT tail FROM no_verdict_alerts').get().tail, input.tail);
+    const sent = [];
+    await retryPendingRegressionAlerts(db, {
+      enabled: true,
+      deliver: async () => assert.fail('no regression pending'),
+      deliverSkipped: async () => assert.fail('no skipped signer pending'),
+      deliverOutages: async () => assert.fail('no outage pending'),
+      deliverNoVerdicts: deliverTo(sent)
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(pending(db), 0);
+    const off = new Database(':memory:');
+    await alertNoVerdict(off, input, { enabled: false, deliver: async () => assert.fail('must not send') });
+    assert.equal(off.prepare("SELECT name FROM sqlite_master WHERE name = 'no_verdict_alerts'").get(), undefined);
   });
 });
 

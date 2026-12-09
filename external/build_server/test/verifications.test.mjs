@@ -6,10 +6,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
 
-import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackOutage, queue, startCompilationJob, uploadBuildLock } from '../verifications.mjs';
+import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackNoVerdict, holdBackOutage, queue, startCompilationJob, uploadBuildLock } from '../verifications.mjs';
 import { initDb, closeDb, insert, getById, findQueuedOrErroredSimilarAttempt, findErroredAttemptForBuildScript } from '../ddbbUtils.mjs';
 import { DEBUG_APP_IDS } from '../config/config.mjs';
 import { assetBundleRegistrationKind, assetRegistrationKind } from '../nostr-constants.mjs';
+import { appLog, verificationsLog } from '../logger.mjs';
 
 const debugBuildDir = fileURLToPath(new URL('../build_server_build_dir', import.meta.url));
 const tempDirs = [];
@@ -484,6 +485,35 @@ describe('startCompilationJob exit codes', () => {
     }
   });
 
+  test('what the recorder prints reaches the error and the log only redacted, with exit code and duration', async () => {
+    const binDir = makeTempDir('leaky-asciinema-bin');
+    const token = `ghp_${'StdErr0ut'.repeat(4)}`;
+    fs.writeFileSync(path.join(binDir, 'asciinema'), `#!/bin/sh\necho "> Authorization: token ${token}" >&2\necho "scriptrc=4" > "$5"\nexit 4\n`, { mode: 0o755 });
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${originalPath}`;
+    const logged = [];
+    const originalWarn = appLog.warn;
+    appLog.warn = (...args) => { logged.push(args.map(String).join(' ')); };
+    try {
+      const buildDir = makeTempDir('leaky-stderr');
+      await assert.rejects(
+        startCompilationJob(buildDir, writeScript(buildDir, 'true'), '1.0.0', null, null, null, 'android', 'com.example'),
+        error => {
+          assert.match(error.message, /exited with code 4: > Authorization: \[REDACTED\]/);
+          assert.ok(!error.message.includes(token));
+          assert.equal(error.code, 4);
+          assert.ok(Number.isInteger(error.durationSeconds));
+          return true;
+        }
+      );
+      assert.ok(logged.some(line => line.includes('child close stderr')));
+      assert.ok(!logged.some(line => line.includes(token)));
+    } finally {
+      process.env.PATH = originalPath;
+      appLog.warn = originalWarn;
+    }
+  });
+
   test('rejects when the script writes a verdict the server does not publish', async () => {
     const restorePath = installFakeAsciinema();
     try {
@@ -641,6 +671,190 @@ describe('holdBackOutage', () => {
     insert(attemptRow({ endResult: 'not_reproducible' }));
     const rowId = insert(attemptRow());
     assert.equal(await holdBackOutage(finishedRun('outage-after-verdict', OUTAGE_LINES), attemptRow(), rowId, { enabled: true, alert: noAlert }), 'retry');
+  });
+});
+
+describe('holdBackNoVerdict', () => {
+  const ASSET = 'c'.repeat(64);
+  const TOKEN = `ghp_${'N0tReal'.repeat(6)}`;
+  const FAILED_LINES = ['Step 3/9 : RUN ./gradlew assembleRelease\r\n', `+ echo token ${TOKEN}\r\n`, 'FAILURE: Build failed with an exception.\r\nscriptrc=1\r\n'];
+
+  function attemptRow(overrides = {}) {
+    return {
+      appId: 'com.example',
+      platform: 'android',
+      version: '1.2.3',
+      arch: '',
+      type: '',
+      verificationId: 'verif-1',
+      buildScriptEventId: 'd'.repeat(64),
+      assetKey: ASSET,
+      endResult: 'queued',
+      ...overrides,
+    };
+  }
+
+  function finishedRun(label, outputs, { verdict = null, failed = !verdict } = {}) {
+    const buildDir = makeTempDir(label);
+    const castFileName = path.join(makeTempDir(`${label}-cast`), 'build.cast');
+    const lines = [JSON.stringify({ version: 2, width: 80, height: 24 })];
+    outputs.forEach((text, i) => lines.push(JSON.stringify([i, 'o', text])));
+    fs.writeFileSync(castFileName, lines.join('\n') + '\n');
+    if (verdict) {
+      fs.writeFileSync(path.join(buildDir, 'COMPARISON_RESULTS.yaml'), `verdict: ${verdict}\n`);
+    }
+    return failed
+      ? { failed: true, castFileName, exitCode: 1, durationSeconds: 45 }
+      : { castFileName, buildDirForThisVerification: buildDir, exitCode: 0, durationSeconds: 45 };
+  }
+
+  function freshDb() {
+    closeDb();
+    initDb();
+  }
+
+  const noAlert = async () => assert.fail('must not alert');
+  const tailOf = () => ({ tail: 'FAILURE: Build failed with an exception.', note: undefined });
+
+  test('a run that exited without a verdict becomes a no_verdict row and is tried again', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-failed', FAILED_LINES), attemptRow(), rowId, { enabled: true, alert: noAlert }), 'retry');
+    assert.equal(getById(rowId).endResult, 'no_verdict');
+    // Neither lookup that blocks a build finds it, so no next script is tried yet.
+    assert.equal(findQueuedOrErroredSimilarAttempt(attemptRow()), undefined);
+    assert.equal(findErroredAttemptForBuildScript(attemptRow()), undefined);
+  });
+
+  test('so does a run that exited 0 without a verdict, or with one ABS does not know', async () => {
+    freshDb();
+    for (const [label, verdict] of [['nv-zero', null], ['nv-unknown', 'maybe']]) {
+      const rowId = insert(attemptRow({ version: label }));
+      const run = finishedRun(label, FAILED_LINES, { verdict, failed: false });
+      assert.equal(await holdBackNoVerdict(run, attemptRow({ version: label }), rowId, { enabled: true, alert: noAlert }), 'retry', label);
+    }
+  });
+
+  test('a verdict, a recorded-only result, a killed job or the flag off take the usual path', async () => {
+    freshDb();
+    const rowId = insert(attemptRow());
+    for (const verdict of ['reproducible', 'not_reproducible', 'ftbfs', 'inconclusive']) {
+      assert.equal(await holdBackNoVerdict(finishedRun(`nv-${verdict}`, FAILED_LINES, { verdict }), attemptRow(), rowId, { enabled: true, alert: noAlert }), null, verdict);
+    }
+    assert.equal(await holdBackNoVerdict(null, attemptRow(), rowId, { enabled: true, alert: noAlert }), null);
+    assert.equal(await holdBackNoVerdict({ failed: true, castFileName: null }, attemptRow(), rowId, { enabled: true, alert: noAlert }), null);
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-off', FAILED_LINES), attemptRow(), rowId, { enabled: false, alert: noAlert }), null);
+    assert.equal(getById(rowId).endResult, 'queued');
+  });
+
+  test('the third try gives up and alerts with what the alert needs', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    const rowId = insert(attemptRow());
+    const alerts = [];
+    const held = await holdBackNoVerdict(finishedRun('nv-third', FAILED_LINES), attemptRow(), rowId, {
+      assetEventId: 'e'.repeat(64),
+      enabled: true,
+      tailOf,
+      alert: async (db, alertRow) => { alerts.push(alertRow); }
+    });
+    assert.equal(held, 'gave-up');
+    // The caller marks the row as error, which tries the next script.
+    assert.equal(getById(rowId).endResult, 'queued');
+    assert.deepEqual(alerts, [{
+      appId: 'com.example',
+      version: '1.2.3',
+      platform: 'android',
+      arch: '',
+      type: '',
+      assetKey: ASSET,
+      assetEventId: 'e'.repeat(64),
+      tries: 3,
+      exitCode: 1,
+      durationSeconds: 45,
+      buildScriptEventId: 'd'.repeat(64),
+      tail: 'FAILURE: Build failed with an exception.',
+      tailNote: null
+    }]);
+  });
+
+  test('no alert while another script is left for the build', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    const rowId = insert(attemptRow());
+    // Given up for this script, so the caller tries the next one; no alert.
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-next', FAILED_LINES), attemptRow(), rowId, { enabled: true, tailOf, alert: noAlert, hasNextScript: () => true }), 'gave-up');
+    // The last script of the build alerts.
+    const last = attemptRow({ buildScriptEventId: '9'.repeat(64) });
+    insert({ ...last, endResult: 'no_verdict' });
+    insert({ ...last, endResult: 'no_verdict' });
+    const lastRowId = insert(last);
+    const alerts = [];
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-last', FAILED_LINES), last, lastRowId, { enabled: true, tailOf, alert: async (db, alertRow) => { alerts.push(alertRow.buildScriptEventId); }, hasNextScript: () => false }), 'gave-up');
+    assert.deepEqual(alerts, ['9'.repeat(64)]);
+  });
+
+  test('outage runs and no-verdict runs share the three tries', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'outage' }));
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    const rowId = insert(attemptRow());
+    let alerted = 0;
+    assert.equal(await holdBackNoVerdict(finishedRun('nv-shared', FAILED_LINES), attemptRow(), rowId, { enabled: true, tailOf, alert: async () => { alerted++; } }), 'gave-up');
+    assert.equal(alerted, 1);
+  });
+
+  test('the tail is redacted by default and never logged', async () => {
+    freshDb();
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    insert(attemptRow({ endResult: 'no_verdict' }));
+    const rowId = insert(attemptRow());
+    const logged = [];
+    const spied = [appLog, verificationsLog].flatMap(log => ['debug', 'info', 'warn', 'error'].map(level => [log, level, log[level]]));
+    for (const [log, level] of spied) log[level] = (...args) => { logged.push(args.map(String).join(' ')); };
+    const alerts = [];
+    try {
+      await holdBackNoVerdict(finishedRun('nv-redact', FAILED_LINES), attemptRow(), rowId, {
+        enabled: true,
+        alert: async (db, alertRow) => { alerts.push(alertRow); }
+      });
+    } finally {
+      for (const [log, level, original] of spied) log[level] = original;
+    }
+    assert.ok(alerts[0].tail.includes('FAILURE: Build failed'));
+    assert.ok(!alerts[0].tail.includes(TOKEN));
+    assert.ok(logged.length > 0);
+    for (const line of logged) {
+      assert.ok(!line.includes(TOKEN) && !line.includes('Build failed with an exception'), line);
+    }
+  });
+});
+
+describe('holdBackOutage logs the first outage line only redacted', () => {
+  test('a token on the outage line does not reach the log, and a failed redaction drops the line', async () => {
+    closeDb();
+    initDb();
+    const token = `ghp_${'0utAge'.repeat(7)}`;
+    const row = { appId: 'com.example', platform: 'android', version: '1.2.3', arch: '', type: '', verificationId: 'v', buildScriptEventId: 's', assetKey: 'f'.repeat(64), endResult: 'queued' };
+    const castFileName = path.join(makeTempDir('outage-log'), 'build.cast');
+    fs.writeFileSync(castFileName, [JSON.stringify({ version: 2 }), JSON.stringify([0, 'o', `curl https://x:${token}@example.org/a: The requested URL returned error: 503\r\nscriptrc=1\r\n`])].join('\n') + '\n');
+    for (const [redactOutput, expectFirst] of [[undefined, true], [() => null, false]]) {
+      const logged = [];
+      const original = appLog.info;
+      appLog.info = (...args) => { logged.push(args.map(String).join(' ')); };
+      try {
+        const rowId = insert(row);
+        await holdBackOutage({ failed: true, castFileName }, row, rowId, { enabled: true, alert: async () => {}, ...(redactOutput && { redactOutput }) });
+      } finally {
+        appLog.info = original;
+      }
+      const signLine = logged.find(line => line.includes('HTTP 5xx on'));
+      assert.ok(signLine);
+      assert.ok(!logged.some(line => line.includes(token)));
+      assert.equal(signLine.includes('first: curl https://[REDACTED]@example.org'), expectFirst, signLine);
+    }
   });
 });
 
