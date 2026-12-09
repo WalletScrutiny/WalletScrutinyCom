@@ -18,8 +18,12 @@
 # -g <githubToken> GitHub token required for desktop/hardware refresh tasks.
 #                  If omitted, desktop/hardware refresh is skipped and the removed
 #                  check asks GitHub unauthenticated (rate-limited).
+#                  On a shared machine use GITHUB_TOKEN instead: other accounts
+#                  can read a command line.
 #
 # Environment:
+# GITHUB_TOKEN     Same as -g; -g wins if both are given. The steps below get the
+#                  token through the environment, never as an argument.
 # PPQ_API_KEY      Optional key that enables the feature verification step.
 
 set -e    # Enable strict mode: stop on any error
@@ -31,6 +35,7 @@ source "$ROOT/scripts/refresh-ui.sh"
 # run this using Docker:
 # docker run --rm -v$PWD:/mnt --workdir=/mnt node bash ./refresh.sh
 
+githubToken=${GITHUB_TOKEN:-}
 while getopts a:g: option
 do
   case "${option}"
@@ -40,6 +45,11 @@ do
 
   esac
 done
+if [ -n "$githubToken" ]; then
+  export GITHUB_TOKEN="$githubToken"
+else
+  unset GITHUB_TOKEN
+fi
 
 print_refresh_section "Installing node packages"
 if ! npm install; then
@@ -91,10 +101,7 @@ if ! node scripts/zapstoreCheck.mjs; then
 fi
 
 print_refresh_section "Removed check (Play delistings vs. F-Droid, Zapstore, GitHub releases)"
-if [ -n "$githubToken" ]; then
-  removedCheckArgs=(-g "$githubToken")
-fi
-if ! node scripts/removedCheck.mjs "${removedCheckArgs[@]}"; then
+if ! node scripts/removedCheck.mjs; then
   echo "ERROR: Failed to run removedCheck.mjs"
   exit 1
 fi
@@ -107,7 +114,7 @@ fi
 
 print_refresh_section "Refreshing Desktop apps"
 if [ -n "$githubToken" ]; then
-  if ! node scripts/refreshDesktop.mjs -r -g "$githubToken"; then
+  if ! node scripts/refreshDesktop.mjs -r; then
     echo "ERROR: Failed to refresh Desktop apps"
     exit 1
   fi
@@ -117,7 +124,7 @@ fi
 
 print_refresh_section "Refreshing Hardware apps"
 if [ -n "$githubToken" ]; then
-  if ! node scripts/refreshHardware.mjs -g "$githubToken"; then
+  if ! node scripts/refreshHardware.mjs; then
     echo "ERROR: Failed to refresh Hardware apps"
     exit 1
   fi

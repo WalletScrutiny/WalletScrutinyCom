@@ -7,7 +7,7 @@
 
 import path from 'path';
 import { parseCliFlags } from './helper.mjs';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { spawn } from 'child_process';
 import {
   colors,
@@ -277,7 +277,7 @@ async function fetchOneKeyVersion(model, repoPath, token) {
   }
 }
 
-async function fetchTrezorVersion(firmwareCode, token) {
+export async function fetchTrezorVersion(firmwareCode, token) {
   const modelMap = {
     'trezor-one': 'T1B1',
     'trezor-t': 'T2T1',
@@ -296,12 +296,11 @@ async function fetchTrezorVersion(firmwareCode, token) {
       const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'trezor_fextractor.mjs');
       const args = ['--json', '--model', trezorModel];
       
-      if (token) {
-        args.unshift('-g', token);
-      }
-      
+      // The extractor reads GITHUB_TOKEN; an argument would show the token
+      // to every account on the host (#1049).
       const child = spawn('node', [scriptPath, ...args], {
-        stdio: ['pipe', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: token ? { ...process.env, GITHUB_TOKEN: token } : process.env
       });
       
       let stdout = '';
@@ -487,7 +486,9 @@ Examples:
 }
 
 // Run the script
-main().catch(error => {
-  console.error(`${colors.red}Unexpected error:${colors.reset} ${error.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    console.error(`${colors.red}Unexpected error:${colors.reset} ${error.message}`);
+    process.exit(1);
+  });
+}
