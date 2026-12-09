@@ -1,5 +1,5 @@
 /**
- * Test 7d: the build's own download list (issue 1000, step 2).
+ * Test 7d: the build's own download list (issue 1000, step 2; JavaScript: issue 1045).
  *
  * A reproducible build verification may carry `build-lock.json` as an output
  * file (`["output-file", "build-lock.json", <sha256>]`, see
@@ -7,7 +7,8 @@
  * build downloaded, written by scripts/rb/ws-buildlock.sh. Gradle's own
  * resolution (test 7b) lists what the build files ask for; this file lists
  * what the build really fetched, so modules only it knows get the same
- * known-vulnerability check (test 10) as every other row.
+ * known-vulnerability check (test 10) as every other row. The same goes for
+ * its JavaScript packages (`npm` entries, ws-buildlock.sh 0.4.0 and later).
  *
  * The file is fetched by its sha256 from files.nostr.info and read only when
  * the hash matches; a copy that matched is kept next to the database
@@ -25,7 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
-import { uncheckableReason } from './osv.mjs';
+import { berryResolution, queryName, uncheckableReason } from './osv.mjs';
 import { COUNTED_TARGETS, buildLockLockfile, targetOfLockfileInRepository } from '../products.mjs';
 
 export const BLOSSOM_SERVER = 'https://files.nostr.info';
@@ -109,6 +110,10 @@ export function parseBuildLock(text) {
     commit: doc.schema >= 2 ? str(doc.commit) : null,
     generatedAt: str(doc.generatedAt),
     artifacts: doc.artifacts.filter(a => a && typeof a === 'object'),
+    // the release's JavaScript lockfiles and whether the build left them as committed (0.4.0 and later)
+    jsLockfiles: (Array.isArray(doc.jsLockfiles) ? doc.jsLockfiles : [])
+      .filter(j => j && typeof j.path === 'string' && j.path)
+      .map(j => ({ path: j.path, sameAsCommitted: typeof j.sameAsCommitted === 'boolean' ? j.sameAsCommitted : null })),
   };
 }
 
@@ -136,6 +141,92 @@ export function gradleModules(artifacts) {
     modules.get(key).files.push({ file: a.file || null, sha256: a.sha256 || null });
   }
   return modules;
+}
+
+/**
+ * name@version -> the JavaScript package, from the npm entries, with the
+ * files of the checkout it was read from (`from`). A package from git or a
+ * URL is not the registry package of the same name and version (a fork may
+ * claim both): it is kept beside it, under name@version@source, and stays
+ * one the vulnerability check cannot look up.
+ */
+export function npmPackages(artifacts) {
+  const packages = new Map();
+  for (const a of artifacts) {
+    if (a.ecosystem !== 'npm' || typeof a.name !== 'string' || !a.name || !a.version) continue;
+    const resolved = typeof a.resolved === 'string' ? a.resolved : '';
+    const version = String(a.version);
+    const elsewhere = uncheckableReason({ ecosystem: 'npm', name: a.name, version, resolved: patchBase(resolved, version) }) === 'git-or-path';
+    const key = elsewhere ? `${a.name}@${version}@${resolved}` : `${a.name}@${version}`;
+    if (!packages.has(key)) {
+      packages.set(key, { name: a.name, version, resolved, integrity: typeof a.integrity === 'string' ? a.integrity : '', from: [] });
+    }
+    const p = packages.get(key);
+    if (typeof a.from === 'string' && !p.from.includes(a.from)) p.from.push(a.from);
+    if (!p.integrity && typeof a.integrity === 'string') p.integrity = a.integrity;
+  }
+  return packages;
+}
+
+// Yarn 1 and bun keep no list of what they installed, so ws-buildlock.sh
+// reads their lockfile as the build left it (and pnpm's, or yarn berry's,
+// when node_modules is gone): such a list can name more than was installed,
+// packages for other platforms and developer tools.
+const LOCKFILE_LIST = /(^|\/)(yarn\.lock|bun\.lock|pnpm-lock\.yaml)$/;
+
+// A yarn berry patch of a registry package
+// (`resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d`)
+// as the registry package it patches (`resolve@npm:1.22.8`), so the
+// vulnerability check looks it up: a patch rarely fixes an advisory, and OSV
+// cannot look up a patch. The same string for anything else.
+function patchBase(resolved, version) {
+  const b = berryResolution(resolved);
+  if (!b || !b.ref.startsWith('patch:')) return resolved;
+  let inner;
+  try { inner = decodeURIComponent(b.ref.slice('patch:'.length).split('#')[0]); } catch { return resolved; }
+  const base = berryResolution(inner);
+  return base && base.ref === `npm:${version}` ? inner : resolved;
+}
+
+/**
+ * The npm rows one platform's build adds, and both differences with the npm
+ * rows the checkout gave (pinning, before the build): packages the build
+ * lists that no row has at that version (rows of `lockfile`, so test 10
+ * checks them), and packages a row has at an exact version that the build
+ * does not list. `fromLockfile` names the build's lists read from a
+ * lockfile (LOCKFILE_LIST), which the page says may hold more.
+ */
+export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, inPlatform = () => true } = {}) {
+  const rows = (pinning || []).filter(a => a.ecosystem === 'npm').flatMap(a => a.entries || [])
+    .filter(e => e.ecosystem === 'npm' && inPlatform(e));
+  // The same package on both sides, whatever name it is installed under: the
+  // lockfile row of a yarn berry alias keeps the alias, the build's list names
+  // the package installed (queryName, as the vulnerability check asks OSV).
+  const id = (e) => `${queryName({ ...e, ecosystem: 'npm' })}@${e.version}`;
+  const listed = new Set(rows.map(id));
+  const built = new Set([...packages.values()].map(id));
+  const added = [];
+  for (const p of packages.values()) {
+    if (listed.has(id(p))) continue;
+    added.push({
+      ecosystem: 'npm',
+      lockfile,
+      name: p.name,
+      version: p.version,
+      resolved: patchBase(p.resolved, p.version),
+      integrity: p.integrity,
+      direct: null,
+      dev: null,
+      scope: null,
+      dependants: null,
+      tier: p.integrity ? 'hash-pinned' : 'version-pinned',
+    });
+  }
+  const notBuilt = [...new Set(rows
+    .filter(e => uncheckableReason(e) === null && !built.has(id(e)))
+    .map(e => `${e.name}@${e.version}`))].sort();
+  const fromLockfile = [...new Set([...packages.values()].flatMap(p => p.from).filter(f => LOCKFILE_LIST.test(f)))].sort();
+  return { added, builtNotResolved: added.map(r => `${r.name}@${r.version}`).sort(), resolvedNotBuilt: notBuilt, fromLockfile };
 }
 
 // A file with code: a library (jar, aar, klib) or a program the build runs
@@ -217,10 +308,13 @@ export function buildLockForReaders(stored) {
       platform: f.platform || null,
       verifier: f.verifier || 'listed', match: f.match || null, problem: f.problem || null, differ: f.differ || null,
       schema: f.schema ?? null, commit: f.commit || null, modules: f.modules ?? null,
+      ...(f.npmPackages ? { npmPackages: f.npmPackages } : {}),
+      ...(f.changedLockfiles?.length ? { changedLockfiles: f.changedLockfiles } : {}),
     })),
     misnamed: (stored.misnamed || []).map(m => ({ name: m.name, platform: m.platform || null })),
     platforms: Object.fromEntries(Object.entries(stored.platforms || {}).map(([p, d]) => [p, {
       modules: d.modules, builtNotResolved: diff(d.builtNotResolved), descriptionsOnly: diff(d.descriptionsOnly), resolvedNotBuilt: diff(d.resolvedNotBuilt),
+      ...(d.npm ? { npm: { packages: d.npm.packages, builtNotResolved: diff(d.npm.builtNotResolved), resolvedNotBuilt: diff(d.npm.resolvedNotBuilt), fromLockfile: d.npm.fromLockfile || [] } } : {}),
     }])),
   };
 }
@@ -242,6 +336,8 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
   const files = [];
   // platform -> group:artifact@version -> module
   const byPlatform = new Map();
+  // platform -> name@version -> JavaScript package
+  const npmByPlatform = new Map();
   const seen = new Set();
   for (const ref of locks) {
     if (seen.has(`${ref.sha256}\n${ref.eventId}`)) continue;
@@ -283,6 +379,11 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
     }
     const own = gradleModules(file.artifacts);
     entry.modules = own.size;
+    const ownNpm = npmPackages(file.artifacts);
+    if (ownNpm.size) entry.npmPackages = ownNpm.size;
+    // a lockfile the build rewrote: it installed other versions than the release commits
+    const changed = file.jsLockfiles.filter(j => j.sameAsCommitted === false).map(j => j.path);
+    if (changed.length) entry.changedLockfiles = changed;
     // a matched file's platform is its event's, so never null here
     if (!byPlatform.has(entry.platform)) byPlatform.set(entry.platform, new Map());
     const modules = byPlatform.get(entry.platform);
@@ -290,7 +391,16 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
       if (!modules.has(k)) modules.set(k, { ...m, files: [] });
       modules.get(k).files.push(...m.files);
     }
-    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, commit ${file.commit || 'not recorded'}`);
+    if (!npmByPlatform.has(entry.platform)) npmByPlatform.set(entry.platform, new Map());
+    const npm = npmByPlatform.get(entry.platform);
+    for (const [k, p] of ownNpm) {
+      if (!npm.has(k)) npm.set(k, { ...p, from: [] });
+      const kept = npm.get(k);
+      for (const f of p.from) if (!kept.from.includes(f)) kept.from.push(f);
+      if (!kept.integrity) kept.integrity = p.integrity;
+    }
+    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, ${ownNpm.size} JavaScript packages, commit ${file.commit || 'not recorded'}` +
+      (changed.length ? `; the build changed ${changed.join(', ')}` : ''));
   }
   for (const m of misnamed) console.log(`  misnamed output file "${m.name}": only "${BUILD_LOCK_LOCKFILE}" is read`);
 
@@ -311,6 +421,20 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
     console.log(`  ${platform}: ${modules.size} modules downloaded, ${diff.builtNotResolved.length} not in the resolved rows (added for the vulnerability check), ` +
       `${diff.descriptionsOnly.length} more only as descriptions without code (not counted), ` +
       `${diff.resolvedNotBuilt.length} resolved modules never downloaded`);
+    const packages = npmByPlatform.get(platform);
+    if (packages?.size) {
+      const js = compareNpm(packages, pinning, { lockfile, inPlatform });
+      if (js.added.length) analyses.push({ ecosystem: 'npm', lockfiles: [lockfile], resolutionNotes: [], entries: js.added });
+      platforms[platform].npm = {
+        packages: packages.size,
+        builtNotResolved: { count: js.builtNotResolved.length, names: limited(js.builtNotResolved) },
+        resolvedNotBuilt: { count: js.resolvedNotBuilt.length, names: limited(js.resolvedNotBuilt) },
+        fromLockfile: js.fromLockfile,
+      };
+      console.log(`  ${platform}: ${packages.size} JavaScript packages, ${js.builtNotResolved.length} not in the resolved rows (added for the vulnerability check), ` +
+        `${js.resolvedNotBuilt.length} resolved packages not in the build's list` +
+        (js.fromLockfile.length ? `; read from ${js.fromLockfile.join(', ')}, which may list more than was installed` : ''));
+    }
   }
   // after every comparison, so one platform's rows are not another's resolved list
   if (Array.isArray(pinning)) pinning.push(...analyses);

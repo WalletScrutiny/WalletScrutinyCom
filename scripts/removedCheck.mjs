@@ -38,7 +38,7 @@ import {
 process.env.TZ = 'UTC';
 
 function parseArgs (argv) {
-  const out = { token: undefined, dryRun: false };
+  const out = { token: process.env.GITHUB_TOKEN || undefined, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '-g' && argv[i + 1]) out.token = argv[++i];
     else if (argv[i] === '--dry-run') out.dryRun = true;

@@ -5,6 +5,7 @@
  * Updates version information for hardware wallet markdown files
  */
 
+import fs from 'fs';
 import path from 'path';
 import { parseCliFlags } from './helper.mjs';
 import { fileURLToPath } from 'url';
@@ -277,7 +278,7 @@ async function fetchOneKeyVersion(model, repoPath, token) {
   }
 }
 
-async function fetchTrezorVersion(firmwareCode, token) {
+export async function fetchTrezorVersion(firmwareCode, token) {
   const modelMap = {
     'trezor-one': 'T1B1',
     'trezor-t': 'T2T1',
@@ -296,12 +297,11 @@ async function fetchTrezorVersion(firmwareCode, token) {
       const scriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'trezor_fextractor.mjs');
       const args = ['--json', '--model', trezorModel];
       
-      if (token) {
-        args.unshift('-g', token);
-      }
-      
+      // The extractor reads GITHUB_TOKEN; an argument would show the token
+      // to every account on the host (#1049).
       const child = spawn('node', [scriptPath, ...args], {
-        stdio: ['pipe', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: token ? { ...process.env, GITHUB_TOKEN: token } : process.env
       });
       
       let stdout = '';
@@ -486,8 +486,11 @@ Examples:
   }
 }
 
-// Run the script
-main().catch(error => {
-  console.error(`${colors.red}Unexpected error:${colors.reset} ${error.message}`);
-  process.exit(1);
-});
+// Run the script when started directly, also through a symlinked path
+// (import.meta.url is the resolved path, process.argv[1] is not).
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(`${colors.red}Unexpected error:${colors.reset} ${error.message}`);
+    process.exit(1);
+  });
+}
