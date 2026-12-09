@@ -15,10 +15,20 @@ repository: https://github.com/VerusCoin/Verus-Desktop
 bugbounty: 
 meta: ok
 verdict: sourceavailable
-date: 2026-10-30
+date: 2026-12-07
 twitter: veruscoin
 social: 
-builds: 
+builds:
+- arch: x86_64-linux-gnu
+  types:
+    appimage:
+    - Verus-Desktop-Linux-v*-x86_64.tgz
+    verusd:
+    - Verus-CLI-Linux-v*-x86_64.tgz
+    komodod:
+    - komodo-*-linux.tar.gz
+    pirated:
+    - pirate-cli-x86_64-linux-v*.zip
 features:
 - foss
 
