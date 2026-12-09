@@ -489,6 +489,34 @@ body.dark .bv-build + .bv-build {
   white-space: nowrap;
 }
 
+/* A build with one file: the hash row first, the description beside it on the same line
+   (the description truncates), and the verifier rows under both. Phones keep two lines. */
+@media screen and (min-width: 481px) {
+  .bv-build--one-line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "files description"
+      "rows rows";
+    align-items: center;
+    column-gap: 10px;
+
+    > .bv-build__description {
+      grid-area: description;
+      margin: 0;
+      padding-left: 0;
+    }
+
+    > .bv-files {
+      grid-area: files;
+    }
+
+    > .bv-rows {
+      grid-area: rows;
+    }
+  }
+}
+
 .bv-actions {
   display: flex;
   flex-wrap: wrap;
