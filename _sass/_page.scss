@@ -112,7 +112,7 @@
     }
   }
 
-  a:not(.verification-action-link):not(.home-cta-card):not(.AppDisplayCard):not(.about-team-member):not(.about-sponsor-card):not(.contribute-card):not(.press-card) {
+  a:not(.verification-action-link):not(.home-cta-card):not(.home-feature):not(.home-intro__search):not(.hero-action):not(.AppDisplayCard):not(.about-team-member):not(.about-sponsor-card):not(.contribute-card):not(.press-card) {
     text-decoration: underline;
 
     &:hover {

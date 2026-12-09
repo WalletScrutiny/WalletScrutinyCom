@@ -7,12 +7,272 @@
   }
 }
 
+// _styles.scss sets .page to 95vw !important below 920px; inside the 90% wide
+// #main of tablets that pushed the sections to the right screen edge.
+@media (min-width: 768px) and (max-width: 920px) {
+  .page:has(> .page__inner-wrap.home) {
+    width: auto !important;
+  }
+}
+
 .home-section {
   max-width: 1140px;
   margin: 0 auto;
   padding: clamp(2.5rem, 5vw, 4rem) 1.25rem;
   width: 100%;
   box-sizing: border-box;
+}
+
+// Intro: headline, the way to the search, terminal, new features
+.home-intro {
+  // One fill colour per feature card; the glow behind the terminal mixes the
+  // three. All are colours the site already has: the brand teal, the Bitcoin
+  // orange and the Tor purple of the dark theme (the light theme's is too
+  // dark for the ink text). Around the colour wheel the three sit a third
+  // apart (OKLCH hue 189, 63 and 312 in the light theme).
+  --home-reproduced: var(--accent);
+  --home-news: var(--orange);
+  --home-android: #b27fd0;
+  --home-ink: #0d1117; // the terminal's background
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "copy visual"
+    "new new";
+  column-gap: clamp(1.5rem, 4vw, 3rem);
+  row-gap: clamp(1.75rem, 3.5vw, 2.5rem);
+  align-items: center;
+  padding-top: 1rem;
+  padding-bottom: 0;
+
+  // phones and tablets: the new features come before the terminal
+  @media (max-width: 960px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "copy"
+      "new"
+      "visual";
+    padding-top: 0.35rem;
+  }
+
+  .page__title {
+    margin: 0 0 0.75rem;
+    font-size: clamp(2rem, 4vw, 2.85rem);
+    font-weight: $title-font-weight;
+    line-height: 1.12;
+  }
+
+  // nested to outweigh the .page__content p defaults
+  .home-intro__lead {
+    margin: 0 0 1.5rem;
+    font-size: clamp(1rem, 2vw, 1.15rem);
+    line-height: 1.55;
+    color: var(--neutral-2);
+  }
+
+  .home-section__eyebrow {
+    margin: 0 0 0.75rem;
+    font-size: $font-xs;
+    line-height: 1.3;
+  }
+
+  // The terminal of _hero-visual.scss, shorter than it was beside the drop
+  // area, on a glow in the colours of the cards below.
+  .hero-visual {
+    grid-area: visual;
+    min-height: 0;
+    padding: clamp(1rem, 2.5vw, 1.75rem) 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 28px;
+      background:
+        radial-gradient(60% 70% at 12% 18%, var(--home-reproduced) 0%, transparent 70%),
+        radial-gradient(55% 65% at 92% 30%, var(--home-android) 0%, transparent 70%),
+        radial-gradient(70% 60% at 55% 100%, var(--home-news) 0%, transparent 72%);
+      filter: blur(28px);
+      opacity: 0.6;
+      pointer-events: none;
+    }
+  }
+
+  .hero-visual__particle {
+    color: var(--text);
+  }
+
+  .hero-visual__screen {
+    height: 300px;
+
+    @media (max-width: 600px) {
+      height: 240px;
+    }
+  }
+}
+
+.home-intro__copy {
+  grid-area: copy;
+  min-width: 0;
+}
+
+.home-intro__new {
+  grid-area: new;
+  min-width: 0;
+}
+
+// Looks like a button, not like a field: the search field is the one of the
+// wallet directory, this takes the visitor there.
+.home-intro__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 100%;
+  min-height: 3.25rem;
+  box-sizing: border-box;
+  padding: 0.5rem 1.1rem 0.5rem 1.25rem;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--body);
+  font-size: $font-md;
+  font-weight: $title-font-weight;
+  line-height: 1.25;
+  text-decoration: none;
+  box-shadow: 0 14px 30px -16px var(--home-reproduced);
+  transition: box-shadow 0.2s ease;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--body);
+    text-decoration: none;
+    box-shadow:
+      0 0 0 3px var(--home-reproduced),
+      0 14px 30px -16px var(--home-reproduced);
+
+    .home-intro__search-arrow {
+      transform: translateY(2px);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 5px;
+  }
+}
+
+.home-intro__search-icon {
+  color: var(--home-reproduced);
+  line-height: 1;
+}
+
+.home-intro__search-arrow {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  margin-left: 0.25rem;
+  border-radius: 50%;
+  background: var(--home-reproduced);
+  color: var(--home-ink);
+  font-size: $font-xs;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+
+.home-features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1rem, 2vw, 1.25rem);
+
+  @media (max-width: 900px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+// Filled with its own colour, text in the terminal's ink: the same card in
+// the light and the dark theme.
+.home-feature {
+  --home-feature-fill: var(--home-reproduced);
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  column-gap: 0.85rem;
+  row-gap: 0.35rem;
+  align-items: start;
+  padding: clamp(1rem, 2vw, 1.25rem);
+  border-radius: 16px;
+  background: var(--home-feature-fill);
+  box-shadow: 0 18px 32px -22px var(--home-feature-fill);
+  color: var(--home-ink);
+  text-decoration: none;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+
+  &--news {
+    --home-feature-fill: var(--home-news);
+  }
+
+  &--android {
+    --home-feature-fill: var(--home-android);
+  }
+
+  &:hover,
+  &:focus-visible {
+    transform: translateY(-3px);
+    box-shadow: 0 22px 34px -18px var(--home-feature-fill);
+    color: var(--home-ink);
+    text-decoration: none;
+
+    .home-feature__arrow {
+      transform: translateX(3px);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 3px;
+  }
+}
+
+.home-feature__icon {
+  grid-row: 1 / -1;
+  display: grid;
+  place-items: center;
+  width: 2.85rem;
+  height: 2.85rem;
+  border-radius: 11px;
+  background: var(--home-ink);
+  color: var(--home-feature-fill);
+  font-size: $font-xl;
+  line-height: 1;
+}
+
+.home-feature__title {
+  font-size: $font-md;
+  font-weight: $title-font-weight;
+  line-height: 1.25;
+}
+
+.home-feature__text {
+  font-size: $font-xs;
+  line-height: 1.45;
+}
+
+.home-feature__more {
+  margin-top: 0.35rem;
+  font-size: $font-xs;
+  font-weight: $title-font-weight;
+  line-height: 1.3;
+}
+
+.home-feature__arrow {
+  display: inline-block;
+  margin-left: 0.25rem;
+  transition: transform 0.2s ease;
 }
 
 .home-section__header {
@@ -638,6 +898,10 @@
 @media (prefers-reduced-motion: reduce) {
   .home-section--wallets .view-tiles .item,
   .home-cta-card,
+  .home-feature,
+  .home-feature__arrow,
+  .home-intro__search,
+  .home-intro__search-arrow,
   .home-breakdown__segment {
     transition: none;
   }

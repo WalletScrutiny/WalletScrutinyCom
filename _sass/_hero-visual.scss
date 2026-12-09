@@ -51,11 +51,9 @@
   max-width: 1140px;
   width: 100%;
   margin: 0 auto;
-  padding: 1rem 1.25rem 2rem;
-
-  @media (max-width: 960px) {
-    padding: 0.35rem 1rem 1.5rem;
-  }
+  // a homepage section like the .home-section blocks around it
+  padding: clamp(2.5rem, 5vw, 4rem) 1.25rem;
+  box-sizing: border-box;
 
   .hero__layout {
     display: grid;
@@ -81,14 +79,11 @@
       text-align: left;
     }
 
-    h1 {
-      font-size: clamp(2rem, 4vw, 2.85rem);
-      line-height: 1.12;
-    }
-
     h2 {
-      font-size: clamp(1.1rem, 2.5vw, 1.35rem);
-      color: var(--neutral-2);
+      // the grid gap already separates it from the text
+      padding-bottom: 0;
+      font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+      line-height: 1.15;
     }
 
     p {
@@ -221,18 +216,41 @@
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
+    padding: 1.5em 2em;
     border-radius: 12px;
     border-color: var(--shadow-3);
     overflow-wrap: anywhere;
   }
 
+  .verify-file__drop {
+    min-width: 0;
+  }
+
+  // Wide screens: the drop box is as tall as the text beside it. Phones show
+  // only its "Select a file" button (_drop-area.scss), so nothing to fill.
+  @media (min-width: 961px) {
+    &:not(.hero--analysis-active) {
+      .hero__layout {
+        align-items: stretch;
+      }
+
+      .drop-areas {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        height: 100%;
+        min-height: 14rem;
+        border-color: var(--accent-text);
+        background: var(--accent-50);
+        font-size: $font-md;
+      }
+    }
+  }
+
+  // a dropped file's result takes the full width
   &.hero--analysis-active {
     .hero__layout {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero-visual {
-      display: none;
     }
   }
 }
@@ -246,7 +264,6 @@
   place-items: center;
 
   @media (max-width: 960px) {
-    order: -1;
     min-height: 300px;
     place-items: start center;
   }
@@ -577,7 +594,7 @@ body.dark .hero-visual {
 }
 
 @media (max-width: 960px) {
-  #main:has(> header .hero--dynamic) {
+  #main:has(.home-intro) {
     margin-top: 1rem;
   }
 }

@@ -1,0 +1,45 @@
+{%- comment -%}
+  The drop area was part of the top of the homepage until the new features
+  moved there. The classes hero / hero--dynamic stay: src/drag-and-drop.js
+  gives a dropped file's result the full width through them.
+{%- endcomment -%}
+<section class="hero hero--dynamic" id="verify-file" aria-labelledby="verifyFileTitle">
+  <div class="hero__layout">
+    <div class="hero-text">
+      <h2 class="home-section__title" id="verifyFileTitle">Check the file you downloaded</h2>
+
+      <p>Select the file you downloaded or installed<span class="bigScreenOnly">, or drop it here,</span> to see if anybody verified it. Its SHA-256 is calculated in your browser.</p>
+
+      <nav class="hero-actions" aria-label="Learn how WalletScrutiny works">
+        <a href="/verifications/" class="hero-action">
+          <span class="hero-action__icon" aria-hidden="true">{% include icon.html name="compass" %}</span>
+          <span class="hero-action__copy">
+            <span class="hero-action__label">Learn more</span>
+            <span class="hero-action__hint">How verifications work</span>
+          </span>
+          <span class="hero-action__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span>
+        </a>
+        <a href="/methodology" class="hero-action">
+          <span class="hero-action__icon" aria-hidden="true">{% include icon.html name="clipboard-check" %}</span>
+          <span class="hero-action__copy">
+            <span class="hero-action__label">Methodology</span>
+            <span class="hero-action__hint">Our review process</span>
+          </span>
+          <span class="hero-action__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span>
+        </a>
+        <a href="/publications" class="hero-action">
+          <span class="hero-action__icon" aria-hidden="true">{% include icon.html name="book-open" %}</span>
+          <span class="hero-action__copy">
+            <span class="hero-action__label">Publications</span>
+            <span class="hero-action__hint">Press and podcasts</span>
+          </span>
+          <span class="hero-action__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span>
+        </a>
+      </nav>
+    </div>
+
+    <div class="verify-file__drop">
+      {% include /verifications/dragAndDropArea.html buttonMessage="Drop binary to verify" %}
+    </div>
+  </div>
+</section>

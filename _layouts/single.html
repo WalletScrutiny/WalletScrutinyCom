@@ -5,11 +5,6 @@ layout: default
 
   {% if page.url == "/" %}
     {% assign float = "unset !important" %}
-    <header>
-      {% if page.title %}
-      {% include /homepage/hero.html %}
-      {% endif %}
-    </header>
   {% endif %}
 
 <article class="page" style="float:{{ float }};" itemscope itemtype="http://schema.org/CreativeWork">

@@ -12,6 +12,8 @@ author_profile: true
 {%- assign noSource = site.data.precomputed.verdictGroupCounts.noSource -%}
 {%- assign sourceIssues = codeIssues | plus: noSource -%}
 
+{% include homepage/hero.html %}
+{% include homepage/wallet-directory.html %}
 <section class="home-section home-section--stats-strip" aria-label="Review statistics">
   <div class="home-stats-strip">
     <div class="home-stat">
@@ -31,8 +33,8 @@ author_profile: true
     </div>
   </div>
 </section>
-{% include homepage/wallet-directory.html %}
 {% include homepage/stats.html %}
+{% include homepage/verify-file.html %}
 <section class="home-section home-section--support">
   <div class="home-section__layout">
     <div class="home-section__copy">
