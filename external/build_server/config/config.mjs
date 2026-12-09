@@ -28,8 +28,13 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // BitForBit (Carol): one test app first (Danny, Luis Miguel, 2026-11-17),
   // then the apps whose alerts Carol triages (Danny, 2026-11-26), Keystone 3
   // Pro so ABS runs the firmware scripts Carol publishes (Danny, 2026-11-27),
-  // and BlueWallet for its v0.1.6 script (Danny, 2026-12-02)
-  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet'],
+  // BlueWallet for its v0.1.6 script (Danny, 2026-12-02), Bitkit for its
+  // v0.7.0 script and Swiss Bitcoin Pay for its v0.3.0 script (Danny,
+  // 2026-12-09), and the other apps Carol has published verifications for, so
+  // ABS can use her scripts for them (Danny, 2026-12-09)
+  '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
+    'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
+    'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask'],
 };
 
 /**
