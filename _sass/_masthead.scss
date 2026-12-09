@@ -277,8 +277,8 @@
         color: var(--text);
         font-weight: 400;
         text-align: left;
-        // name and icon take the left half, the stats the right half
-        grid-template-columns: auto minmax(0, 1fr) calc((100% - 15px) / 2);
+        // name and icon take 60% of the row, the stats 40%
+        grid-template-columns: auto minmax(0, 1fr) calc((100% - 15px) * 0.4);
         column-gap: 15px;
         row-gap: 5px;
         padding: 15px 20px;
@@ -310,6 +310,11 @@
           &.stats--by-platform {
             display: grid;
             gap: 0;
+            // the feature alert pills sit above the first store row, which has
+            // no top padding of its own
+            .stats-shared {
+              margin-bottom: 6px;
+            }
             .wallet-platform-row--compact {
               display: flex;
               flex-direction: column;
@@ -373,6 +378,10 @@
           }
           .stamp-alert-feature::before {
             display: none;
+          }
+          // 6px under the feature alert pill, like the by-platform layout
+          > .stamp-alert-feature {
+            margin-bottom: 4px;
           }
         }
       }
