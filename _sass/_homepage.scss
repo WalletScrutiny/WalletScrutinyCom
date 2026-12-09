@@ -23,10 +23,35 @@
   box-sizing: border-box;
 }
 
-// Intro: headline, search, new features
+// Intro: headline, the way to the search, terminal, new features
 .home-intro {
+  // one fill colour per feature card, the same in the light and dark theme;
+  // the glow behind the terminal mixes the three
+  --home-reproduced: #2fd6c7;
+  --home-news: #ffa02e;
+  --home-android: #ab94ff;
+  --home-ink: #0d1117; // the terminal's background
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "copy visual"
+    "new new";
+  column-gap: clamp(1.5rem, 4vw, 3rem);
+  row-gap: clamp(1.75rem, 3.5vw, 2.5rem);
+  align-items: center;
   padding-top: 1rem;
   padding-bottom: 0;
+
+  // phones and tablets: the new features come before the terminal
+  @media (max-width: 960px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "copy"
+      "new"
+      "visual";
+    padding-top: 0.35rem;
+  }
 
   .page__title {
     margin: 0 0 0.75rem;
@@ -35,13 +60,8 @@
     line-height: 1.12;
   }
 
-  @media (max-width: 960px) {
-    padding-top: 0.35rem;
-  }
-
   // nested to outweigh the .page__content p defaults
   .home-intro__lead {
-    max-width: 46rem;
     margin: 0 0 1.5rem;
     font-size: clamp(1rem, 2vw, 1.15rem);
     line-height: 1.55;
@@ -53,94 +73,109 @@
     font-size: $font-xs;
     line-height: 1.3;
   }
+
+  // The terminal of _hero-visual.scss, shorter than it was beside the drop
+  // area, on a glow in the colours of the cards below.
+  .hero-visual {
+    grid-area: visual;
+    min-height: 0;
+    padding: clamp(1rem, 2.5vw, 1.75rem) 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 28px;
+      background:
+        radial-gradient(60% 70% at 12% 18%, var(--home-reproduced) 0%, transparent 70%),
+        radial-gradient(55% 65% at 92% 30%, var(--home-android) 0%, transparent 70%),
+        radial-gradient(70% 60% at 55% 100%, var(--home-news) 0%, transparent 72%);
+      filter: blur(28px);
+      opacity: 0.6;
+      pointer-events: none;
+    }
+  }
+
+  .hero-visual__particle {
+    color: var(--text);
+  }
+
+  .hero-visual__screen {
+    height: 300px;
+
+    @media (max-width: 600px) {
+      height: 240px;
+    }
+  }
 }
 
-.home-intro__search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  max-width: 46rem;
-  margin: 0 0 clamp(1.75rem, 3.5vw, 2.5rem);
-  padding: 0.35rem 0.35rem 0.35rem 2.75rem;
-  border-radius: 14px;
-  border: 1px solid var(--shadow-3);
-  background:
-    linear-gradient(145deg, var(--body) 0%, var(--accent-50) 140%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.04) inset,
-    0 10px 28px -18px var(--shadow-3);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+.home-intro__copy {
+  grid-area: copy;
+  min-width: 0;
+}
 
-  &:focus-within {
-    border-color: var(--accent-text);
+.home-intro__new {
+  grid-area: new;
+  min-width: 0;
+}
+
+// Looks like a button, not like a field: the search field is the one of the
+// wallet directory, this takes the visitor there.
+.home-intro__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 100%;
+  min-height: 3.25rem;
+  box-sizing: border-box;
+  padding: 0.5rem 1.1rem 0.5rem 1.25rem;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--body);
+  font-size: $font-md;
+  font-weight: $title-font-weight;
+  line-height: 1.25;
+  text-decoration: none;
+  box-shadow: 0 14px 30px -16px var(--home-reproduced);
+  transition: box-shadow 0.2s ease;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--body);
+    text-decoration: none;
     box-shadow:
-      0 0 0 1px var(--accent-text),
-      0 16px 36px -20px var(--shadow-3);
+      0 0 0 3px var(--home-reproduced),
+      0 14px 30px -16px var(--home-reproduced);
+
+    .home-intro__search-arrow {
+      transform: translateY(2px);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 5px;
   }
 }
 
 .home-intro__search-icon {
-  position: absolute;
-  left: 1rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--accent-text);
-  font-size: $font-sm;
+  color: var(--home-reproduced);
   line-height: 1;
-  pointer-events: none;
 }
 
-.home-intro__search-input {
-  flex: 1 1 auto;
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 2.75rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font-size: $font-md;
-
-  &::placeholder {
-    color: var(--neutral-3);
-  }
-
-  &:focus {
-    outline: none;
-  }
-}
-
-.home-intro__search-button {
+.home-intro__search-arrow {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  min-height: 2.75rem;
-  padding: 0 1.25rem;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent-text);
-  color: var(--permanent-white);
-  font-size: $font-md;
-  font-weight: $title-font-weight;
-  cursor: pointer;
-  transition: box-shadow 0.2s ease;
-
-  @media (max-width: 400px) {
-    padding: 0 0.85rem;
-  }
-
-  &:hover {
-    box-shadow: 0 6px 16px -8px var(--accent-text);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-text);
-    outline-offset: 2px;
-  }
+  width: 2rem;
+  height: 2rem;
+  margin-left: 0.25rem;
+  border-radius: 50%;
+  background: var(--home-reproduced);
+  color: var(--home-ink);
+  font-size: $font-xs;
+  line-height: 1;
+  transition: transform 0.2s ease;
 }
 
 .home-features {
@@ -153,7 +188,11 @@
   }
 }
 
+// Filled with its own colour, text in the terminal's ink: the same card in
+// the light and the dark theme.
 .home-feature {
+  --home-feature-fill: var(--home-reproduced);
+
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
@@ -161,28 +200,28 @@
   row-gap: 0.35rem;
   align-items: start;
   padding: clamp(1rem, 2vw, 1.25rem);
-  border-radius: 14px;
-  border: 1px solid var(--shadow-3);
-  background:
-    linear-gradient(145deg, var(--body) 0%, var(--accent-50) 140%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.04) inset,
-    0 10px 28px -18px var(--shadow-3);
-  color: var(--text);
+  border-radius: 16px;
+  background: var(--home-feature-fill);
+  box-shadow: 0 18px 32px -22px var(--home-feature-fill);
+  color: var(--home-ink);
   text-decoration: none;
   transition:
     transform 0.2s ease,
-    box-shadow 0.2s ease,
-    border-color 0.2s ease;
+    box-shadow 0.2s ease;
+
+  &--news {
+    --home-feature-fill: var(--home-news);
+  }
+
+  &--android {
+    --home-feature-fill: var(--home-android);
+  }
 
   &:hover,
   &:focus-visible {
-    transform: translateY(-2px);
-    border-color: var(--accent-text);
-    box-shadow:
-      0 0 0 1px var(--accent-text),
-      0 16px 36px -20px var(--shadow-3);
-    color: var(--text);
+    transform: translateY(-3px);
+    box-shadow: 0 22px 34px -18px var(--home-feature-fill);
+    color: var(--home-ink);
     text-decoration: none;
 
     .home-feature__arrow {
@@ -191,8 +230,8 @@
   }
 
   &:focus-visible {
-    outline: 2px solid var(--accent-text);
-    outline-offset: 2px;
+    outline: 2px solid var(--text);
+    outline-offset: 3px;
   }
 }
 
@@ -203,8 +242,8 @@
   width: 2.85rem;
   height: 2.85rem;
   border-radius: 11px;
-  background: var(--accent-50);
-  color: var(--accent-text);
+  background: var(--home-ink);
+  color: var(--home-feature-fill);
   font-size: $font-xl;
   line-height: 1;
 }
@@ -218,7 +257,6 @@
 .home-feature__text {
   font-size: $font-xs;
   line-height: 1.45;
-  color: var(--neutral-2);
 }
 
 .home-feature__more {
@@ -226,7 +264,6 @@
   font-size: $font-xs;
   font-weight: $title-font-weight;
   line-height: 1.3;
-  color: var(--accent-text);
 }
 
 .home-feature__arrow {
@@ -860,6 +897,8 @@
   .home-cta-card,
   .home-feature,
   .home-feature__arrow,
+  .home-intro__search,
+  .home-intro__search-arrow,
   .home-breakdown__segment {
     transition: none;
   }

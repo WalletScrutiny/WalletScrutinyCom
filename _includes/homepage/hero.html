@@ -1,65 +1,64 @@
 {%- assign totalReviewed = site.data.precomputed.totalReviewedProducts -%}
 <section class="home-section home-intro" aria-label="WalletScrutiny">
   <div id="exitSearchTrigger"></div>
-  <h1 class="page__title" itemprop="headline">Know your wallet like you built it.</h1>
+  <div class="home-intro__copy">
+    <h1 class="page__title" itemprop="headline">Know your wallet like you built it.</h1>
 
-  <p class="home-intro__lead">Not everyone is a developer. Not everyone has to be. WalletScrutiny helps everyday bitcoin users verify whether or not their wallet is truly open-source and secure.</p>
+    <p class="home-intro__lead">Not everyone is a developer. Not everyone has to be. WalletScrutiny helps everyday bitcoin users verify whether or not their wallet is truly open-source and secure.</p>
 
-  {%- comment -%}
-    A second door to the wallet directory further down: the text goes to its
-    search box, which does the searching (see the script below).
-  {%- endcomment -%}
-  <form class="home-intro__search" id="homeIntroSearch" role="search" action="#wallet-directory">
-    <label class="visually-hidden" for="homeIntroSearchInput">Search wallet reviews</label>
-    <span class="home-intro__search-icon" aria-hidden="true">{% include icon.html name="magnifying-glass" %}</span>
-    <input class="home-intro__search-input" id="homeIntroSearchInput" type="search" placeholder="Search {{ totalReviewed | thousands_separated }} wallet reviews" autocomplete="off" spellcheck="false" enterkeyhint="search" />
-    <button class="home-intro__search-button" type="submit">Search</button>
-  </form>
+    {%- comment -%}
+      Not a second search field: it leads to the one of the wallet directory
+      further down and puts the cursor there (see the script below).
+    {%- endcomment -%}
+    <a class="home-intro__search" id="homeIntroSearch" href="#wallet-directory">
+      <span class="home-intro__search-icon" aria-hidden="true">{% include icon.html name="magnifying-glass" %}</span>
+      <span class="home-intro__search-label">Search {{ totalReviewed | thousands_separated }} wallet reviews</span>
+      <span class="home-intro__search-arrow" aria-hidden="true">{% include icon.html name="arrow-down" %}</span>
+    </a>
+  </div>
 
-  <p class="home-section__eyebrow" id="homeIntroNew">New on WalletScrutiny</p>
-  <nav class="home-features" aria-labelledby="homeIntroNew">
-    <a class="home-feature" href="{{ site.baseurl }}/reproduced/">
-      <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="code-compare" %}</span>
-      <span class="home-feature__title">Reproduced wallets and dependencies</span>
-      <span class="home-feature__text">Wallet versions and the packages they ship, rebuilt from source and found identical to the published files.</span>
-      <span class="home-feature__more">See what was reproduced <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
-    </a>
-    <a class="home-feature" href="{{ site.baseurl }}/news/">
-      <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="triangle-exclamation" %}</span>
-      <span class="home-feature__title">Vulnerability news</span>
-      <span class="home-feature__text">Advisories of the last 14 days and the wallets with a release that uses an affected version.</span>
-      <span class="home-feature__more">Read the news <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
-    </a>
-    <a class="home-feature" href="{{ site.baseurl }}/androidApp/">
-      <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="android" %}</span>
-      <span class="home-feature__title">Android app</span>
-      <span class="home-feature__text">Checks whether the exact wallet builds installed on your phone were reproduced from their source code.</span>
-      <span class="home-feature__more">Get the app <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
-    </a>
-  </nav>
+  {% include homepage/terminal.html %}
+
+  <div class="home-intro__new">
+    <p class="home-section__eyebrow" id="homeIntroNew">New on WalletScrutiny</p>
+    <nav class="home-features" aria-labelledby="homeIntroNew">
+      <a class="home-feature home-feature--reproduced" href="{{ site.baseurl }}/reproduced/">
+        <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="code-compare" %}</span>
+        <span class="home-feature__title">Reproduced wallets and dependencies</span>
+        <span class="home-feature__text">Wallet versions and the packages they ship, rebuilt from source and found identical to the published files.</span>
+        <span class="home-feature__more">See what was reproduced <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
+      </a>
+      <a class="home-feature home-feature--news" href="{{ site.baseurl }}/news/">
+        <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="triangle-exclamation" %}</span>
+        <span class="home-feature__title">Vulnerability news</span>
+        <span class="home-feature__text">Advisories of the last 14 days and the wallets with a release that uses an affected version.</span>
+        <span class="home-feature__more">Read the news <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
+      </a>
+      <a class="home-feature home-feature--android" href="{{ site.baseurl }}/androidApp/">
+        <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="android" %}</span>
+        <span class="home-feature__title">Android app</span>
+        <span class="home-feature__text">Checks whether the exact wallet builds installed on your phone were reproduced from their source code.</span>
+        <span class="home-feature__more">Get the app <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
+      </a>
+    </nav>
+  </div>
 </section>
 
 <script>
 (function () {
-  const form = document.getElementById('homeIntroSearch');
-  const input = document.getElementById('homeIntroSearchInput');
-  if (!form || !input) return;
+  const link = document.getElementById('homeIntroSearch');
+  if (!link) return;
 
-  form.addEventListener('submit', function (event) {
-    event.preventDefault();
+  link.addEventListener('click', function (event) {
     const directory = document.getElementById('wallet-directory');
     const directoryInput = document.querySelector('#homepageSearch .query-string');
     if (!directory || !directoryInput) return;
 
-    // Same path as a feature pill click in wallet-directory.html: it puts the
-    // query in the URL and rebuilds the grid, also while the wallets still load.
-    directoryInput.value = input.value;
-    syncInputToFeaturePills();
-    triggerSearchFromPills();
-
-    input.blur();
+    event.preventDefault();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     directory.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    // without preventScroll the browser jumps to the field and skips the animation
+    directoryInput.focus({ preventScroll: true });
   });
 })();
 </script>

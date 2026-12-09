@@ -57,22 +57,26 @@ test.describe('Homepage', () => {
     assertNoConsoleErrors();
   });
 
-  test('the search box at the top searches the wallet directory', async ({ page }, testInfo) => {
+  test('the search link at the top leads to the one search field', async ({ page }, testInfo) => {
     const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
 
     await page.goto('/');
     await expect(page.locator('.AppDisplayCard').first()).toBeVisible({ timeout: 30_000 });
     await waitForNostrAssetInformation(page);
 
-    await page.locator('#homeIntroSearchInput').fill('mycelium');
-    await page.keyboard.press('Enter');
+    // the wallet directory's field is the only one in the page body
+    await expect(page.locator('#main input:visible')).toHaveCount(1);
 
+    await page.locator('#homeIntroSearch').click();
+    const directoryInput = page.locator('#homepageSearch .query-string');
+    await expect(directoryInput).toBeFocused();
+    await expect(page.locator('#wallet-directory .home-section__title')).toBeInViewport();
+
+    await page.keyboard.type('mycelium');
     await waitForHomepageQueryApplied(page, 'mycelium');
-    await expect(page.locator('#homepageSearch .query-string')).toHaveValue('mycelium');
     await expect(page.locator('.AppDisplayCard').filter({ hasText: /mycelium/i }).first()).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.locator('#wallet-directory .home-section__title')).toBeInViewport();
 
     assertNoConsoleErrors();
   });
