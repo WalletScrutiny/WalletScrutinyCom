@@ -263,7 +263,9 @@ function buildBlock(build, context) {
     ? shown.map(verification => verificationRow(verification, build, context))
     : [emptyRow({ builds: [build] })];
   const description = build.description && build.description[0].toUpperCase() + build.description.slice(1);
-  return el('div', { className: 'bv-build' },
+  // One file: the description and its hash row share a line (CSS flex).
+  const oneLine = description && build.files.length === 1;
+  return el('div', { className: oneLine ? 'bv-build bv-build--one-line' : 'bv-build' },
     description ? el('p', { className: 'bv-build__description', title: description }, description) : null,
     build.files.length ? el('ul', { className: 'bv-files' }, build.files.map(file => fileRow(file, hashVerdictIndex))) : null,
     el('div', { className: 'bv-rows' }, rows),
