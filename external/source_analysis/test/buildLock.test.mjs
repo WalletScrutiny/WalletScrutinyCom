@@ -12,7 +12,7 @@ import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { buildLockRefs, reproducibleVersions } from '../reproducible.mjs';
 import { initDatabase, saveReproducibleVersions, getReproducibleVersions, getBuildLockRefs, saveVerifiedRef, recordAnalysis, getAnalyses } from '../ddbbUtils.mjs';
-import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
+import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, npmPackages, compareNpm, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
 import { buildQueries } from '../plugins/osv.mjs';
 import { summarizeResults } from '../appAnalysis.mjs';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
@@ -147,7 +147,7 @@ test('parseBuildLock reads the schema 2 fixture; schema 1 says nothing about its
   const file = parseBuildLock(FIXTURE.toString('utf8'));
   assert.deepEqual({ ...file, artifacts: file.artifacts.length }, {
     schema: 2, toolVersion: '0.3.0', appId: 'com.example.wallet', appVersion: '1.2.3', platform: 'android',
-    commit: '0123456789abcdef0123456789abcdef01234567', generatedAt: '2026-11-10T06:00:00Z', artifacts: 8,
+    commit: '0123456789abcdef0123456789abcdef01234567', generatedAt: '2026-11-10T06:00:00Z', artifacts: 8, jsLockfiles: [],
   });
   const v1 = parseBuildLock(JSON.stringify({ schema: 1, tool: 'ws-buildlock', version: '0.2.0', generatedAt: 'x', lockfiles: [], artifacts: [], appId: 'ignored' }));
   assert.equal(v1.appId, null, 'schema 1 has no such field, whatever the file carries');
@@ -353,4 +353,145 @@ test('the export gives the wallet page each file\'s outcome, the misnamed names 
   assert.deepEqual(shown.misnamed, [{ name: 'build-lock (1).json', platform: 'android' }]);
   assert.deepEqual(shown.platforms.android.builtNotResolved, { count: 25, names: names.slice(0, 20) });
   assert.equal(buildLockForReaders(null), null);
+});
+
+// Issue 1045: the build's JavaScript packages (ws-buildlock.sh 0.4.0 npm entries)
+const npmRow = (name, version, extra = {}) => ({ ecosystem: 'npm', lockfile: 'yarn.lock', name, version, resolved: '', integrity: 'sha512-x', direct: true, dev: false, scope: 'app', dependants: null, tier: 'hash-pinned', ...extra });
+const npmArtifact = (name, version, from, extra = {}) => ({ ecosystem: 'npm', name, version, resolved: '', integrity: `sha512-${name}`, from, ...extra });
+
+test('npmPackages: one package per name and version, with every file it was read from', () => {
+  const packages = npmPackages([
+    npmArtifact('is-odd', '3.0.1', 'yarn.lock'),
+    npmArtifact('is-odd', '3.0.1', 'gui/yarn.lock'),
+    npmArtifact('is-number', '6.0.0', 'yarn.lock'),
+    { ecosystem: 'gradle', name: 'g:a', version: '1' },
+    { ecosystem: 'npm', name: 'no-version' },
+  ]);
+  assert.deepEqual([...packages.keys()], ['is-odd@3.0.1', 'is-number@6.0.0']);
+  assert.deepEqual(packages.get('is-odd@3.0.1').from, ['yarn.lock', 'gui/yarn.lock']);
+});
+
+test('npmPackages: a fork from GitHub with the name and version of a registry package is kept beside it, and not looked up', () => {
+  // Verus Mobile, pnpm 11.5.2: bitcoin-ops 1.4.1 from the registry and VerusCoin's fork, which says 1.4.1 too
+  const fork = 'https://codeload.github.com/VerusCoin/bitcoin-ops/tar.gz/a5f8f56e658301bc39881d41740b3a0010530efd';
+  const other = 'https://codeload.github.com/michaeltout/bitcoin-ops/tar.gz/0000000000000000000000000000000000000000';
+  const from = 'node_modules/.pnpm/lock.yaml';
+  for (const artifacts of [
+    [npmArtifact('bitcoin-ops', '1.4.1', from), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: fork, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: other, integrity: '' })],
+    // whichever comes first
+    [npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: other, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from, { resolved: fork, integrity: '' }), npmArtifact('bitcoin-ops', '1.4.1', from)],
+  ]) {
+    const packages = npmPackages(artifacts);
+    assert.deepEqual([...packages.keys()].sort(), ['bitcoin-ops@1.4.1', `bitcoin-ops@1.4.1@${fork}`, `bitcoin-ops@1.4.1@${other}`]);
+    assert.equal(packages.get('bitcoin-ops@1.4.1').resolved, '', 'the registry package is not hidden behind a fork');
+    const { added } = compareNpm(packages, []);
+    const { queries, skipped } = buildQueries([{ ecosystem: 'npm', entries: added }]);
+    assert.deepEqual(queries.map(q => `${q.name}@${q.version}`), ['bitcoin-ops@1.4.1']);
+    assert.deepEqual(skipped, { 'git-or-path': 2 });
+  }
+  // the same fork in two files is one package; a registry tarball URL (yarn 1) is the registry package
+  const merged = npmPackages([
+    npmArtifact('x', '1.0.0', 'a/pnpm-lock.yaml', { resolved: fork }), npmArtifact('x', '1.0.0', 'b/pnpm-lock.yaml', { resolved: fork }),
+    npmArtifact('y', '1.0.0', 'yarn.lock', { resolved: 'https://registry.yarnpkg.com/y/-/y-1.0.0.tgz#abc' }), npmArtifact('y', '1.0.0', 'bun.lock'),
+  ]);
+  assert.deepEqual([...merged.keys()], [`x@1.0.0@${fork}`, 'y@1.0.0']);
+  assert.deepEqual(merged.get(`x@1.0.0@${fork}`).from, ['a/pnpm-lock.yaml', 'b/pnpm-lock.yaml']);
+});
+
+test('compareNpm: packages only the build lists become rows, listed ones are not doubled, both differences, and lists read from a lockfile are named', () => {
+  const rows = [{ ecosystem: 'npm', lockfiles: ['package-lock.json'], resolutionNotes: [], entries: [
+    npmRow('is-odd', '3.0.1'), npmRow('ms', '2.1.3', { dev: true, scope: 'build' }), npmRow('left-pad', '^1.0.0', { tier: 'floating' }),
+  ] }];
+  const packages = npmPackages([
+    npmArtifact('is-odd', '3.0.1', 'node_modules/.package-lock.json'),
+    npmArtifact('is-number', '6.0.0', 'node_modules/.package-lock.json'),
+    npmArtifact('native-base', 'github:hsjoberg/NativeBase#ad673eb', 'gui/bun.lock', { resolved: 'github:hsjoberg/NativeBase#ad673eb', integrity: '' }),
+  ]);
+  const diff = compareNpm(packages, rows, { lockfile: 'build-lock.json (android)' });
+  assert.deepEqual(diff.builtNotResolved, ['is-number@6.0.0', 'native-base@github:hsjoberg/NativeBase#ad673eb']);
+  // the floating range is no exact version to miss
+  assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
+  assert.deepEqual(diff.fromLockfile, ['gui/bun.lock']);
+  assert.deepEqual(diff.added[0], { ecosystem: 'npm', lockfile: 'build-lock.json (android)', name: 'is-number', version: '6.0.0', resolved: '',
+    integrity: 'sha512-is-number', direct: null, dev: null, scope: null, dependants: null, tier: 'hash-pinned' });
+  assert.equal(diff.added[1].tier, 'version-pinned');
+});
+
+test('compareNpm: an alias in the release\'s lockfile and the real name in the build\'s list are the same package', () => {
+  // yarn berry: "react-loadable@npm:@docusaurus/react-loadable@6.0.0"; the lockfile row keeps the alias,
+  // ws-buildlock.sh names the package installed. Yarn 1 keeps the alias on both sides.
+  const berry = '@docusaurus/react-loadable@npm:6.0.0';
+  const tarball = 'https://registry.yarnpkg.com/@bitgo-forks/io-ts/-/io-ts-2.1.4.tgz#a7431bb5473c5d5f9a94de8f8b058e189a298423';
+  const rows = [{ ecosystem: 'npm', lockfiles: ['yarn.lock'], resolutionNotes: [], entries: [
+    npmRow('react-loadable', '6.0.0', { resolved: berry }), npmRow('io-ts', '2.1.4', { resolved: tarball }), npmRow('ms', '2.1.3', { resolved: 'ms@npm:2.1.3' }),
+  ] }];
+  const packages = npmPackages([
+    npmArtifact('@docusaurus/react-loadable', '6.0.0', 'node_modules/.yarn-state.yml', { resolved: berry }),
+    npmArtifact('io-ts', '2.1.4', 'gui/yarn.lock', { resolved: tarball }),
+    npmArtifact('is-number', '6.0.0', 'node_modules/.yarn-state.yml', { resolved: 'is-number@npm:6.0.0' }),
+  ]);
+  const diff = compareNpm(packages, rows);
+  // each difference under the name its own side gives it
+  assert.deepEqual(diff.builtNotResolved, ['is-number@6.0.0']);
+  assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
+});
+
+test('compareNpm: a yarn berry patch only the build lists is looked up as the registry package it patches', () => {
+  // Yarn 4.12.0 patches resolve and typescript on every install (optional!builtin<compat/...>)
+  const patched = 'resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d';
+  const own = 'left-pad@patch:left-pad@npm%3A1.3.0#./.yarn/patches/left-pad.patch::version=1.3.0&hash=1a2b3c';
+  const packages = npmPackages([
+    npmArtifact('resolve', '1.22.8', 'node_modules/.yarn-state.yml', { resolved: patched }),
+    npmArtifact('left-pad', '1.3.0', 'node_modules/.yarn-state.yml', { resolved: own }),
+    // a patch of a git package stays what it is
+    npmArtifact('x', '1.0.0', 'node_modules/.yarn-state.yml', { resolved: 'x@patch:x@https%3A//github.com/a/x.git%23commit=abc#./p.patch::version=1.0.0&hash=1' }),
+  ]);
+  const { added } = compareNpm(packages, []);
+  assert.deepEqual(added.map(e => e.resolved), ['resolve@npm:1.22.8', 'left-pad@npm:1.3.0', 'x@patch:x@https%3A//github.com/a/x.git%23commit=abc#./p.patch::version=1.0.0&hash=1']);
+  const { queries, skipped } = buildQueries([{ ecosystem: 'npm', entries: added }]);
+  assert.deepEqual(queries.map(q => `${q.name}@${q.version}`), ['resolve@1.22.8', 'left-pad@1.3.0']);
+  assert.deepEqual(skipped, { 'git-or-path': 1 });
+});
+
+test('checkBuildLocks: the build\'s JavaScript packages become rows OSV looks up, with their own counts for the page', async () => {
+  const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', lockfiles: ['yarn.lock'], jsLockfiles: [{ path: 'yarn.lock', sameAsCommitted: true }],
+    artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock'), npmArtifact('is-number', '6.0.0', 'yarn.lock')] }));
+  const sha = sha256(file);
+  const rows = [...pinning(), { ecosystem: 'npm', lockfiles: ['yarn.lock'], resolutionNotes: [], entries: [npmRow('is-odd', '3.0.1'), npmRow('ms', '2.1.3')] }];
+  const result = await checkBuildLocks({ locks: [ref({ sha256: sha })], misnamed: [] }, rows, { dir: tmpDir(), fetchImpl: blossom({ [sha]: file }) });
+  const added = rows.find(a => a.ecosystem === 'npm' && a.lockfiles[0] === 'build-lock.json (android)');
+  assert.deepEqual(added.entries.map(e => `${e.name}@${e.version}`), ['is-number@6.0.0']);
+  const { queries } = buildQueries(rows);
+  assert.ok(queries.some(q => q.ecosystem === 'npm' && q.name === 'is-number' && q.version === '6.0.0'));
+  assert.equal(queries.filter(q => q.name === 'is-odd').length, 1);
+  assert.equal(result.files[0].npmPackages, 2);
+  assert.equal(result.files[0].modules, 4);
+  assert.deepEqual(result.platforms.android.npm, { packages: 2,
+    builtNotResolved: { count: 1, names: ['is-number@6.0.0'] },
+    resolvedNotBuilt: { count: 1, names: ['ms@2.1.3'] },
+    fromLockfile: ['yarn.lock'] });
+  const shown = buildLockForReaders(result);
+  assert.equal(shown.files[0].npmPackages, 2);
+  assert.deepEqual(shown.platforms.android.npm.fromLockfile, ['yarn.lock']);
+});
+
+test('checkBuildLocks: a JavaScript lockfile the build changed is named for the page; one left as committed, or unknown, is not', async () => {
+  const jsLockfiles = [{ path: 'yarn.lock', sameAsCommitted: false }, { path: 'gui/bun.lock', sameAsCommitted: true }, { path: 'web/pnpm-lock.yaml', sameAsCommitted: null }];
+  const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.4.0', jsLockfiles,
+    artifacts: [...JSON.parse(FIXTURE).artifacts, npmArtifact('is-odd', '3.0.1', 'yarn.lock')] }));
+  const sha = sha256(file);
+  assert.deepEqual(parseBuildLock(file.toString()).jsLockfiles, jsLockfiles);
+  const result = await checkBuildLocks({ locks: [ref({ sha256: sha })], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [sha]: file }) });
+  assert.deepEqual(result.files[0].changedLockfiles, ['yarn.lock']);
+  assert.deepEqual(buildLockForReaders(result).files[0].changedLockfiles, ['yarn.lock']);
+  // a file before 0.4.0 has no jsLockfiles
+  assert.deepEqual(parseBuildLock(FIXTURE.toString()).jsLockfiles, []);
+});
+
+test('checkBuildLocks: a file without JavaScript packages keeps its old shape', async () => {
+  const result = await checkBuildLocks({ locks: [ref()], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [FIXTURE_SHA]: FIXTURE }) });
+  assert.equal('npm' in result.platforms.android, false);
+  assert.equal('npmPackages' in result.files[0], false);
+  assert.equal('changedLockfiles' in buildLockForReaders(result).files[0], false);
+  assert.equal('npm' in buildLockForReaders(result).platforms.android, false);
 });

@@ -1035,13 +1035,29 @@ function buildLockNotices(model) {
     } else if (f.match === 'not-tied') {
       items.push('A build-lock.json attached to this verification does not say which app, version and platform it was built for, so it is not tied to this build and its list was not used.');
     }
+    // jsLockfiles of ws-buildlock.sh 0.4.0: a lockfile the build left different from the committed one
+    if (!f.problem && f.match === 'ok' && f.changedLockfiles?.length) {
+      items.push(el('span', {}, el('b', {}, 'Lockfile changed: '), `the build changed ${f.changedLockfiles.join(', ')} from what the release commits, so it may have installed other versions than the release lists.`));
+    }
   }
   for (const name of b.misnamed) items.push(el('span', {}, el('b', {}, 'Misnamed: '), `"${name}" looks like the build's download list, but only a file named exactly build-lock.json is read.`));
-  if (b.modules !== null) {
+  // a JavaScript build with no Gradle module says nothing about Gradle
+  if (b.modules !== null && (b.modules > 0 || !b.npm)) {
     const parts = [`The build downloaded ${b.modules} Gradle modules (from the verifier's build-lock.json), and the ones with code were checked for advisories too.`];
     if (b.builtNotResolved.count) parts.push(` ${b.builtNotResolved.count} of them are not in the resolved list: ${some(b.builtNotResolved)}.`);
     if (b.descriptionsOnly.count) parts.push(` ${b.descriptionsOnly.count} downloaded descriptions without code (.pom or .module files only) were not counted: ${some(b.descriptionsOnly)}.`);
     if (b.resolvedNotBuilt.count) parts.push(` ${b.resolvedNotBuilt.count} resolved modules were never downloaded by the build: ${some(b.resolvedNotBuilt)}.`);
+    items.push(parts.join(''));
+  }
+  if (b.npm) {
+    const n = b.npm;
+    const parts = [`The verifier's build-lock.json lists ${n.packages} JavaScript packages for this build, and they were checked for advisories too.`];
+    if (n.builtNotResolved.count) parts.push(` ${n.builtNotResolved.count} of them are not in the release's lockfiles: ${some(n.builtNotResolved)}.`);
+    if (n.resolvedNotBuilt.count) parts.push(` ${n.resolvedNotBuilt.count} packages in the release's lockfiles are not in the build's list: ${some(n.resolvedNotBuilt)}.`);
+    // Yarn 1 and bun keep no record of what they installed (scripts/rb/ws-buildlock.sh)
+    if (n.fromLockfile.length) {
+      parts.push(` The list from ${n.fromLockfile.join(', ')} is the lockfile as the build left it, not a record of what was installed, so it may name more than the app uses, such as packages for other platforms or developer tools.`);
+    }
     items.push(parts.join(''));
   }
   return items;
