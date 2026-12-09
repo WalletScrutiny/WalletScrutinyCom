@@ -1,6 +1,6 @@
 ---
 title: 'Flash: Rewards & Payments'
-date: 2026-10-30
+date: 2026-12-09
 authors:
 - danny
 website: https://getflash.io
@@ -28,7 +28,7 @@ android:
   updated: 2026-10-08
   version: 0.8.0
   meta: ok
-  verdict: sourceavailable
+  verdict: nosource
   developerName: Island Bitcoin
   repository: https://github.com/lnflash/flash-mobile
 iphone:
@@ -45,6 +45,42 @@ iphone:
   repository: https://github.com/lnflash/flash-mobile
 
 ---
+
+## Verdict Change 2026-12-09
+
+The Android app's verdict changes from **source available** to **no source for
+the current release**.
+
+Google Play serves Flash 0.9.2 (versionCode 97) today, and we could not find
+the source code that built it. Without that source, nobody can rebuild this
+release and check it.
+
+**Evidence:**
+
+- The 0.9.2 Google Play `base.apk` (SHA-256
+  `a5fe8cc537a818188e740e3d51b6fd51a5e8aeb470d5e69cebbfa675ef2411f3`) has a
+  `META-INF/version-control-info.textproto` that holds only
+  `generate_error_reason: NO_SUPPORTED_VCS_FOUND`. The app records no
+  revision.
+- Each Android release built by upstream's deploy workflow gets a tag for its
+  exact commit, such as
+  [`android/v0.9.1-96`](https://github.com/lnflash/flash-mobile/tree/android/v0.9.1-96)
+  and
+  [`android/v0.9.3-121`](https://github.com/lnflash/flash-mobile/tree/android/v0.9.3-121).
+  There is no `android/v0.9.2` tag; only `ios-alt/v0.9.2` exists, for iPhone.
+- No commit on any branch of
+  [lnflash/flash-mobile](https://github.com/lnflash/flash-mobile) sets
+  `versionCode 97` in `android/app/build.gradle`.
+- [PR 846](https://github.com/lnflash/flash-mobile/pull/846) says Google Play
+  already had versionCode 97 while `main` still read 96. So 97 was built
+  outside the tagged deploy.
+
+Version 0.9.3 has a tag (`android/v0.9.3-121`). Once Google Play serves a
+tagged release, the verdict can change back.
+
+The iPhone verdict is unchanged.
+
+## Previous Review 2026-10-30
 
 **Update 2026-10-30:** Flash's self-custodial Bitcoin wallet now runs on Spark instead of Liquid. The source code tagged for version 0.8.0 uses only the [Breez SDK for Spark](https://github.com/lnflash/flash-mobile/blob/android/v0.8.0/package.json), and the [README](https://github.com/lnflash/flash-mobile/blob/android/v0.8.0/README.md) no longer mentions Liquid.
 
