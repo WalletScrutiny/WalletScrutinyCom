@@ -147,6 +147,30 @@ Then on your machine, by hand or from a cron job/systemd user timer:
 
 ## Restoring
 
+`restore.sh` (deployed to `/opt/db-backup` with the rest) puts the newest snapshot
+of each database back in place. Run it as root on the build server:
+
+```bash
+/opt/db-backup/restore.sh --check          # fetch, unpack and check; installs nothing
+/opt/db-backup/restore.sh                  # all databases
+/opt/db-backup/restore.sh assets           # one of them
+/opt/db-backup/restore.sh --from ~/walletscrutiny-db-backups    # from a directory, not the web host
+```
+
+It takes the snapshots from the remote copy (`WS_BACKUP_PUSH_TARGET`, with the
+same key the backup pushes with), runs `PRAGMA integrity_check` on each and
+installs it with the owner and mode its service expects. If the newest snapshot
+of a database is damaged (a copy that was cut off), it reports that, uses the
+one before it and ends with exit status 1. A database that exists is never
+replaced: to go back to a snapshot on a running server, stop the service, move
+the database and its `-wal` and `-shm` files away, run `restore.sh <name>` and
+start the service.
+
+`--check` is safe on the server in use. Run it now and then: a backup that was
+never restored is not known to work.
+
+By hand, for a snapshot of your choice:
+
 ```bash
 zstd -d verifications-20261120T033012Z.db.zst -o verifications.db
 sqlite3 verifications.db 'PRAGMA integrity_check;'
@@ -157,9 +181,10 @@ for that database, mode 660) the owner, start the service. A restored
 `notifications.db` is at most a night old; the bot then repeats at most that
 night's notifications.
 
-On a new server, restore the databases before the services first run. The backup
-can be deployed at any point: the snapshots on the web host stay until the new
-server has pruned for the first time, 3 weeks later.
+On a new server, restore the databases before the services first run (build
+server README, "Rebuilding the server from scratch"). The backup can be deployed
+at any point: the snapshots on the web host stay until the new server has pruned
+for the first time, 3 weeks later.
 
 ## Notes
 

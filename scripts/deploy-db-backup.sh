@@ -37,9 +37,10 @@ log() {
 
 cd "$ROOT"
 
-log "Checking backup.sh..."
+log "Checking the scripts..."
 bash -n "${SOURCE_DIR}/backup.sh"
 bash -n "${SOURCE_DIR}/pull.sh"
+bash -n "${SOURCE_DIR}/restore.sh"
 
 log "Syncing ${SOURCE_DIR} to ${HOST}:${TARGET_DIR}"
 ssh -o BatchMode=yes "${HOST}" "mkdir -p '${TARGET_DIR}'"
@@ -65,7 +66,7 @@ for tool in sqlite3 zstd rsync; do
   fi
 done
 
-chmod 755 "${TARGET_DIR}/backup.sh" "${TARGET_DIR}/pull.sh"
+chmod 755 "${TARGET_DIR}/backup.sh" "${TARGET_DIR}/pull.sh" "${TARGET_DIR}/restore.sh"
 mkdir -p /etc/walletscrutiny-db-backup
 if [ ! -f /etc/walletscrutiny-db-backup/env ]; then
   echo "Warning: /etc/walletscrutiny-db-backup/env does not exist, so snapshots stay on this host" >&2

@@ -57,6 +57,8 @@ On a fresh server, Playwright may also need its system libraries once: `npx play
 
 ## Install Uptime Kuma
 
+`npm run provision:build-server` does the "Install" part below (and repairs the package when it does not start); the monitors and notifications are set up by hand.
+
 ### Install
 
 These commands match the [Installation](https://codeberg.org/c8h4/uptime-kuma-deb#installation) section of the project README (repository key, `apt` sources, install). Ensure `/etc/apt/keyrings` exists if your system is older:
