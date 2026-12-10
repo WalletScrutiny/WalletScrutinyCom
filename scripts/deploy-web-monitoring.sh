@@ -98,12 +98,15 @@ systemctl reset-failed "${SERVICE_NAME}" 2>/dev/null || true
 # JavaScript error), which is the job of the Kuma monitors, not of the deploy. The
 # deploy only fails when the check itself does not work: no page text found, or a
 # push to Kuma that failed.
+# By unit and start time, not by invocation: systemd's own messages about the unit
+# (a missing env file, a failed exec) carry no _SYSTEMD_INVOCATION_ID.
+started_at="$(date +%s)"
 systemctl start "${SERVICE_NAME}" || true
-invocation="$(systemctl show -p InvocationID --value "${SERVICE_NAME}")"
-output="$(journalctl _SYSTEMD_INVOCATION_ID="${invocation}" --no-pager -o cat)"
+output="$(journalctl -u "${SERVICE_NAME}" --since "@${started_at}" --no-pager -o cat)"
 printf '%s\n' "$output"
 if ! printf '%s\n' "$output" | grep -q 'OK: found visible text' \
     || printf '%s\n' "$output" | grep -qE 'notification failed|Invalid push URL'; then
+  systemctl status "${SERVICE_NAME}" --no-pager -n 0 >&2 || true
   echo "The check did not work (see above), so the timer is not enabled and the old crontab line stays." >&2
   exit 1
 fi
