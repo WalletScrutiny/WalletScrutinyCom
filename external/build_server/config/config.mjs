@@ -123,9 +123,10 @@ export const OUTAGE_MAX_TRIES = 3;
 // false to mark such runs as 'error' at once, as before.
 export const FEATURE_NO_VERDICT_RETRY = true;
 
-// Apps whose build scripts get the real GITHUB_TOKEN. Every other script gets
-// the public-only token instead, which keeps the real one out of its
-// environment and so out of published recordings (Dan, Luis Miguel,
+// Apps whose build scripts get a private GITHUB_TOKEN: the read:packages-only
+// token, or the real one for the apps in REAL_GITHUB_TOKEN_APP_IDS. Every other
+// script gets the public-only token instead, which keeps the private ones out
+// of its environment and so out of published recordings (Dan, Luis Miguel,
 // 2026-11-26). Scripts still run as the ABS user and can read the credential
 // file itself until they run as abs-runner. Scripts that only use the token to
 // avoid GitHub rate limits are not on the list.
@@ -136,6 +137,13 @@ export const GITHUB_TOKEN_APP_IDS = [
   'com.gemwallet.android', // Gem: older versions pull wallet-core from GitHub Packages
   'bisq',                  // Bisq 1 Windows: dispatches CI and reads its artifacts
 ];
+
+// The apps of GITHUB_TOKEN_APP_IDS that get the real token. It can write to
+// every repository of its account and edit GitHub Actions files, while the
+// GitHub Packages downloads of the other apps need only read:packages, so
+// they get the read:packages-only token (#1049). Add an app here only when
+// its script needs more than reading packages.
+export const REAL_GITHUB_TOKEN_APP_IDS = ['bisq'];
 
 // Queue configuration
 export const QUEUE_TIMEOUT_HOURS = 6;

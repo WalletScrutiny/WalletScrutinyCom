@@ -7,6 +7,7 @@ import {
   getAllVerifications
 } from './nostr-utils.mjs';
 import { refreshApps } from './refresh_apps.mjs';
+import { readPublicGithubToken } from './script-env.mjs';
 import { appLog, verificationsLog } from './logger.mjs';
 import {
   compareVersions,
@@ -77,7 +78,9 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
       return;
     }
 
-    const refreshResults = await refreshApps(githubToken);
+    // The refresh only reads public releases, so it gets the public-only
+    // token, not the real one (#1049).
+    const refreshResults = await refreshApps(readPublicGithubToken());
     appLog.info(`Refreshed ${refreshResults.total} apps (${Object.keys(refreshResults.desktop).length} desktop, ${Object.keys(refreshResults.hardware).length} hardware)`);
 
     const verificationsWithAttachments = [];

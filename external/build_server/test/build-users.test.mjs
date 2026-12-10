@@ -124,13 +124,37 @@ describe('startCompilationJob as a build user', () => {
     }
   });
 
-  test('a token app gets the real token passed through sudo', async () => {
+  test('a token app gets the read:packages token passed through sudo, never the real one', async () => {
     const { restore } = installFakes();
+    const previous = process.env.GITHUB_PACKAGES_TOKEN_FILE;
+    const tokenFile = path.join(makeTempDir('packages-token'), 'build-server-gh-packages-token');
+    fs.writeFileSync(tokenFile, 'ghp_packages\n');
+    process.env.GITHUB_PACKAGES_TOKEN_FILE = tokenFile;
     try {
       const buildDir = makeTempDir('job-token');
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none}"\n', { mode: 0o755 });
       const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'to.bitkit', 'ghp_real', { buildUser: 'abs-token', castDir: makeTempDir('casts-token') });
+      const cast = fs.readFileSync(result.castFileName, 'utf8');
+      assert.match(cast, /token=ghp_packages/);
+      assert.doesNotMatch(cast, /ghp_real/);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.GITHUB_PACKAGES_TOKEN_FILE;
+      } else {
+        process.env.GITHUB_PACKAGES_TOKEN_FILE = previous;
+      }
+      restore();
+    }
+  });
+
+  test('a real-token app gets the real token passed through sudo', async () => {
+    const { restore } = installFakes();
+    try {
+      const buildDir = makeTempDir('job-real-token');
+      const script = path.join(buildDir, 'test_build.sh');
+      fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none}"\n', { mode: 0o755 });
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'bisq', 'ghp_real', { buildUser: 'abs-token', castDir: makeTempDir('casts-real-token') });
       assert.match(fs.readFileSync(result.castFileName, 'utf8'), /token=ghp_real/);
     } finally {
       restore();

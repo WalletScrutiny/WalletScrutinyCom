@@ -11,6 +11,7 @@ import { readCastOutput } from '../verifications.mjs';
 // Made-up secrets in the shapes ABS holds. None of them is real.
 const GITHUB_TOKEN = `ghp_${'R3alT0kenAbc'.repeat(3)}`;
 const PUBLIC_TOKEN = `github_pat_11ABCDEFG0${'pUbLiC'.repeat(10)}`;
+const PACKAGES_TOKEN = `ghp_${'pAcKaGeS0nly'.repeat(3)}`;
 const WS_BOT_HEX = '7f'.repeat(16) + '3c'.repeat(16);
 const ALERT_HEX = '1a'.repeat(32);
 const ALERT_NSEC = nip19.nsecEncode(Uint8Array.from(Buffer.from(ALERT_HEX, 'hex')));
@@ -38,8 +39,12 @@ function unitEnv() {
   };
   // One the code does not name: found because it is in the folder.
   write('some-later-credential', UNIT_ONLY);
+  // Outside the folder, so only its env var can find it.
+  const packagesFile = path.join(tempDir(), 'build-server-gh-packages-token');
+  fs.writeFileSync(packagesFile, `${PACKAGES_TOKEN}\n`);
   return {
     GITHUB_TOKEN_FILE: write('build-server-gh-token', `${GITHUB_TOKEN}\n`),
+    GITHUB_PACKAGES_TOKEN_FILE: packagesFile,
     GITHUB_PUBLIC_TOKEN_FILE: write('build-server-gh-public-token', `${PUBLIC_TOKEN}\n`),
     WS_BOT_PK_FILE: write('build-server-ws-bot-pk', `${WS_BOT_HEX}\n`),
     ALERT_NOSTR_NSEC_FILE: write('source-analysis-alert-nsec', `${ALERT_NSEC}\n`),
@@ -54,7 +59,7 @@ const tailWith = (output, env) => outputTail(output, { loadSecrets: () => loadRu
 // Every secret, in every form the redactor promises to catch.
 function everyForm() {
   return [
-    GITHUB_TOKEN, PUBLIC_TOKEN, WS_BOT_HEX, WS_BOT_HEX.toUpperCase(), ALERT_NSEC, ALERT_HEX, IOS_TOKEN, PASSPHRASE, UNIT_ONLY,
+    GITHUB_TOKEN, PUBLIC_TOKEN, PACKAGES_TOKEN, WS_BOT_HEX, WS_BOT_HEX.toUpperCase(), ALERT_NSEC, ALERT_HEX, IOS_TOKEN, PASSPHRASE, UNIT_ONLY,
     nip19.nsecEncode(Uint8Array.from(Buffer.from(WS_BOT_HEX, 'hex'))),
     encodeURIComponent(PASSPHRASE),
     JSON.stringify(PASSPHRASE).slice(1, -1),
@@ -62,9 +67,9 @@ function everyForm() {
 }
 
 describe('loadRunSecrets', () => {
-  test('reads all six named files and every file in the credential folder', () => {
+  test('reads all seven named files and every file in the credential folder', () => {
     const secrets = loadRunSecrets({ env: unitEnv() });
-    for (const value of [GITHUB_TOKEN, PUBLIC_TOKEN, WS_BOT_HEX, ALERT_NSEC, IOS_TOKEN, PASSPHRASE, UNIT_ONLY]) {
+    for (const value of [GITHUB_TOKEN, PUBLIC_TOKEN, PACKAGES_TOKEN, WS_BOT_HEX, ALERT_NSEC, IOS_TOKEN, PASSPHRASE, UNIT_ONLY]) {
       assert.ok(secrets.includes(value), value.slice(0, 6));
     }
   });
