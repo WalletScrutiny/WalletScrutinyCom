@@ -1,0 +1,21 @@
+[Unit]
+Description=WalletScrutiny homepage check for Uptime Kuma (oneshot)
+Documentation=file:/opt/web-monitoring/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=build-server
+Group=build-server
+WorkingDirectory=/opt/web-monitoring
+StateDirectory=walletscrutiny-web-monitoring
+
+# UPTIME_KUMA_CONTENT_PUSH_URL and UPTIME_KUMA_JS_PUSH_URL (README, "Deploy")
+EnvironmentFile=/etc/walletscrutiny-web-monitoring/env
+Environment=HOME=/var/lib/walletscrutiny-web-monitoring
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/web-monitoring/ms-playwright
+
+ExecStart=/usr/bin/node check-nostr-homepage.mjs
+# The page wait (50 s) plus two pushes (30 s each) stay well under this.
+TimeoutStartSec=3min

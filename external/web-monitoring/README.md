@@ -9,34 +9,51 @@ Each check can report to its own **Uptime Kuma Push** monitor.
 
 The dashboard is available in the Build Server at [http://66.29.128.152:3001/](http://66.29.128.152:3001/).
 
-## Install this package
+## Deploy
 
-Copy the external/web-monitoring folder to your server:
+From your checkout:
 
 ```bash
-cp -r external/web-monitoring .
-cd web-monitoring
+npm run deploy:web-monitoring
+```
+
+`scripts/deploy-web-monitoring.sh` copies this folder to `/opt/web-monitoring` on the build server, runs `npm ci` and installs Playwright's Chromium into `/opt/web-monitoring/ms-playwright`. It installs two systemd units from `config/`:
+
+- `walletscrutiny-web-monitoring.timer` runs the check every 4 minutes.
+- `walletscrutiny-web-monitoring.service` runs `node check-nostr-homepage.mjs` once, as `build-server`.
+
+The two push URLs are in `/etc/walletscrutiny-web-monitoring/env` (root only), never in the repository:
+
+```
+UPTIME_KUMA_CONTENT_PUSH_URL=http://66.29.128.152:3001/api/push/<contentToken>
+UPTIME_KUMA_JS_PUSH_URL=http://66.29.128.152:3001/api/push/<jsToken>
+```
+
+If that file does not exist, the first deploy takes the URLs from the old root crontab line (`cd /root/web-monitoring && ... npm run check-nostr`). It then runs one check and enables the timer only if the check worked: the page text was found and both pushes went through. A site problem the check reports, such as a JavaScript error, does not stop the deploy. After that it removes the old crontab line. `/root/web-monitoring` and `/var/log/check-nostr.log` are left in place.
+
+Logs:
+
+```bash
+journalctl -u walletscrutiny-web-monitoring.service -n 20
+systemctl list-timers walletscrutiny-web-monitoring.timer
+```
+
+## Run locally
+
+```bash
+cd external/web-monitoring
 npm install
-```
-
-Install Playwright dependencies:
-
-```bash
-npx playwright install-deps
-npx playwright install
-```
-
-Check if the script works:
-
-```bash
+npm run install-browsers
 npm run check-nostr
 ```
 
-You should see the following output:
+You should see:
 
 ```bash
 OK: found visible text matching "Reproducible build" on https://walletscrutiny.com/ (10000 ms)
 ```
+
+On a fresh server, Playwright may also need its system libraries once: `npx playwright install-deps chromium` (as root).
 
 ## Install Uptime Kuma
 
@@ -86,22 +103,7 @@ After Uptime Kuma is running:
 
 ## Connect the script to Uptime Kuma
 
-Edit crontab to run the script every 4 minutes:
-
-```bash
-crontab -e
-```
-
-Add the following line:
-
-```cron
-*/4 * * * * cd /path/to/web-monitoring && UPTIME_KUMA_CONTENT_PUSH_URL='https://kuma.example.com/api/push/contentToken' UPTIME_KUMA_JS_PUSH_URL='https://kuma.example.com/api/push/jsToken' npm run check-nostr
-```
-
-### Cron notes
-
-- Cron uses a minimal `PATH`. If `npm` is not found, set `PATH` at the top of the crontab (for example `PATH=/usr/bin:/bin`) and call `npm` with its absolute path (`command -v npm` in an interactive shell).
-- To capture output, append `>>/var/log/check-nostr.log 2>&1` or another writable log path.
+Put the two Push URLs into `/etc/walletscrutiny-web-monitoring/env` on the build server (see "Deploy"). The next timer run uses them; no deploy needed.
 
 ### Environment variables
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the WalletScrutiny homepage check every 4 minutes
+
+[Timer]
+OnCalendar=*:0/4
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
