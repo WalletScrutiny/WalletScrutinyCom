@@ -120,11 +120,11 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 **What is not on the build server.** Losing the machine does not touch these, and no step below rebuilds them:
 
 - the website with its nginx, the files the services publish under `/api/` and the nightly database snapshots: the web host, `walletscrutiny.com`;
-- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both on one other machine;
+- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the WalletScrutiny Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both run on one other machine, the one `files.nostr.info` points to;
 - the iOS builds: they run on GitHub's Macs, in `WalletScrutiny/ios-builds`;
 - the code, the issues and the pipelines: GitLab.
 
-**What is on it besides this repository.** The Buzz relay `buzz.walletscrutiny.com`, with the team's channels and the channel ABS posts its alerts to, runs on this machine as a set of Docker containers with its own database and file store. Nothing in this repository installs it or backs it up, and the steps below do not bring it back: it needs its own backup and its own instructions. While it is down, ABS logs its alerts as failed and keeps building.
+**What is on it besides this repository.** The Buzz relay `buzz.walletscrutiny.com`, a different relay from the one above: the team's channels and the channel ABS posts its alerts to. Nothing in this repository installs it or backs it up, and steps 1 to 13 do not bring it back: see [The Buzz relay](#the-buzz-relay) at the end. While it is down, ABS logs its alerts as failed and keeps building.
 
 Every command below runs on your machine, in the repository, unless it says otherwise. Until DNS points to the new machine (step 12), put `BUILD_SERVER_HOST=<address>` in front of each `npm run`.
 
@@ -274,3 +274,21 @@ ssh build.walletscrutiny.com 'systemctl start walletscrutiny-db-backup.service &
 ```
 
 The last line takes a backup on the new machine and checks that it can be restored. `restore.sh --check` installs nothing, so it is also the way to test the backups on the server in use.
+
+### The Buzz relay
+
+`buzz.walletscrutiny.com` is the team's Buzz relay ([block/buzz](https://github.com/block/buzz), version 0.3.0 today). It shares the machine with the services above but is no part of this repository: its settings are in its own deploy folder on the server.
+
+It runs as six Docker containers: the relay, a pairing relay, Postgres, Redis, an object store and Caddy for HTTPS. Upstream describes the installation in [`deploy/compose/README.md`](https://github.com/block/buzz/blob/relay-v0.3.0/deploy/compose/README.md): copy `.env.example` to `.env`, fill it in, then `BUZZ_COMPOSE_TLS=true ./run.sh start`. The pairing relay is not in upstream's Compose files of 0.3.0, so how it is set up here is written down only in the deploy folder.
+
+To bring the relay back on a new machine you need copies of these, kept somewhere else (upstream's own list is `./run.sh backup-hint`):
+
+- the deploy folder with its `.env`: the relay's private key (`BUZZ_RELAY_PRIVATE_KEY`), the git hook secret (`BUZZ_GIT_HOOK_HMAC_SECRET`) and the passwords of the database, Redis and the object store;
+- the private key of the relay's owner account (`RELAY_OWNER_PUBKEY`), wherever its holder keeps it;
+- a dump of the Postgres database, which holds the messages, the channels and the members;
+- the object store's bucket, which holds the uploaded files and git objects;
+- the Docker volume `buzz-git-data`, which holds the git repositories.
+
+Take the database dump, the bucket and the git volume in the same maintenance window, so they fit together. The Caddy volumes hold only the HTTPS certificate, which Caddy requests again once `buzz.walletscrutiny.com` points to the new machine (step 12).
+
+Without those copies a new machine gives an empty relay: no messages, no channels, no members, no repositories. Restoring a `pg_dump -Fc` dump with `pg_restore` into an empty database was tried once, on a test copy of 0.2.1 and 0.3.0; restoring the bucket and the git volume has not been tried.
