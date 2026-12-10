@@ -104,6 +104,29 @@ The WABS is a service that runs on the build server and is responsible for launc
 
 See more details at `external/build_server/README.md`.
 
+## Backups
+
+Two run on their own, on the build server. The other three run only when someone starts them, on that person's machine.
+
+| Backup | What it holds | When it runs | Where the files end up |
+| --- | --- | --- | --- |
+| Database backup ([`external/db_backup`](external/db_backup/README.md)) | The SQLite databases of the build server's services (`verifications`, `assets`, `notifications`, `dep-rebuilder`) and the Buzz relay's database without the DMs | **Automatic**: every night at 03:30 UTC, `walletscrutiny-db-backup.timer` on the build server | Build server: `/var/lib/walletscrutiny-db-backup/<name>/`. Copied in the same run to the web host: `/srv/db-backup/<name>/`. Both keep 3 weeks |
+| Source analysis, copy before each run | `assets.db` as it was before the run | **Automatic**: at the start of every source analysis run (every 6 hours) | Build server: `/var/lib/walletscrutiny-source-analysis/backup/`, newest 2. Same disk as the database: it protects against a bad run, not a lost server |
+| `external/db_backup/pull.sh` | The snapshots of the database backup, from the web host | **By hand**: `./pull.sh db-backup@walletscrutiny.com` | Your machine: `~/walletscrutiny-db-backups/<name>/`. Nothing is deleted there, so it keeps more than 3 weeks |
+| `external/db_backup/pull-nostr-host.sh` | The WalletScrutiny relay (`relay.nostr.info`): every event. The Blossom server (`files.nostr.info`): its index and the files an event points to | **By hand**: `./pull-nostr-host.sh` | Your machine: `~/walletscrutiny-nostr-host-backup/relay/` and `.../blossom/`. Nothing is deleted there |
+| Nostr event backup (`scripts/nostr/backupNostrVerificationEvents.mjs`) | WalletScrutiny events read from the relays, one JSON file per event: verifications, asset registrations, drafts, comments, snippets and endorsements of the last 2 months, and all opinions | **By hand**: a step of `./refresh.sh`, or the script on its own | The checkout it runs in: `backup/nostr-verification-events/<kind>/` and `backup/nostr-opinion-events/30023/` (ignored by git). Files that exist are kept, so the folder grows with every run. Run by the `refresh-apps` CI job, the folder is thrown away with the job |
+
+The two scripts that pull take another directory as an argument; their usage is in the [database backup README](external/db_backup/README.md).
+
+What this means:
+
+- The machine with the relay and the Blossom server has no automatic backup. What exists of it is what someone pulled with `pull-nostr-host.sh`, and for the events also the local event backups.
+- The automatic copies of the databases are on two servers. A copy outside of them exists only where someone runs `pull.sh`.
+
+Not in any backup: the Buzz relay's uploaded files, git repositories and settings, Uptime Kuma, the secrets (see [Rebuilding the build server from scratch](#rebuilding-the-build-server-from-scratch)), and the Blossom files no event points to (`pull-nostr-host.sh --all-blobs` takes those too).
+
+Restoring: the [database backup README](external/db_backup/README.md), "Restoring" and "The relay and the Blossom server"; lost events go back to the relays with `scripts/nostr/republishBackupEvents.mjs`.
+
 ## Rebuilding the build server from scratch
 
 Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine, in order. It covers the six services of this repository: the [Automated Build Server](external/build_server/README.md), the [source analysis](external/source_analysis/README.md), the [dependency rebuilder](external/dep_rebuilder/README.md), the [database backup](external/db_backup/README.md), the [WS notifications](external/ws_notifications/README.md) and the [homepage check](external/web-monitoring/README.md).
@@ -121,7 +144,7 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 **What is not on the build server.** Losing the machine does not touch these, and no step below rebuilds them:
 
 - the website with its nginx, the files the services publish under `/api/` and the nightly database snapshots: the web host, `walletscrutiny.com`;
-- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the WalletScrutiny Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both run on one other machine, the one `files.nostr.info` points to;
+- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the WalletScrutiny Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both run on one other machine, the one `files.nostr.info` points to (`external/db_backup/pull-nostr-host.sh` copies both to your machine, see [Backups](#backups));
 - the iOS builds: they run on GitHub's Macs, in `WalletScrutiny/ios-builds`;
 - the code, the issues and the pipelines: GitLab.
 

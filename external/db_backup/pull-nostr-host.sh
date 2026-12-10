@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# Run on your own machine: copy the WalletScrutiny relay's events and the Blossom
+# server's index and files from the machine both run on (files.nostr.info).
+#
+#   ./pull-nostr-host.sh [options] [user@host [local-dir [ssh-key]]]
+#
+#   --all-blobs   copy every Blossom file, the orphans too
+#   --no-blobs    only the relay's events and the Blossom index
+#   --verify      only hash every Blossom file already here against its name
+#
+# host defaults to $BLOSSOM_SSH_HOST or files.nostr.info (as checkBlossomSpam.mjs),
+# local-dir to ~/walletscrutiny-nostr-host-backup. The login must be able to read
+# the Blossom data and to run strfry (root on that machine).
+#
+# What it writes below local-dir:
+#   relay/events-<UTC time>.jsonl.zst     every event of the relay (strfry export)
+#   blossom/sqlite-<UTC time>.db.zst      the Blossom index, a consistent snapshot
+#   blossom/blobs/<sha256>[.ext]          the files
+#   blossom/blobs-<UTC time>.tsv          every file on the server and what was decided
+#
+# A Blossom file is copied if its hash appears in an event of the export just
+# taken (or in the repository's local event backup, backup/nostr-*-events, if
+# there is one), or if it is older than the relay and so cannot be judged
+# (MIN_CREATED_AT of checkBlossomSpam.mjs). The rest are orphans and are skipped.
+# Nothing is ever deleted here. Exit status 1 if a step or a check failed.
+# Needs ssh, rsync, zstd and sha256sum here; python3 and rsync on the server.
+# See README.md, "The relay and the Blossom server".
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+# Blobs uploaded before the relay existed cannot be judged: relays have lost
+# events from that time. Same value as MIN_CREATED_AT in
+# scripts/verifications/checkBlossomSpam.mjs.
+RELAY_SINCE=1775900133
+
+# where things are on the server (external/configs/strfry, external/configs/blossom-server)
+BLOSSOM_DATA="${WS_BLOSSOM_DATA:-/root/blossom-server/data}"
+STRFRY="${WS_STRFRY:-/usr/local/bin/strfry --config /etc/strfry/strfry.conf}"
+STRFRY_USER="${WS_STRFRY_USER:-strfry}"
+
+all_blobs=0; no_blobs=0; verify_only=0
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --all-blobs) all_blobs=1 ;;
+    --no-blobs) no_blobs=1 ;;
+    --verify) verify_only=1 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "unknown option $1" >&2; exit 1 ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+remote="${args[0]:-${BLOSSOM_SSH_HOST:-files.nostr.info}}"
+dest="${args[1]:-$HOME/walletscrutiny-nostr-host-backup}"
+key="${args[2]:-}"
+ssh_cmd=(ssh -o BatchMode=yes)
+[ -n "$key" ] && ssh_cmd+=(-i "$key" -o IdentitiesOnly=yes)
+
+fail() { echo "ERROR: $*" >&2; exit 1; }
+for tool in ssh rsync zstd awk; do
+  command -v "$tool" >/dev/null || fail "$tool is not installed here"
+done
+if command -v sha256sum >/dev/null; then sha256() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null; then sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else fail "neither sha256sum nor shasum is installed here"; fi
+
+human() { awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'; }
+
+blobs_dir="$dest/blossom/blobs"
+
+# Hash the given local blobs (names relative to blobs_dir, one per line on
+# stdin) against their names. A file that does not match is moved out of the
+# way, so that the next run fetches it again and reports again.
+check_blobs() {
+  local name bad=0 count=0
+  while IFS= read -r name; do
+    [ -f "$blobs_dir/$name" ] || continue
+    count=$((count + 1))
+    if [ "$(sha256 "$blobs_dir/$name")" != "${name%%.*}" ]; then
+      mkdir -p "$dest/blossom/bad"
+      mv -f "$blobs_dir/$name" "$dest/blossom/bad/$name"
+      echo "BAD  $name: content does not match its name, moved to $dest/blossom/bad/" >&2
+      bad=1
+    fi
+  done
+  echo "  $count file(s) hashed"
+  return "$bad"
+}
+
+if [ "$verify_only" = 1 ]; then
+  [ -d "$blobs_dir" ] || fail "no Blossom files in $blobs_dir"
+  echo "Hashing the Blossom files in $blobs_dir ..."
+  (cd "$blobs_dir" && find . -maxdepth 1 -type f | sed 's|^\./||' | sort) > "$dest/blossom/.verify-list"
+  status=0
+  check_blobs < "$dest/blossom/.verify-list" || status=1
+  rm -f "$dest/blossom/.verify-list"
+  [ "$status" = 0 ] && echo "all match"
+  exit "$status"
+fi
+
+mkdir -p "$dest/relay" "$dest/blossom/blobs"
+tmp="$(mktemp -d "$dest/.tmp.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+status=0
+
+# The server side of the Blossom steps: python3 reads this from stdin.
+cat > "$tmp/remote.py" <<'PY'
+import hashlib, os, re, shutil, sqlite3, sys, tempfile
+
+cmd, data = sys.argv[1], sys.argv[2]
+db = os.path.join(data, "sqlite.db")
+blobs = os.path.join(data, "blobs")
+
+def die(message):
+    sys.stderr.write("ERROR: on the server: " + message + "\n")
+    sys.exit(1)
+
+def connect():
+    return sqlite3.connect("file:" + db + "?mode=ro", uri=True)
+
+if cmd == "check":
+    if not os.path.isfile(db) or not os.access(db, os.R_OK):
+        die("cannot read " + db + " (log in as a user that can, root)")
+    if not os.path.isdir(blobs) or not os.access(blobs, os.R_OK | os.X_OK):
+        die("cannot read " + blobs)
+    if not shutil.which("rsync"):
+        die("rsync is not installed (apt install rsync)")
+    print("ok")
+
+elif cmd == "snapshot":
+    # sqlite's backup API: a consistent copy while the server keeps writing
+    fd, snap = tempfile.mkstemp(prefix="blossom-snapshot-", suffix=".db", dir="/var/tmp")
+    os.close(fd)
+    try:
+        src, dst = connect(), sqlite3.connect(snap)
+        src.backup(dst)
+        src.close()
+        result = dst.execute("PRAGMA integrity_check").fetchall()
+        dst.close()
+        if result != [("ok",)]:
+            die("the snapshot of " + db + " fails the integrity check: " + repr(result[:3]))
+        digest = hashlib.sha256()
+        with open(snap, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+                sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        sys.stderr.write("sha256=" + digest.hexdigest() + "\n")
+    finally:
+        for path in (snap, snap + "-wal", snap + "-shm", snap + "-journal"):
+            if os.path.exists(path):
+                os.remove(path)
+
+elif cmd == "list":
+    # name <tab> size <tab> upload time (from the index, "-" if it has no row)
+    con = connect()
+    uploaded = dict(con.execute("SELECT sha256, uploaded FROM blobs"))
+    con.close()
+    seen, other = set(), 0
+    for name in sorted(os.listdir(blobs)):
+        path = os.path.join(blobs, name)
+        if not os.path.isfile(path):
+            continue
+        if not re.match(r"^[0-9a-f]{64}(\.[A-Za-z0-9]+)*$", name):
+            other += 1
+            continue
+        sha = name.split(".", 1)[0]
+        seen.add(sha)
+        print("%s\t%d\t%s" % (name, os.path.getsize(path), uploaded.get(sha, "-")))
+    missing = len(set(uploaded) - seen)
+    sys.stderr.write("note other=%d missing=%d\n" % (other, missing))
+
+else:
+    die("unknown step " + cmd)
+PY
+
+remote_py() { "${ssh_cmd[@]}" "$remote" "python3 - $1 '$BLOSSOM_DATA'" < "$tmp/remote.py"; }
+
+echo "[1/4] Checking $remote ..."
+remote_py check > "$tmp/check" || fail "cannot use $remote (ssh access, python3, paths: see above)"
+[ "$(cat "$tmp/check")" = ok ] || fail "unexpected answer from $remote: $(head -c 200 "$tmp/check")"
+
+# --- the relay: every event, as strfry writes them (one JSON object per line) ---
+echo "[2/4] Relay: exporting the events ..."
+events="$dest/relay/events-$stamp.jsonl.zst"
+# strfry reads its database as the user the relay runs as; root steps down to it
+export_cmd="if [ \"\$(id -u)\" = 0 ] && id '$STRFRY_USER' >/dev/null 2>&1; then exec runuser -u '$STRFRY_USER' -- $STRFRY export; else exec $STRFRY export; fi"
+if ! "${ssh_cmd[@]}" "$remote" "$export_cmd" 2> "$tmp/export.err" | zstd -q -T0 -o "$tmp/events.zst"; then
+  cat "$tmp/export.err" >&2
+  fail "the export of the relay's events failed; nothing of this run was stored"
+fi
+zstd -dc "$tmp/events.zst" | awk '
+  /^\{"/ && /\}$/ { good++; next }
+  { bad++ }
+  END { printf "%d %d\n", good, bad }' > "$tmp/event-count"
+read -r event_count event_bad < "$tmp/event-count"
+if [ "$event_count" -eq 0 ] || [ "$event_bad" -ne 0 ]; then
+  cat "$tmp/export.err" >&2
+  fail "the export is not what strfry writes ($event_count events, $event_bad other lines); not stored"
+fi
+previous="$(find "$dest/relay" -maxdepth 1 -name 'events-*.jsonl.zst' | sort | tail -n 1)"
+mv "$tmp/events.zst" "$events"
+echo "  $event_count events, $(human "$(wc -c < "$events")") -> $events"
+if [ -n "$previous" ]; then
+  previous_count="$(zstd -dc "$previous" | wc -l)"
+  if [ "$event_count" -lt $((previous_count / 2)) ]; then
+    echo "WARNING: the snapshot before this one ($previous) had $previous_count events, this one has $event_count" >&2
+    status=1
+  fi
+fi
+
+# --- Blossom: the index ---
+echo "[3/4] Blossom: snapshot of the index ..."
+index="$dest/blossom/sqlite-$stamp.db.zst"
+remote_py snapshot > "$tmp/sqlite.db" 2> "$tmp/snapshot.err" || { cat "$tmp/snapshot.err" >&2; fail "the snapshot of the Blossom index failed"; }
+want="$(sed -n 's/^sha256=//p' "$tmp/snapshot.err")"
+if [ -z "$want" ] || [ "$(sha256 "$tmp/sqlite.db")" != "$want" ]; then
+  cat "$tmp/snapshot.err" >&2
+  fail "the Blossom index arrived damaged (its hash differs from the one the server took); not stored"
+fi
+zstd -q -T0 --rm "$tmp/sqlite.db" -o "$tmp/sqlite.db.zst"
+mv "$tmp/sqlite.db.zst" "$index"
+echo "  integrity check ok on the server, same hash here, $(human "$(wc -c < "$index")") -> $index"
+
+if [ "$no_blobs" = 1 ]; then
+  echo "[4/4] Blossom files: skipped (--no-blobs)"
+  exit "$status"
+fi
+
+# --- Blossom: the files ---
+# The list is taken after the export, so every file an exported event can point
+# to is in it. A file uploaded since then is judged in the next run, when its
+# event is in the export.
+echo "[4/4] Blossom: the files ..."
+remote_py list > "$tmp/blobs.tsv" 2> "$tmp/list.err" || { cat "$tmp/list.err" >&2; fail "could not list the Blossom files"; }
+grep -v '^note ' "$tmp/list.err" >&2 || true
+if grep -qvE "^[0-9a-f]{64}(\.[A-Za-z0-9]+)*$(printf '\t')[0-9]+$(printf '\t')([0-9]+|-)\$" "$tmp/blobs.tsv"; then
+  fail "the list of Blossom files from $remote has a line that is not a blob; nothing copied"
+fi
+other="$(sed -n 's/^note other=\([0-9]*\) .*/\1/p' "$tmp/list.err")"
+missing="$(sed -n 's/^note .*missing=\([0-9]*\)$/\1/p' "$tmp/list.err")"
+[ "${other:-0}" = 0 ] || echo "  note: $other file(s) in the blobs directory are not named like a blob; not copied"
+[ "${missing:-0}" = 0 ] || echo "  note: $missing blob(s) of the index have no file on the server"
+
+# which of the server's hashes does an event mention (in a tag or in the text)
+cut -f1 "$tmp/blobs.tsv" | cut -d. -f1 | sort -u > "$tmp/hashes"
+: > "$tmp/referenced"
+if [ -s "$tmp/hashes" ]; then
+  # grep: finding nothing is an answer, any other failure is not
+  mentioned() { grep -oFf "$tmp/hashes" || [ "$?" -eq 1 ]; }
+  zstd -dc "$events" | mentioned >> "$tmp/referenced" || fail "could not search the events for the Blossom hashes; nothing copied"
+  # the repository's event backup also holds events the relay has since replaced
+  repo_backup="$(cd "$(dirname "$0")/../.." && pwd)/backup"
+  for dir in "$repo_backup"/nostr-*-events; do
+    [ -d "$dir" ] || continue
+    before="$(sort -u "$tmp/referenced" | wc -l)"
+    find "$dir" -type f -name '*.json' -exec cat {} + | mentioned >> "$tmp/referenced" || fail "could not search $dir for the Blossom hashes; nothing copied"
+    echo "  $(($(sort -u "$tmp/referenced" | wc -l) - before)) more file(s) are named only by events in $dir"
+  done
+fi
+sort -u "$tmp/referenced" -o "$tmp/referenced"
+
+report="$dest/blossom/blobs-$stamp.tsv"
+awk -F'\t' -v OFS='\t' -v since="$RELAY_SINCE" -v all="$all_blobs" -v refs="$tmp/referenced" '
+  BEGIN { while ((getline line < refs) > 0) referenced[line] = 1 }
+  {
+    hash = $1; sub(/\..*/, "", hash)
+    if (hash in referenced) verdict = "referenced"
+    else if ($3 == "-") verdict = "not-in-index"
+    else if ($3 + 0 < since) verdict = "older-than-relay"
+    else verdict = (all == 1 ? "orphan-copied" : "orphan-skipped")
+    print $1, $2, $3, verdict
+  }' "$tmp/blobs.tsv" > "$tmp/report.tsv"
+mv "$tmp/report.tsv" "$report"
+
+summary() {
+  awk -F'\t' -v verdict="$1" '$4 == verdict { count++; bytes += $2 } END { printf "%d %d\n", count, bytes }' "$report"
+}
+line() {
+  local count bytes
+  read -r count bytes <<< "$(summary "$1")"
+  [ "$count" -gt 0 ] && printf '  %6d  %10s  %s\n' "$count" "$(human "$bytes")" "$2"
+  return 0
+}
+line referenced "named by an event: copied"
+line older-than-relay "older than the relay, cannot be judged: copied"
+line not-in-index "not in the Blossom index, cannot be judged: copied"
+line orphan-copied "orphans: copied (--all-blobs)"
+line orphan-skipped "orphans: not copied"
+echo "  the list: $report"
+
+if [ -s "$tmp/hashes" ] && [ ! -s "$tmp/referenced" ]; then
+  echo "WARNING: no event names any of the Blossom files; check the export and the list above" >&2
+  status=1
+fi
+
+awk -F'\t' '$4 != "orphan-skipped" { print $1 }' "$report" > "$tmp/wanted"
+if [ ! -s "$tmp/wanted" ]; then
+  echo "  nothing to copy"
+  exit "$status"
+fi
+
+# room for what is not here yet (or is here with another size)
+need=0
+while IFS=$'\t' read -r name size _; do
+  have=-1
+  [ -f "$blobs_dir/$name" ] && have="$(wc -c < "$blobs_dir/$name")"
+  [ "$have" -eq "$size" ] || need=$((need + size))
+done < <(awk -F'\t' '$4 != "orphan-skipped"' "$report")
+free=$(($(df -Pk "$dest" | awk 'NR == 2 { print $4 }') * 1024))
+echo "  to fetch: $(human "$need"), free here: $(human "$free")"
+[ "$need" -lt "$free" ] || fail "not enough room in $dest for the Blossom files"
+
+# blobs never change, so a file that is here with its size and time is left alone;
+# a transfer that was cut off continues from .partial/ in the next run
+if ! rsync -a --partial-dir=.partial --files-from="$tmp/wanted" --out-format='%n' \
+    -e "${ssh_cmd[*]}" "$remote:$BLOSSOM_DATA/blobs/" "$blobs_dir/" > "$tmp/new"; then
+  echo "ERROR: rsync of the Blossom files from $remote failed; run again to continue" >&2
+  status=1
+fi
+grep -v '/$' "$tmp/new" > "$tmp/new-files" || true
+echo "  checking the fetched files against their names ..."
+check_blobs < "$tmp/new-files" || status=1
+
+# every wanted file must be here now
+lacking=0
+while IFS= read -r name; do
+  [ -f "$blobs_dir/$name" ] || lacking=$((lacking + 1))
+done < "$tmp/wanted"
+if [ "$lacking" -gt 0 ]; then
+  echo "ERROR: $lacking file(s) that should have been copied are not here" >&2
+  status=1
+fi
+[ "$status" = 0 ] && echo "done: $dest"
+exit "$status"
