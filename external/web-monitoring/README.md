@@ -29,7 +29,7 @@ UPTIME_KUMA_CONTENT_PUSH_URL=http://66.29.128.152:3001/api/push/<contentToken>
 UPTIME_KUMA_JS_PUSH_URL=http://66.29.128.152:3001/api/push/<jsToken>
 ```
 
-If that file does not exist, the first deploy takes the URLs from the old root crontab line (`cd /root/web-monitoring && ... npm run check-nostr`). It then runs one check and enables the timer only if the check worked: the page text was found and both pushes went through. A site problem the check reports, such as a JavaScript error, does not stop the deploy. After that it removes the old crontab line. `/root/web-monitoring` and `/var/log/check-nostr.log` are left in place.
+Create that file once by hand (`chmod 600`); the deploy refuses to run without it. Each deploy runs one check and enables the timer only if the check worked: the page text was found and both pushes went through. A site problem the check reports, such as a JavaScript error, does not stop the deploy.
 
 Logs:
 
