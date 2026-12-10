@@ -8,14 +8,7 @@ const NIX_PATH_ENTRIES = [
   '/run/current-system/sw/bin',
 ];
 
-/**
- * The public-only GitHub token from GITHUB_PUBLIC_TOKEN_FILE (the
- * build-server-gh-public-token credential), or undefined when it is not set up.
- * It is a fine-grained token on a separate account with read-only access to
- * public repositories and no permissions: it only lifts the rate limit.
- */
-export function readPublicGithubToken() {
-  const filePath = process.env.GITHUB_PUBLIC_TOKEN_FILE;
+function readTokenFile(filePath) {
   if (!filePath || !fs.existsSync(filePath)) {
     return undefined;
   }
@@ -23,15 +16,35 @@ export function readPublicGithubToken() {
 }
 
 /**
+ * The public-only GitHub token from GITHUB_PUBLIC_TOKEN_FILE (the
+ * build-server-gh-public-token credential), or undefined when it is not set up.
+ * It is a fine-grained token on a separate account with read-only access to
+ * public repositories and no permissions: it only lifts the rate limit.
+ */
+export function readPublicGithubToken() {
+  return readTokenFile(process.env.GITHUB_PUBLIC_TOKEN_FILE);
+}
+
+/**
+ * The read:packages-only GitHub token from GITHUB_PACKAGES_TOKEN_FILE (the
+ * build-server-gh-packages-token credential), or undefined when it is not set
+ * up. A classic token with no scope but read:packages: enough for Gradle and
+ * npm packages on GitHub Packages, and nothing else (#1049).
+ */
+export function readPackagesGithubToken() {
+  return readTokenFile(process.env.GITHUB_PACKAGES_TOKEN_FILE);
+}
+
+/**
  * Build the environment passed to verification scripts executed via asciinema.
  * Includes Nix profile paths so scripts using `nix develop` or `nix build` can
  * find the `nix` binary when it is installed on the build server host.
- * GITHUB_TOKEN is the real token for apps in githubTokenAppIds and the
- * public-only token for every other app.
+ * GITHUB_TOKEN is the read:packages-only token for apps in githubTokenAppIds,
+ * and the public-only token for every other app.
  */
 export function buildScriptExecutionEnv({
-  githubToken,
   publicGithubToken = readPublicGithubToken(),
+  packagesGithubToken = readPackagesGithubToken(),
   appId = null,
   githubTokenAppIds = GITHUB_TOKEN_APP_IDS,
   asciinemaConfigDir = ASCIINEMA_CONFIG_DIR,
@@ -69,9 +82,9 @@ export function buildScriptExecutionEnv({
   // (Dan's review of !2072). Without it they get no token, never the real one.
   // Omit the key rather than set it to null: spawn() would pass the string
   // "null", and scripts would send it to GitHub as a token.
-  const token = githubTokenAppIds.includes(appId)
-    ? githubToken || process.env.GITHUB_TOKEN
-    : publicGithubToken;
+  // Token apps get the read:packages-only token (#1049); without it, they get
+  // none. ABS holds no broader GitHub token.
+  const token = githubTokenAppIds.includes(appId) ? packagesGithubToken : publicGithubToken;
   if (token) {
     env.GITHUB_TOKEN = token;
   }

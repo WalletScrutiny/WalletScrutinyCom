@@ -59,6 +59,25 @@ if [ "${SKIP_TESTS:-}" != "1" ]; then
   npm test --prefix external/build_server
 fi
 
+# The unit does not start while a credential it loads is missing, and the
+# service is stopped below. Check them all before touching the server.
+UNIT_CREDENTIALS=$(sed -n 's/^LoadCredentialEncrypted=[^:]*:\(.*\)$/\1/p' \
+  "$ROOT/external/build_server/config/walletscrutiny-build-server.service")
+log "Checking the credentials the unit loads on ${HOST}"
+ssh -o BatchMode=yes "${HOST}" bash -s -- ${UNIT_CREDENTIALS} <<'CHECK'
+missing=0
+for file in "$@"; do
+  if [ ! -f "$file" ]; then
+    echo "Missing ${file} (walletscrutiny-build-server.service loads it; see external/build_server/README.md)" >&2
+    missing=1
+  fi
+done
+if [ "$missing" = 1 ]; then
+  echo "Nothing was deployed; ABS keeps running." >&2
+  exit 1
+fi
+CHECK
+
 log "Stopping ${SERVICE_NAME}..."
 ssh -o BatchMode=yes "${HOST}" "systemctl stop '${SERVICE_NAME}' || true"
 

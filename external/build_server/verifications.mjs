@@ -404,7 +404,7 @@ async function zipContainsBaseApk(zipFilePath) {
   });
 }
 
-export async function verifyAssetsFromRegistry(verifications, appInfo, githubToken) {
+export async function verifyAssetsFromRegistry(verifications, appInfo) {
   appLog.debug(`# verifications: ${verifications.size}`);
   const verificationsWithBuildShFiles = await filterVerificationsWithBuildScripts(verifications);
   appLog.debug(`# verificationsWithBuildShFiles: ${verificationsWithBuildShFiles.length}`);
@@ -594,7 +594,6 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
         asset,
         buildShFileEvent: candidate.buildShFileEvent,
         downloadedFileName,
-        githubToken,
         // Asked when this script is given up without a verdict: with another
         // script left to try, the build is not given up yet.
         hasNextScript: () => getNextVerificationCandidate(nextIndex, { architecture, type }) !== null,
@@ -613,7 +612,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo, githubTok
   }
 }
 
-export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications, githubToken) {
+export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications) {
   // Declared outside the try so the catch can log them.
   const appId = getFirstTagValue(verification, 'i');
   let architecture = null;
@@ -697,8 +696,7 @@ export async function processNewReleaseVerification(verification, newWalletVersi
           fileHash: null,
           jobType: 'newRelease',
           buildShFileEvent: fileEvent,
-          outputFileName,
-          githubToken
+          outputFileName
         });
       }
     }
@@ -732,7 +730,6 @@ export async function addJobToQueue({
   buildShFileEvent,
   downloadedFileName,
   outputFileName,
-  githubToken,
   onCompilationProblem,
   // True while another script is left for the same build (asset jobs).
   hasNextScript = () => false,
@@ -774,7 +771,6 @@ export async function addJobToQueue({
     buildShFileEvent,
     downloadedFileName,
     outputFileName,
-    githubToken,
     prepareLaunch,
     timeoutMs
   };
@@ -1049,7 +1045,6 @@ async function runJobWithPreparation({
   buildShFileEvent,
   downloadedFileName,
   outputFileName,
-  githubToken,
   prepareLaunch,
   timeoutMs
 }) {
@@ -1132,7 +1127,7 @@ async function runJobWithPreparation({
     return null;
   }
 
-  const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, githubToken, { buildUser, timeoutMs });
+  const result = await startCompilationJob(buildDirForThisVerification, scriptToRun, effectiveVersion, architecture, type, binaryFilePath, platform, appId, { buildUser, timeoutMs });
   return {
     ...result,
     binaryFilePath,
@@ -1238,7 +1233,7 @@ const STOPPED_BUILD_EXIT_WAIT_MS = 5 * 60 * 1000;
 // caller must hold that user in the gate; the queue's addJob does.
 // A script that outlasts timeoutMs is stopped with everything it started
 // (stop-build.mjs), and the job ends with an error only once it is gone (#1050).
-export async function startCompilationJob(buildDirForThisVerification, script, newWalletVersion, architecture, type, binaryFilePath = null, platform, appId = null, githubToken = null, { buildUser = null, castDir = CAST_DIR, timeoutMs = QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000, exitWaitMs = STOPPED_BUILD_EXIT_WAIT_MS } = {}) {
+export async function startCompilationJob(buildDirForThisVerification, script, newWalletVersion, architecture, type, binaryFilePath = null, platform, appId = null, { buildUser = null, castDir = CAST_DIR, timeoutMs = QUEUE_TIMEOUT_HOURS * 60 * 60 * 1000, exitWaitMs = STOPPED_BUILD_EXIT_WAIT_MS } = {}) {
   const jobInfo = `appId=${appId ?? 'n/a'} version=${newWalletVersion} platform=${platform} arch=${architecture ?? 'n/a'} type=${type ?? 'n/a'}${buildUser ? ` user=${buildUser}` : ''}`;
 
   // The cast goes where the script cannot write, so it cannot be swapped for a
@@ -1319,7 +1314,7 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     let castFileName = path.join(castDirForThisBuild, path.basename(script).replace(/\.sh$/, ''));
     castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
-    const env = buildScriptExecutionEnv({ githubToken, appId });
+    const env = buildScriptExecutionEnv({ appId });
     env[JOB_MARK_ENV] = jobMark;
     const quotedScriptInvocation = [script, ...scriptArgv].map(shQuote).join(' ');
     const scriptCommand = buildUser

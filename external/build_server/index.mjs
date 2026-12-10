@@ -7,6 +7,7 @@ import {
   getAllVerifications
 } from './nostr-utils.mjs';
 import { refreshApps } from './refresh_apps.mjs';
+import { readPublicGithubToken } from './script-env.mjs';
 import { appLog, verificationsLog } from './logger.mjs';
 import {
   compareVersions,
@@ -41,7 +42,7 @@ import {
 import { BUILD_USERS, buildUserGate } from './build-users.mjs';
 import { runIosCycle } from './ios/ios.mjs';
 
-async function mainProcess(githubToken, wsBotNostrPrivateKey) {
+async function mainProcess(wsBotNostrPrivateKey) {
   appLog.info('------- Starting mainProcess -------');
 
   try {
@@ -58,7 +59,7 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
       return;
     }
 
-    await verifyAssetsFromRegistry(allVerificationsRaw, appInfo, githubToken);
+    await verifyAssetsFromRegistry(allVerificationsRaw, appInfo);
 
     // App Store apps (FEATURE_IOS in ios/config.mjs); its builds join the queue below.
     await runIosCycle(allVerificationsRaw);
@@ -77,7 +78,9 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
       return;
     }
 
-    const refreshResults = await refreshApps(githubToken);
+    // The refresh only reads public releases, so it gets the public-only
+    // token, not the real one (#1049).
+    const refreshResults = await refreshApps(readPublicGithubToken());
     appLog.info(`Refreshed ${refreshResults.total} apps (${Object.keys(refreshResults.desktop).length} desktop, ${Object.keys(refreshResults.hardware).length} hardware)`);
 
     const verificationsWithAttachments = [];
@@ -149,8 +152,7 @@ async function mainProcess(githubToken, wsBotNostrPrivateKey) {
           verificationForScript.verification,
           latestWalletVersion,
           appInfo,
-          wsBotVerifications,
-          githubToken
+          wsBotVerifications
         );
       } else {
         appLog.info(
@@ -172,11 +174,9 @@ if (listProblem) {
   process.exit(1);
 }
 
-let githubToken;
 let wsBotNostrPrivateKey;
 
 try {
-  githubToken = loadSecret({ name: 'GITHUB_TOKEN', fileEnv: 'GITHUB_TOKEN_FILE', argName: 'githubToken' });
   wsBotNostrPrivateKey = loadSecret({ name: 'WS_BOT_PK', fileEnv: 'WS_BOT_PK_FILE', argName: 'wsBotNostrPrivateKey' });
 } catch (error) {
   appLog.error('Error loading required secrets:', error);
@@ -299,7 +299,7 @@ while (!isShutdownRequested()) {
   wake.reset();
 
   try {
-    const run = mainProcess(githubToken, wsBotNostrPrivateKey);
+    const run = mainProcess(wsBotNostrPrivateKey);
     mainProcessRunning = run;
     await run;
   } catch (error) {

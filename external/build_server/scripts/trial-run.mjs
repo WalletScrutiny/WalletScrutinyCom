@@ -14,8 +14,8 @@
 // trial at a time:
 //
 //   sudo systemd-run --unit=abs-trial --collect -p User=build-server -p Group=build-server \
-//     -p LoadCredentialEncrypted=build-server-gh-token:/etc/credstore.encrypted/build-server-gh-token \
 //     -p LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/build-server-gh-public-token \
+//     -p LoadCredentialEncrypted=build-server-gh-packages-token:/etc/credstore.encrypted/build-server-gh-packages-token \
 //     /usr/bin/node /opt/build-server/walletScrutinyCom/external/build_server/scripts/trial-run.mjs <arguments>
 //   journalctl -fu abs-trial
 //
@@ -66,6 +66,9 @@ const credentials = process.env.CREDENTIALS_DIRECTORY;
 if (credentials && !process.env.GITHUB_PUBLIC_TOKEN_FILE) {
   process.env.GITHUB_PUBLIC_TOKEN_FILE = path.join(credentials, 'build-server-gh-public-token');
 }
+if (credentials && !process.env.GITHUB_PACKAGES_TOKEN_FILE) {
+  process.env.GITHUB_PACKAGES_TOKEN_FILE = path.join(credentials, 'build-server-gh-packages-token');
+}
 
 const { BUILD_DIR_PREFIX, BLOSSOM_SERVER_URL, CAST_DIR, GITHUB_TOKEN_APP_IDS, buildUserFor } = await import('../config/config.mjs');
 const { mainRelayUrl } = await import('../nostr-constants.mjs');
@@ -75,15 +78,16 @@ const { startCompilationJob, readComparisonResults } = await import('../verifica
 
 // The user ABS will use once the app is on the list.
 const buildUser = buildUserFor(appId, [appId]);
-const isTokenApp = GITHUB_TOKEN_APP_IDS.includes(appId);
-let githubToken = null;
-if (isTokenApp) {
-  const tokenFile = process.env.GITHUB_TOKEN_FILE ?? (credentials ? path.join(credentials, 'build-server-gh-token') : null);
+// scriptToken is the private token the script gets; startCompilationJob reads
+// it from its file itself.
+let scriptToken = null;
+if (GITHUB_TOKEN_APP_IDS.includes(appId)) {
+  const tokenFile = process.env.GITHUB_PACKAGES_TOKEN_FILE;
   if (!tokenFile || !fs.existsSync(tokenFile)) {
-    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=build-server-gh-token (see the top of this file)`);
+    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=build-server-gh-packages-token (see the top of this file)`);
   }
-  githubToken = fs.readFileSync(tokenFile, 'utf8').trim();
-  if (!githubToken) fail(`${tokenFile} is empty`);
+  scriptToken = fs.readFileSync(tokenFile, 'utf8').trim();
+  if (!scriptToken) fail(`${tokenFile} is empty`);
 }
 
 // sudo writes every variable named in --preserve-env to the system log, with
@@ -182,10 +186,10 @@ function sampleCommandLines() {
     if (!/^\d+$/.test(pid)) continue;
     try {
       const commandLine = fs.readFileSync(`/proc/${pid}/cmdline`);
-      if (commandLine.includes(githubToken)) {
+      if (commandLine.includes(scriptToken)) {
         const end = commandLine.indexOf(0);
         const program = commandLine.subarray(0, end === -1 ? commandLine.length : end).toString();
-        programsWithToken.add(path.basename(program).split(githubToken).join('***').slice(0, 40));
+        programsWithToken.add(path.basename(program).split(scriptToken).join('***').slice(0, 40));
       }
     } catch {
       // The process ended.
@@ -196,7 +200,7 @@ function sampleCommandLines() {
 const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
 const buildDir = path.join(BUILD_DIR_PREFIX, `trial_${sanitizeFilesystemSegment(appId)}_${sanitizeFilesystemSegment(version)}_${stamp}`);
 
-say(`${appId} ${version} as ${buildUser}, ${isTokenApp ? 'real token' : 'public token'}, expecting ${expectedVerdict}`);
+say(`${appId} ${version} as ${buildUser}, ${GITHUB_TOKEN_APP_IDS.includes(appId) ? 'read:packages token' : 'public token'}, expecting ${expectedVerdict}`);
 say(`build folder ${buildDir}`);
 
 // The same order as ABS: closed folder, files, script, then the folder goes to
@@ -229,10 +233,10 @@ try {
 prepareBuildDirForUser(buildDir, buildUser);
 
 say(`starting the script as ${buildUser}; this takes as long as a build`);
-const sampler = githubToken ? setInterval(sampleCommandLines, 1000) : null;
+const sampler = scriptToken ? setInterval(sampleCommandLines, 1000) : null;
 let jobError = null;
 try {
-  await startCompilationJob(buildDir, scriptPath, version, null, null, binaryPath, 'android', appId, githubToken, { buildUser });
+  await startCompilationJob(buildDir, scriptPath, version, null, null, binaryPath, 'android', appId, { buildUser });
 } catch (error) {
   jobError = error;
 }
@@ -253,7 +257,7 @@ const cast = castFile ? fs.readFileSync(castFile, 'utf8') : '';
 const exitCodes = [...cast.matchAll(/scriptrc=(\d+)/g)];
 const scriptExit = exitCodes.length ? exitCodes[exitCodes.length - 1][1] : 'unknown';
 const unauthorized = (cast.match(/\b401 Unauthorized|status code:? 401|error:? 401|E401|HTTP\/[\d.]+ 401|Bad credentials/gi) ?? []).length;
-const tokenInCast = githubToken ? cast.includes(githubToken) : false;
+const tokenInCast = scriptToken ? cast.includes(scriptToken) : false;
 
 // Not while ABS builds as the same user: the reset would kill that build. ABS
 // clears the user itself when its build ends.
@@ -265,7 +269,7 @@ say(`app:                 ${appId} ${version} as ${buildUser}`);
 say(`script exit code:    ${scriptExit}${jobError && !jobError.message.startsWith('Recorded script exited') ? ` (${jobError.message.slice(0, 120)})` : ''}`);
 say(`verdict:             ${verdict ?? 'none written'} (expected ${expectedVerdict})`);
 say(`GitHub 401 lines in the cast: ${unauthorized}`);
-if (githubToken) {
+if (scriptToken) {
   say(`token in the cast:   ${tokenInCast ? 'YES' : 'no'}`);
   say(`token on a command line: ${programsWithToken.size ? `YES, in ${[...programsWithToken].join(', ')}` : 'not seen (sampled every second)'}`);
 }

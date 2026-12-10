@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForUser, resetBuildUser, run } from '../build-users.mjs';
-import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS, ABS_USER_TOKEN_APP_IDS } from '../config/config.mjs';
+import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS } from '../config/config.mjs';
 import { createVerificationQueue, startCompilationJob, readComparisonResults } from '../verifications.mjs';
 
 const tempDirs = [];
@@ -73,17 +73,6 @@ describe('buildUserAppIdsProblem', () => {
     assert.equal(buildUserAppIdsProblem([...GITHUB_TOKEN_APP_IDS, 'world.bitkey.app'], GITHUB_TOKEN_APP_IDS), null);
   });
 
-  test('a token app that keeps building as the ABS user may stay unlisted', () => {
-    const tokenApps = ['to.bitkit', 'bisq'];
-    assert.equal(buildUserAppIdsProblem(['to.bitkit', 'world.bitkey.app'], tokenApps, ['bisq']), null);
-    assert.match(buildUserAppIdsProblem(['to.bitkit', 'world.bitkey.app'], tokenApps, []), /bisq/);
-    assert.match(buildUserAppIdsProblem(['world.bitkey.app'], tokenApps, ['bisq']), /to\.bitkit/);
-  });
-
-  test('every ABS-user exception is a token app', () => {
-    for (const appId of ABS_USER_TOKEN_APP_IDS) assert.ok(GITHUB_TOKEN_APP_IDS.includes(appId), appId);
-  });
-
   // The deploy runs these tests first, so a bad list stops it before ABS restarts.
   test('the shipped list passes', () => {
     assert.equal(buildUserAppIdsProblem(BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS), null);
@@ -107,7 +96,7 @@ describe('startCompilationJob as a build user', () => {
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none} cwd=$(pwd)"\nprintf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml\n', { mode: 0o755 });
 
-      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'world.bitkey.app', 'ghp_real', { buildUser: 'abs-runner', castDir });
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'world.bitkey.app', { buildUser: 'abs-runner', castDir });
 
       assert.equal(path.dirname(result.castFileName), path.join(castDir, path.basename(buildDir)));
       assert.equal(fs.statSync(path.dirname(result.castFileName)).mode & 0o777, 0o700);
@@ -115,8 +104,8 @@ describe('startCompilationJob as a build user', () => {
       assert.equal(readComparisonResults(buildDir).verdict, 'reproducible');
       const cast = fs.readFileSync(result.castFileName, 'utf8');
       assert.match(cast, new RegExp(`cwd=${buildDir}`));
-      // Not a token app: the real token never reaches it.
-      assert.doesNotMatch(cast, /ghp_real/);
+      // Not a token app: no private token reaches it.
+      assert.doesNotMatch(cast, /ghp_packages|github_pat_bisq/);
       const sudoArgs = fs.readFileSync(path.join(binDir, 'sudo-args'), 'utf8').split('\n');
       assert.deepEqual(sudoArgs.slice(0, 4), ['-n', '-H', '-u', 'abs-runner']);
     } finally {
@@ -124,18 +113,30 @@ describe('startCompilationJob as a build user', () => {
     }
   });
 
-  test('a token app gets the real token passed through sudo', async () => {
+  test('a token app gets the read:packages token passed through sudo', async () => {
     const { restore } = installFakes();
+    const previous = process.env.GITHUB_PACKAGES_TOKEN_FILE;
+    const tokenDir = makeTempDir('packages-token');
+    const tokenFile = path.join(tokenDir, 'build-server-gh-packages-token');
+    fs.writeFileSync(tokenFile, 'ghp_packages\n');
+    process.env.GITHUB_PACKAGES_TOKEN_FILE = tokenFile;
     try {
       const buildDir = makeTempDir('job-token');
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none}"\n', { mode: 0o755 });
-      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'to.bitkit', 'ghp_real', { buildUser: 'abs-token', castDir: makeTempDir('casts-token') });
-      assert.match(fs.readFileSync(result.castFileName, 'utf8'), /token=ghp_real/);
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'to.bitkit', { buildUser: 'abs-token', castDir: makeTempDir('casts-token') });
+      const cast = fs.readFileSync(result.castFileName, 'utf8');
+      assert.match(cast, /token=ghp_packages/);
     } finally {
+      if (previous === undefined) {
+        delete process.env.GITHUB_PACKAGES_TOKEN_FILE;
+      } else {
+        process.env.GITHUB_PACKAGES_TOKEN_FILE = previous;
+      }
       restore();
     }
   });
+
 });
 
 describe('createBuildUserGate', () => {

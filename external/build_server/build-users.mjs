@@ -170,7 +170,7 @@ export async function resetBuildUser(user, { runCommand = run, uid = null, repor
 /**
  * Lets builds of only one user run at a time, and clears that user before a
  * build of the other one starts. A second user closes files, not command
- * lines: a script that passes the real token on a command line (podman run -e
+ * lines: a script that passes its token on a command line (podman run -e
  * GITHUB_TOKEN=...) shows it to every account on the host, so a plain build
  * must never run next to a token build. Up to QUEUE_CONCURRENCY builds of the
  * same user still run at once.

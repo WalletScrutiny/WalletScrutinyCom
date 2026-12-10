@@ -55,7 +55,6 @@ function job(name) {
     asset,
     buildShFileEvent: { id: `script-${name}`, content: Buffer.from(`#!/bin/sh\n${body}\n`).toString('base64') },
     downloadedFileName: 'base.apk',
-    githubToken: null,
     publishResult: async (result, _verification, version, appId, _platform, arch, type) => {
       published[name] = readComparisonResults(result.buildDirForThisVerification, arch, appId, version, type)?.verdict ?? null;
     },

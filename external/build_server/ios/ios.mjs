@@ -263,7 +263,6 @@ export async function queueIosApp({ appId, scripts, verifications, storeDir = IO
     jobType: 'newRelease',
     buildShFileEvent: candidate.buildShFileEvent,
     outputFileName: `${sanitizeFilesystemSegment(appId)}_${sanitizeFilesystemSegment(record.version)}_${scriptName}.sh`,
-    githubToken: null,
     prepareLaunch: ({ buildDir, scriptWithPath }) => {
       jobBuildDir = buildDir;
       return { script: writeLauncher({ buildDir, recipePath: scriptWithPath, appId, storeCopy: ipaPath, recordPath, ...launcherOptions }) };

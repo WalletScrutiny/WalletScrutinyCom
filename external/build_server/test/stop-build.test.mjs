@@ -180,7 +180,7 @@ describe('startCompilationJob at the time limit', { skip: !hasAsciinema && 'asci
 
     const started = Date.now();
     await assert.rejects(
-      startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'com.example', null, { castDir, timeoutMs: 4000 }),
+      startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'com.example', { castDir, timeoutMs: 4000 }),
       error => {
         assert.equal(error.timedOut, true);
         assert.match(error.message, /time limit/);

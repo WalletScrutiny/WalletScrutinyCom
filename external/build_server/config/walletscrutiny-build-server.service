@@ -14,9 +14,10 @@ StateDirectory=walletscrutiny-build-server
 StateDirectoryMode=0700
 
 LoadCredentialEncrypted=build-server-ws-bot-pk:/etc/credstore.encrypted/build-server-ws-bot-pk
-LoadCredentialEncrypted=build-server-gh-token:/etc/credstore.encrypted/build-server-gh-token
 # Public-only GitHub token for build scripts outside GITHUB_TOKEN_APP_IDS.
 LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/build-server-gh-public-token
+# read:packages-only GitHub token for the apps of GITHUB_TOKEN_APP_IDS.
+LoadCredentialEncrypted=build-server-gh-packages-token:/etc/credstore.encrypted/build-server-gh-packages-token
 # Regression alerts to Buzz (FEATURE_REGRESSION_ALERTS): the WalletScrutiny
 # Notification account, the same credential the source analysis units load.
 LoadCredentialEncrypted=source-analysis-alert-nsec:/etc/credstore.encrypted/source-analysis-alert-nsec
@@ -30,8 +31,8 @@ Environment=IOS_BUILDS_TOKEN_FILE=%d/build-server-ios-builds-token
 Environment=IPATOOL_PASSPHRASE_FILE=%d/build-server-ipatool-passphrase
 
 Environment=WS_BOT_PK_FILE=%d/build-server-ws-bot-pk
-Environment=GITHUB_TOKEN_FILE=%d/build-server-gh-token
 Environment=GITHUB_PUBLIC_TOKEN_FILE=%d/build-server-gh-public-token
+Environment=GITHUB_PACKAGES_TOKEN_FILE=%d/build-server-gh-packages-token
 Environment=ALERT_NOSTR_NSEC_FILE=%d/source-analysis-alert-nsec
 Environment=BUILD_SERVER_DB_PATH=/var/lib/walletscrutiny-build-server/verifications.db
 
