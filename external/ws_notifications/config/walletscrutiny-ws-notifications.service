@@ -1,6 +1,6 @@
 [Unit]
 Description=WalletScrutiny verification Nostr notifications (oneshot)
-Documentation=file:/opt/ws-notifications/external/ws_notifications/README.md
+Documentation=file:/opt/ws-notifications/README.md
 After=network-online.target
 Wants=network-online.target
 
@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 User=build-server
 Group=build-server
-WorkingDirectory=/opt/ws-notifications/external/ws_notifications
+WorkingDirectory=/opt/ws-notifications
 StateDirectory=walletscrutiny-ws-notifications
 LogsDirectory=ws-notifications
 

@@ -1,13 +1,7 @@
-import {
-  connectNostr,
-  getPool,
-  fetchEvents,
-  createEventDraft,
-  signEvent,
-  publishEvent,
-  setPrivateKey,
-  disconnectNostr,
-} from '../../src/nostr-client.mjs';
+import { SimplePool } from 'nostr-tools/pool';
+import { finalizeEvent } from 'nostr-tools/pure';
+import { hexToBytes } from 'nostr-tools/utils';
+import * as nip19 from 'nostr-tools/nip19';
 import { eventRelayUrls, verificationKind } from './nostr-constants.mjs';
 import { appLog } from './logger.mjs';
 import {
@@ -20,6 +14,26 @@ import {
 const FETCH_LIMIT = 500;
 const FETCH_TIMEOUT_MS = Number(process.env.WS_NOTIFICATIONS_FETCH_TIMEOUT_MS ?? 120_000);
 const WS_CLIENT_TAG = 'WalletScrutiny.com';
+
+let pool = null;
+let secretKey = null;
+
+function toSecretKey(privateKey) {
+  if (privateKey.startsWith('nsec')) {
+    const decoded = nip19.decode(privateKey);
+    if (decoded.type !== 'nsec') {
+      throw new Error('Invalid nsec key');
+    }
+    return decoded.data;
+  }
+  return hexToBytes(privateKey);
+}
+
+async function fetchEvents(filter) {
+  const events = await pool.querySync(eventRelayUrls, filter, { maxWait: 3000 });
+  const eventMap = new Map(events.map((event) => [event.id, event]));
+  return new Set(eventMap.values());
+}
 
 async function fetchEventsWithTimeout(filter) {
   const fetchPromise = fetchEvents(filter);
@@ -34,36 +48,33 @@ async function fetchEventsWithTimeout(filter) {
   ]);
 }
 
-export function getNdk() {
-  return getPool();
-}
-
 export async function connectToNostr(nostrPrivateKey) {
   appLog.info('Connecting to Nostr relays...');
 
   if (nostrPrivateKey) {
-    setPrivateKey(nostrPrivateKey);
+    secretKey = toSecretKey(nostrPrivateKey);
   } else {
     appLog.info('No Nostr private key provided; connected in read-only mode');
   }
 
-  await connectNostr({
-    relayUrls: eventRelayUrls,
-    connectTimeoutMs: 2000,
-    privateKey: nostrPrivateKey ?? undefined,
-    onRelayConnect: (relay) => {
-      appLog.info(`Connected to relay: ${relay.url}`);
-    },
-    onRelayError: (relay, error) => {
-      appLog.error(`Relay error (${relay.url}):`, error);
-    },
-  });
+  pool = new SimplePool();
+  await Promise.allSettled(eventRelayUrls.map(async (url) => {
+    try {
+      await pool.ensureRelay(url, { connectionTimeout: 2000 });
+      appLog.info(`Connected to relay: ${url}`);
+    } catch (error) {
+      appLog.error(`Relay error (${url}):`, error);
+    }
+  }));
 
   appLog.info('Successfully connected to Nostr');
 }
 
 export async function disconnectFromNostr() {
-  await disconnectNostr();
+  if (pool) {
+    pool.destroy();
+    pool = null;
+  }
 }
 
 function isWalletScrutinyVerification(event) {
@@ -71,7 +82,7 @@ function isWalletScrutinyVerification(event) {
 }
 
 export async function fetchNewVerifications(since) {
-  if (!getPool()) {
+  if (!pool) {
     throw new Error('Nostr pool is not initialized. Call connectToNostr() first.');
   }
 
@@ -139,20 +150,22 @@ export function buildNotificationForVerification(verificationEvent) {
 }
 
 export async function publishNotification(verificationEvent) {
-  if (!getPool()) {
+  if (!pool) {
     throw new Error('Nostr pool is not initialized. Call connectToNostr() first.');
   }
 
   const { content, tags } = buildNotificationForVerification(verificationEvent);
 
-  const draft = createEventDraft({
+  if (!secretKey) {
+    throw new Error('No Nostr private key; cannot sign the notification');
+  }
+  const signed = finalizeEvent({
     kind: 1,
     content,
     tags,
-  });
-
-  const signed = await signEvent(draft);
-  await publishEvent(signed);
+    created_at: Math.floor(Date.now() / 1000),
+  }, secretKey);
+  await Promise.allSettled(pool.publish(eventRelayUrls, signed));
   appLog.info(`Published kind=1 notification for verification ${verificationEvent.id}`);
   return signed.id;
 }

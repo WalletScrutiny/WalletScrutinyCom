@@ -17,14 +17,13 @@ Draft verifications (kind 30801) are not notified.
 - Nostr private key for the WalletScrutiny Bot account (same credential as the build server: `build-server-ws-bot-pk`)
 - Linux server with systemd
 
-Besides this directory, the service uses one file from the repository at runtime: `src/nostr-client.mjs` (imported as `../../src/nostr-client.mjs`). The deploy keeps that layout in its own tree, independent of the build server's.
+The service is self-contained: it imports nothing from outside this directory, so this directory alone is what gets deployed.
 
 ## Development
 
 ```bash
 cd external/ws_notifications
 npm install
-npm ci --prefix ../..   # src/nostr-client.mjs resolves its packages from the repository root
 node index.mjs --wsBotNostrPrivateKey <nsec>
 node index.mjs --dry-run
 ```
@@ -61,14 +60,7 @@ From your checkout:
 npm run deploy:ws-notifications            # RUN_NOW=1 starts a run right after the deploy
 ```
 
-`scripts/deploy-ws-notifications.sh` builds this tree locally, runs the tests in it, and copies it to the server:
-
-```
-/opt/ws-notifications/
-  package.json, package-lock.json, node_modules/   (from external/ws_notifications)
-  src/nostr-client.mjs
-  external/ws_notifications/                       (WorkingDirectory of the unit)
-```
+`scripts/deploy-ws-notifications.sh` runs the tests on a copy of this directory alone, then copies the directory (without `test/`) to `/opt/ws-notifications`, the unit's `WorkingDirectory`. It refuses files that import from outside this directory.
 
 On the server it then runs `npm ci` as `build-server`, checks that `better-sqlite3` opens a database, and installs and enables the units. It refuses to deploy while a run is in progress.
 
@@ -100,7 +92,7 @@ journalctl -u walletscrutiny-ws-notifications.service -n 50
 Dry-run on the server (no publish, no DB writes; key optional):
 
 ```bash
-cd /opt/ws-notifications/external/ws_notifications
+cd /opt/ws-notifications
 sudo -u build-server WS_NOTIFICATIONS_DB_PATH=/var/lib/walletscrutiny-ws-notifications/notifications.db \
   WS_NOTIFICATIONS_LOG_DIR=/var/log/ws-notifications node index.mjs --dry-run
 ```
