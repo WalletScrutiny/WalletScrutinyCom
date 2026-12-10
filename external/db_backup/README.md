@@ -12,10 +12,13 @@ and a script to pull them to your own machine.
 | `dep-rebuilder` | dependency rebuilder | `/var/lib/dep-rebuilder/data/dep-rebuilder.db` |
 | `buzz` | Buzz relay (`buzz.walletscrutiny.com`) | the Postgres database in the relay's container, without the DMs |
 
-Not included: the Blossom server (its index and blobs need their own backup),
-Uptime Kuma, and everything of the Buzz relay but its database: the uploaded
+Not included: Uptime Kuma, and everything of the Buzz relay but its database: the uploaded
 files, the git repositories and its `.env` (repository README, "The Buzz relay").
 `WS_BACKUP_DATABASES` takes more `name=path` pairs.
+
+The WalletScrutiny relay and the Blossom server run on another machine and are not
+part of the nightly run: `pull-nostr-host.sh` copies them to your machine, see
+[The relay and the Blossom server](#the-relay-and-the-blossom-server).
 
 How it works (`backup.sh`, run by `walletscrutiny-db-backup.timer` at 03:30 UTC):
 
@@ -278,6 +281,69 @@ On a new server, restore the databases before the services first run (repository
 README, "Rebuilding the build server from scratch"). The backup can be deployed
 at any point: the snapshots on the web host stay until the new server has pruned
 for the first time, 3 weeks later.
+
+## The relay and the Blossom server
+
+`pull-nostr-host.sh` copies the events of the WalletScrutiny relay
+(`relay.nostr.info`, strfry) and the index and files of the Blossom server
+(`files.nostr.info`) to your machine. Both run on one machine; nothing is
+installed there and nothing runs there on a timer. Run it by hand or from a cron
+job, with an SSH login that can read `/root/blossom-server/data` and run `strfry`
+(root):
+
+```bash
+./pull-nostr-host.sh                         # files.nostr.info, into ~/walletscrutiny-nostr-host-backup
+./pull-nostr-host.sh root@files.nostr.info ~/backups/nostr-host ~/.ssh/some-key
+./pull-nostr-host.sh --no-blobs              # only the events and the index
+./pull-nostr-host.sh --all-blobs             # the orphans too
+./pull-nostr-host.sh --verify                # hash every file already here against its name
+```
+
+Needs `ssh`, `rsync`, `zstd` and `sha256sum` on your machine, `python3` and
+`rsync` on the server. Both services keep running.
+
+| Written below the local directory | What it is |
+| --- | --- |
+| `relay/events-<UTC time>.jsonl.zst` | every event of the relay, one per line (`strfry export`, one read transaction) |
+| `blossom/sqlite-<UTC time>.db.zst` | the Blossom index: a snapshot through SQLite's backup API, `PRAGMA integrity_check` on the server, same hash after the transfer |
+| `blossom/blobs/<sha256>[.ext]` | the files, named as on the server; every fetched file is hashed against its name |
+| `blossom/blobs-<UTC time>.tsv` | every file on the server with size, upload time and what was decided |
+
+Which files are copied:
+
+- **named by an event**: the hash appears in an event of the export just taken, in
+  a tag or in the text. If the repository has the local event backup
+  (`backup/nostr-*-events`, written by `backupNostrVerificationEvents.mjs`), its
+  events count too: it also holds events the relay has since replaced.
+- **older than the relay** (`MIN_CREATED_AT` of `checkBlossomSpam.mjs`) or **not in
+  the index**: these cannot be judged, so they are copied.
+- the rest are **orphans** and are not copied; the `.tsv` lists them.
+
+`scripts/verifications/checkBlossomSpam.mjs` judges the same way but narrower (only
+the `x` and `output-file` tags of four kinds, read from the local event backup);
+here any mention in any event of the relay keeps a file.
+
+Each run adds one snapshot of the events and one of the index and fetches the
+files that are not here yet; nothing is ever deleted locally, old snapshots
+included. A transfer that was cut off continues in the next run. The exit status
+is 1 if a step failed, a file does not match its name (it is moved to
+`blossom/bad/` and fetched again next time), or the export has less than half the
+events of the snapshot before it.
+
+Restoring, from the local directory on your machine:
+
+```bash
+# relay: into an empty database, as the user the relay runs as
+zstd -dc relay/events-<UTC time>.jsonl.zst \
+  | ssh root@files.nostr.info 'runuser -u strfry -- strfry --config /etc/strfry/strfry.conf import'
+
+# Blossom: with blossom_server.service stopped, then start it
+zstd -dc blossom/sqlite-<UTC time>.db.zst | ssh root@files.nostr.info 'cat > /root/blossom-server/data/sqlite.db'
+rsync -rt --exclude /.partial blossom/blobs/ root@files.nostr.info:/root/blossom-server/data/blobs/
+```
+
+The index still lists the orphans that were not copied; the server answers 404
+for them.
 
 ## Notes
 

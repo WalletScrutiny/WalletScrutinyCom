@@ -121,7 +121,7 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 **What is not on the build server.** Losing the machine does not touch these, and no step below rebuilds them:
 
 - the website with its nginx, the files the services publish under `/api/` and the nightly database snapshots: the web host, `walletscrutiny.com`;
-- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the WalletScrutiny Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both run on one other machine, the one `files.nostr.info` points to;
+- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the WalletScrutiny Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both run on one other machine, the one `files.nostr.info` points to (`external/db_backup/pull-nostr-host.sh` copies both to your machine);
 - the iOS builds: they run on GitHub's Macs, in `WalletScrutiny/ios-builds`;
 - the code, the issues and the pipelines: GitLab.
 
