@@ -10,14 +10,11 @@
 # the sync leaves alone, so it is only downloaded again when Playwright changes.
 #
 # The two Uptime Kuma push URLs live in /etc/walletscrutiny-web-monitoring/env, not in
-# the repository. If that file does not exist yet, the deploy takes them from the old
-# root crontab line (cd /root/web-monitoring && ... npm run check-nostr).
+# the repository; the deploy refuses to run without that file.
 #
 # Each deploy runs one check and fails if the check itself does not work (page text
 # not found, or a push to Kuma failed); a site problem it reports is not a deploy
-# failure. Only after a working check does it remove that old crontab line, so the
-# check never runs twice and never stops.
-# /root/web-monitoring and /var/log/check-nostr.log are left in place.
+# failure. Only after a working check does it enable the timer.
 #
 # Usage:
 #   npm run deploy:web-monitoring
@@ -61,7 +58,6 @@ TIMER_NAME="$3"
 UNIT_DIR="${TARGET_DIR}/config"
 ENV_DIR=/etc/walletscrutiny-web-monitoring
 ENV_FILE="${ENV_DIR}/env"
-CRON_MARK='npm run check-nostr'
 
 cd "${TARGET_DIR}"
 echo "Installing npm dependencies with $(node --version)..."
@@ -70,17 +66,8 @@ echo "Installing Chromium for Playwright (skipped when already there)..."
 PLAYWRIGHT_BROWSERS_PATH="${TARGET_DIR}/ms-playwright" npx playwright install chromium
 
 if [ ! -f "${ENV_FILE}" ]; then
-  cron_line="$(crontab -l 2>/dev/null | grep -F "${CRON_MARK}" | head -1 || true)"
-  content_url="$(printf '%s\n' "$cron_line" | sed -nE "s/.*UPTIME_KUMA_CONTENT_PUSH_URL='([^']*)'.*/\1/p")"
-  js_url="$(printf '%s\n' "$cron_line" | sed -nE "s/.*UPTIME_KUMA_JS_PUSH_URL='([^']*)'.*/\1/p")"
-  if [ -z "$content_url" ] || [ -z "$js_url" ]; then
-    echo "Missing ${ENV_FILE}, and no root crontab line with both push URLs to take them from." >&2
-    echo "Create it with UPTIME_KUMA_CONTENT_PUSH_URL=... and UPTIME_KUMA_JS_PUSH_URL=... (README, \"Deploy\")." >&2
-    exit 1
-  fi
-  mkdir -p "${ENV_DIR}"
-  ( umask 077; printf 'UPTIME_KUMA_CONTENT_PUSH_URL=%s\nUPTIME_KUMA_JS_PUSH_URL=%s\n' "$content_url" "$js_url" > "${ENV_FILE}" )
-  echo "Created ${ENV_FILE} from the root crontab line."
+  echo "Missing ${ENV_FILE}: create it with UPTIME_KUMA_CONTENT_PUSH_URL=... and UPTIME_KUMA_JS_PUSH_URL=... (README, \"Deploy\")." >&2
+  exit 1
 fi
 
 echo "Refreshing systemd units from ${UNIT_DIR}..."
@@ -107,18 +94,12 @@ printf '%s\n' "$output"
 if ! printf '%s\n' "$output" | grep -q 'OK: found visible text' \
     || printf '%s\n' "$output" | grep -qE 'notification failed|Invalid push URL'; then
   systemctl status "${SERVICE_NAME}" --no-pager -n 0 >&2 || true
-  echo "The check did not work (see above), so the timer is not enabled and the old crontab line stays." >&2
+  echo "The check did not work (see above), so the timer is not enabled." >&2
   exit 1
 fi
 
 echo "Enabling ${TIMER_NAME}..."
 systemctl enable --now "${TIMER_NAME}"
-
-if crontab -l 2>/dev/null | grep -qF "${CRON_MARK}"; then
-  echo "Removing the old root crontab line (the timer replaces it)..."
-  # grep -v exits 1 when no other line is left; that still means an empty crontab.
-  { crontab -l | grep -vF "${CRON_MARK}" || true; } | crontab -
-fi
 
 systemctl --no-pager list-timers "${TIMER_NAME}"
 REMOTE
