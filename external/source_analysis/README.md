@@ -87,7 +87,8 @@ sudo usermod -aG docker build-server
 
 # Public-only GitHub token, encrypted for systemd (the unit loads it with LoadCredentialEncrypted)
 sudo mkdir -p /etc/credstore.encrypted
-echo -n 'github_pat_xxx' | sudo systemd-creds encrypt --name=build-server-gh-public-token - /etc/credstore.encrypted/build-server-gh-public-token
+# paste the token, Enter, Ctrl-D (keeps it out of the shell history)
+sudo systemd-creds encrypt --name=build-server-gh-public-token - /etc/credstore.encrypted/build-server-gh-public-token
 ```
 
 The token needs no permissions: a fine-grained token with repository access
@@ -99,7 +100,7 @@ limit), create a second credential and point the two `build-server-gh-public-tok
 lines of the unit at it:
 
 ```bash
-echo -n 'ghp_xxx' | sudo systemd-creds encrypt --name=source-analysis-gh-token - /etc/credstore.encrypted/source-analysis-gh-token
+sudo systemd-creds encrypt --name=source-analysis-gh-token - /etc/credstore.encrypted/source-analysis-gh-token  # paste, Enter, Ctrl-D
 ```
 
 The directories (`/opt/source_analysis`, `/var/lib/walletscrutiny-source-analysis`,
