@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildScriptExecutionEnv, readBisqGithubToken, readPackagesGithubToken, readPublicGithubToken } from '../script-env.mjs';
-import { GITHUB_TOKEN_APP_IDS, BISQ_TOKEN_APP_IDS } from '../config/config.mjs';
+import { buildScriptExecutionEnv, readPackagesGithubToken, readPublicGithubToken } from '../script-env.mjs';
+import { GITHUB_TOKEN_APP_IDS } from '../config/config.mjs';
 
 describe('buildScriptExecutionEnv', () => {
   test('includes Nix profile paths in PATH', () => {
@@ -13,66 +13,27 @@ describe('buildScriptExecutionEnv', () => {
     assert.match(env.PATH, /\/\.nix-profile\/bin/);
   });
 
-  test('passes Bisq\'s token to an app on the Bisq list, never the packages token', () => {
-    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq', appId: 'bisq' });
-    assert.equal(env.GITHUB_TOKEN, 'github_pat_bisq');
-  });
-
-  test('gives every other app on the token list the packages token, never Bisq\'s', () => {
-    for (const appId of GITHUB_TOKEN_APP_IDS.filter(id => !BISQ_TOKEN_APP_IDS.includes(id))) {
-      const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq', appId });
+  test('gives every app on the token list the packages token', () => {
+    for (const appId of GITHUB_TOKEN_APP_IDS) {
+      const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', appId });
       assert.equal(env.GITHUB_TOKEN, 'ghp_packages', appId);
     }
   });
 
-  test('without its token, Bisq gets no token, not the packages, public or host one', () => {
-    const previous = process.env.GITHUB_TOKEN;
-    const previousFile = process.env.GITHUB_BISQ_TOKEN_FILE;
-    process.env.GITHUB_TOKEN = 'ghp_host';
-    process.env.GITHUB_BISQ_TOKEN_FILE = path.join(os.tmpdir(), 'no-such-bisq-token');
-    try {
-      const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', appId: 'bisq' });
-      assert.equal('GITHUB_TOKEN' in env, false);
-    } finally {
-      if (previousFile === undefined) {
-        delete process.env.GITHUB_BISQ_TOKEN_FILE;
-      } else {
-        process.env.GITHUB_BISQ_TOKEN_FILE = previousFile;
-      }
-      if (previous === undefined) {
-        delete process.env.GITHUB_TOKEN;
-      } else {
-        process.env.GITHUB_TOKEN = previous;
-      }
-    }
+  test('gives Bisq the public token, no private one', () => {
+    assert.equal(GITHUB_TOKEN_APP_IDS.includes('bisq'), false);
+    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', appId: 'bisq' });
+    assert.equal(env.GITHUB_TOKEN, 'github_pat_public');
   });
 
-  test('reads Bisq\'s token from GITHUB_BISQ_TOKEN_FILE', () => {
-    const previous = process.env.GITHUB_BISQ_TOKEN_FILE;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bisq-token-'));
-    const file = path.join(dir, 'build-server-gh-bisq-token');
-    fs.writeFileSync(file, 'github_pat_bisq\n');
-    process.env.GITHUB_BISQ_TOKEN_FILE = file;
-    try {
-      assert.equal(readBisqGithubToken(), 'github_pat_bisq');
-      assert.equal(buildScriptExecutionEnv({ appId: 'bisq' }).GITHUB_TOKEN, 'github_pat_bisq');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-      if (previous === undefined) {
-        delete process.env.GITHUB_BISQ_TOKEN_FILE;
-      } else {
-        process.env.GITHUB_BISQ_TOKEN_FILE = previous;
-      }
-    }
-  });
 
-  test('without a packages token, a packages app gets no token, not Bisq\'s or the host one', () => {
+  test('without a packages token, a packages app gets no token, not the public or host one', () => {
     const previous = process.env.GITHUB_TOKEN;
     const previousFile = process.env.GITHUB_PACKAGES_TOKEN_FILE;
     process.env.GITHUB_TOKEN = 'ghp_host';
     process.env.GITHUB_PACKAGES_TOKEN_FILE = path.join(os.tmpdir(), 'no-such-packages-token');
     try {
-      const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', bisqGithubToken: 'github_pat_bisq', appId: 'to.bitkit' });
+      const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', appId: 'to.bitkit' });
       assert.equal('GITHUB_TOKEN' in env, false);
     } finally {
       if (previousFile === undefined) {
@@ -108,19 +69,13 @@ describe('buildScriptExecutionEnv', () => {
     }
   });
 
-  test('every app on the Bisq list is on the token list', () => {
-    for (const appId of BISQ_TOKEN_APP_IDS) {
-      assert.ok(GITHUB_TOKEN_APP_IDS.includes(appId), appId);
-    }
-  });
-
   test('withholds GITHUB_TOKEN from an app not on the token list', () => {
-    const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq', appId: 'world.bitkey.app' });
+    const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: 'ghp_packages', appId: 'world.bitkey.app' });
     assert.equal('GITHUB_TOKEN' in env, false);
   });
 
   test('withholds GITHUB_TOKEN when the app is unknown', () => {
-    const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq' });
+    const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: 'ghp_packages' });
     assert.equal('GITHUB_TOKEN' in env, false);
   });
 
@@ -129,7 +84,7 @@ describe('buildScriptExecutionEnv', () => {
     process.env.GITHUB_TOKEN = 'ghp_host';
     try {
       for (const appId of ['world.bitkey.app', 'to.bitkit', 'bisq']) {
-        const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: null, bisqGithubToken: null, appId });
+        const env = buildScriptExecutionEnv({ publicGithubToken: null, packagesGithubToken: null, appId });
         assert.equal('GITHUB_TOKEN' in env, false, appId);
       }
     } finally {
@@ -152,12 +107,12 @@ describe('buildScriptExecutionEnv', () => {
   });
 
   test('gives an app not on the token list the public token, never a private one', () => {
-    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq', appId: 'world.bitkey.app' });
+    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', appId: 'world.bitkey.app' });
     assert.equal(env.GITHUB_TOKEN, 'github_pat_public');
   });
 
   test('gives an unknown app the public token', () => {
-    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages', bisqGithubToken: 'github_pat_bisq' });
+    const env = buildScriptExecutionEnv({ publicGithubToken: 'github_pat_public', packagesGithubToken: 'ghp_packages' });
     assert.equal(env.GITHUB_TOKEN, 'github_pat_public');
   });
 

@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { ASCIINEMA_CONFIG_DIR, GITHUB_TOKEN_APP_IDS, BISQ_TOKEN_APP_IDS } from './config/config.mjs';
+import { ASCIINEMA_CONFIG_DIR, GITHUB_TOKEN_APP_IDS } from './config/config.mjs';
 
 const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
@@ -36,30 +36,17 @@ export function readPackagesGithubToken() {
 }
 
 /**
- * Bisq's GitHub token from GITHUB_BISQ_TOKEN_FILE (the build-server-gh-bisq-token
- * credential), or undefined when it is not set up. A fine-grained token for
- * xrviv/WalletScrutinyCom only, with Actions read and write: Bisq's Windows
- * script dispatches a workflow there and downloads its artifacts.
- */
-export function readBisqGithubToken() {
-  return readTokenFile(process.env.GITHUB_BISQ_TOKEN_FILE);
-}
-
-/**
  * Build the environment passed to verification scripts executed via asciinema.
  * Includes Nix profile paths so scripts using `nix develop` or `nix build` can
  * find the `nix` binary when it is installed on the build server host.
- * GITHUB_TOKEN is Bisq's token for apps in bisqTokenAppIds, the
- * read:packages-only token for the other apps in githubTokenAppIds, and the
- * public-only token for every other app.
+ * GITHUB_TOKEN is the read:packages-only token for apps in githubTokenAppIds,
+ * and the public-only token for every other app.
  */
 export function buildScriptExecutionEnv({
   publicGithubToken = readPublicGithubToken(),
   packagesGithubToken = readPackagesGithubToken(),
-  bisqGithubToken = readBisqGithubToken(),
   appId = null,
   githubTokenAppIds = GITHUB_TOKEN_APP_IDS,
-  bisqTokenAppIds = BISQ_TOKEN_APP_IDS,
   asciinemaConfigDir = ASCIINEMA_CONFIG_DIR,
 } = {}) {
   const home = process.env.HOME || '/tmp';
@@ -95,15 +82,9 @@ export function buildScriptExecutionEnv({
   // (Dan's review of !2072). Without it they get no token, never the real one.
   // Omit the key rather than set it to null: spawn() would pass the string
   // "null", and scripts would send it to GitHub as a token.
-  // Token apps get the read:packages-only token, and Bisq gets its own token
-  // for one repository's Actions (#1049). Each token app gets only its own
-  // token; without it, it gets none. ABS holds no broader GitHub token.
-  let token = publicGithubToken;
-  if (bisqTokenAppIds.includes(appId)) {
-    token = bisqGithubToken;
-  } else if (githubTokenAppIds.includes(appId)) {
-    token = packagesGithubToken;
-  }
+  // Token apps get the read:packages-only token (#1049); without it, they get
+  // none. ABS holds no broader GitHub token.
+  const token = githubTokenAppIds.includes(appId) ? packagesGithubToken : publicGithubToken;
   if (token) {
     env.GITHUB_TOKEN = token;
   }

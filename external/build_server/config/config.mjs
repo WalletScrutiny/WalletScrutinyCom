@@ -124,7 +124,7 @@ export const OUTAGE_MAX_TRIES = 3;
 export const FEATURE_NO_VERDICT_RETRY = true;
 
 // Apps whose build scripts get a private GITHUB_TOKEN: the read:packages-only
-// token, or Bisq's token for the apps in BISQ_TOKEN_APP_IDS. Every other
+// token (#1049). Every other
 // script gets the public-only token instead, which keeps the private ones out
 // of its environment and so out of published recordings (Dan, Luis Miguel,
 // 2026-11-26). Scripts still run as the ABS user and can read the credential
@@ -135,15 +135,7 @@ export const GITHUB_TOKEN_APP_IDS = [
   'com.tangem.wallet',     // Tangem: Gradle deps on GitHub Packages need read:packages
   'com.coinspace.app',     // Coin Wallet: Gradle and npm deps on GitHub Packages need read:packages
   'com.gemwallet.android', // Gem: older versions pull wallet-core from GitHub Packages
-  'bisq',                  // Bisq 1 Windows: dispatches CI and reads its artifacts
 ];
-
-// The apps of GITHUB_TOKEN_APP_IDS that get Bisq's token (build-server-gh-bisq-token):
-// a fine-grained token for xrviv/WalletScrutinyCom only, with Actions read and
-// write, for the Windows script that dispatches a workflow there and downloads
-// its artifacts. The other token apps only download from GitHub Packages and
-// get the read:packages-only token (#1049).
-export const BISQ_TOKEN_APP_IDS = ['bisq'];
 
 // Queue configuration
 export const QUEUE_TIMEOUT_HOURS = 6;
@@ -213,13 +205,6 @@ export const BUILD_USER_APP_IDS = [
   'com.coinspace.app',
   'com.gemwallet.android',
 ];
-// Token apps that keep building as the ABS user, because their script needs
-// something the build users do not get: Bisq 1 Windows needs a docker daemon,
-// and the docker group is root-equal. The start check lets them stay
-// unlisted. That is safe only while the script passes the token by name
-// (docker run -e GITHUB_TOKEN), so it is never on a command line that a
-// listed build could read (option 2, Danny, 2026-11-30).
-export const ABS_USER_TOKEN_APP_IDS = ['bisq'];
 export const buildUserFor = (appId, buildUserAppIds = BUILD_USER_APP_IDS) => {
   if (!buildUserAppIds.includes(appId)) {
     return null;
@@ -230,14 +215,14 @@ export const buildUserFor = (appId, buildUserAppIds = BUILD_USER_APP_IDS) => {
 // users apart, but a token app that is not listed builds as the ABS user, next
 // to any listed plain app, and that build can read the token from the command
 // line of the token build. So a plain app may be listed only once every token
-// app is (Bob, 2026-11-27), except the ones in ABS_USER_TOKEN_APP_IDS.
-export const buildUserAppIdsProblem = (buildUserAppIds = BUILD_USER_APP_IDS, tokenAppIds = GITHUB_TOKEN_APP_IDS, absUserTokenAppIds = ABS_USER_TOKEN_APP_IDS) => {
+// app is (Bob, 2026-11-27).
+export const buildUserAppIdsProblem = (buildUserAppIds = BUILD_USER_APP_IDS, tokenAppIds = GITHUB_TOKEN_APP_IDS) => {
   const plainApps = buildUserAppIds.filter(appId => !tokenAppIds.includes(appId));
-  const missingTokenApps = tokenAppIds.filter(appId => !buildUserAppIds.includes(appId) && !absUserTokenAppIds.includes(appId));
+  const missingTokenApps = tokenAppIds.filter(appId => !buildUserAppIds.includes(appId));
   if (plainApps.length === 0 || missingTokenApps.length === 0) {
     return null;
   }
-  return `BUILD_USER_APP_IDS lists plain apps (${plainApps.join(', ')}) but not the token apps ${missingTokenApps.join(', ')}; list every app of GITHUB_TOKEN_APP_IDS that is not in ABS_USER_TOKEN_APP_IDS first`;
+  return `BUILD_USER_APP_IDS lists plain apps (${plainApps.join(', ')}) but not the token apps ${missingTokenApps.join(', ')}; list every app of GITHUB_TOKEN_APP_IDS first`;
 };
 
 // The root-owned copy of scripts/build-server-safe-rmdir.sh that sudoers

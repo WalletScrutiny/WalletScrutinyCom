@@ -39,7 +39,6 @@ test('builds without a verdict are tried three times, then alerted with a redact
       BUILD_SERVER_TEST: '1',
       BUILD_SERVER_DB_PATH: ':memory:',
       CREDENTIALS_DIRECTORY: credDir,
-      GITHUB_BISQ_TOKEN_FILE: cred('build-server-gh-bisq-token', GITHUB_TOKEN),
       GITHUB_PUBLIC_TOKEN_FILE: cred('build-server-gh-public-token', PUBLIC_TOKEN),
       WS_BOT_PK_FILE: cred('build-server-ws-bot-pk', WS_BOT_HEX),
       IPATOOL_PASSPHRASE_FILE: cred('build-server-ipatool-passphrase', PASSPHRASE),
@@ -47,6 +46,8 @@ test('builds without a verdict are tried three times, then alerted with a redact
     // In the folder, but not named in the environment: the alert key must
     // stay unset here, so nothing is sent.
     cred('source-analysis-alert-nsec', ALERT_NSEC);
+    // A GitHub token no variable names: found because it is in the folder.
+    cred('build-server-gh-token', GITHUB_TOKEN);
     delete env.ALERT_NOSTR_NSEC_FILE;
     const fixture = fileURLToPath(new URL('./fixtures/no-verdict-jobs.mjs', import.meta.url));
     const stdout = execFileSync(process.execPath, [fixture, '--debug'], { env, encoding: 'utf8', timeout: 60000 });

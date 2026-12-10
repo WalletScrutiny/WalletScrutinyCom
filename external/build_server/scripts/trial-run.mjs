@@ -16,7 +16,6 @@
 //   sudo systemd-run --unit=abs-trial --collect -p User=build-server -p Group=build-server \
 //     -p LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/build-server-gh-public-token \
 //     -p LoadCredentialEncrypted=build-server-gh-packages-token:/etc/credstore.encrypted/build-server-gh-packages-token \
-//     -p LoadCredentialEncrypted=build-server-gh-bisq-token:/etc/credstore.encrypted/build-server-gh-bisq-token \
 //     /usr/bin/node /opt/build-server/walletScrutinyCom/external/build_server/scripts/trial-run.mjs <arguments>
 //   journalctl -fu abs-trial
 //
@@ -70,11 +69,8 @@ if (credentials && !process.env.GITHUB_PUBLIC_TOKEN_FILE) {
 if (credentials && !process.env.GITHUB_PACKAGES_TOKEN_FILE) {
   process.env.GITHUB_PACKAGES_TOKEN_FILE = path.join(credentials, 'build-server-gh-packages-token');
 }
-if (credentials && !process.env.GITHUB_BISQ_TOKEN_FILE) {
-  process.env.GITHUB_BISQ_TOKEN_FILE = path.join(credentials, 'build-server-gh-bisq-token');
-}
 
-const { BUILD_DIR_PREFIX, BLOSSOM_SERVER_URL, CAST_DIR, GITHUB_TOKEN_APP_IDS, BISQ_TOKEN_APP_IDS, buildUserFor } = await import('../config/config.mjs');
+const { BUILD_DIR_PREFIX, BLOSSOM_SERVER_URL, CAST_DIR, GITHUB_TOKEN_APP_IDS, buildUserFor } = await import('../config/config.mjs');
 const { mainRelayUrl } = await import('../nostr-constants.mjs');
 const { BUILD_USERS, lockBuildDir, prepareBuildDirForUser, resetBuildUser } = await import('../build-users.mjs');
 const { saveScriptFromEventMakeExecutable, sanitizeFilesystemSegment } = await import('../utils.mjs');
@@ -86,12 +82,9 @@ const buildUser = buildUserFor(appId, [appId]);
 // it from its file itself.
 let scriptToken = null;
 if (GITHUB_TOKEN_APP_IDS.includes(appId)) {
-  const [fileEnv, credential] = BISQ_TOKEN_APP_IDS.includes(appId)
-    ? ['GITHUB_BISQ_TOKEN_FILE', 'build-server-gh-bisq-token']
-    : ['GITHUB_PACKAGES_TOKEN_FILE', 'build-server-gh-packages-token'];
-  const tokenFile = process.env[fileEnv];
+  const tokenFile = process.env.GITHUB_PACKAGES_TOKEN_FILE;
   if (!tokenFile || !fs.existsSync(tokenFile)) {
-    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=${credential} (see the top of this file)`);
+    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=build-server-gh-packages-token (see the top of this file)`);
   }
   scriptToken = fs.readFileSync(tokenFile, 'utf8').trim();
   if (!scriptToken) fail(`${tokenFile} is empty`);
@@ -207,7 +200,7 @@ function sampleCommandLines() {
 const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
 const buildDir = path.join(BUILD_DIR_PREFIX, `trial_${sanitizeFilesystemSegment(appId)}_${sanitizeFilesystemSegment(version)}_${stamp}`);
 
-say(`${appId} ${version} as ${buildUser}, ${BISQ_TOKEN_APP_IDS.includes(appId) ? 'Bisq token' : GITHUB_TOKEN_APP_IDS.includes(appId) ? 'read:packages token' : 'public token'}, expecting ${expectedVerdict}`);
+say(`${appId} ${version} as ${buildUser}, ${GITHUB_TOKEN_APP_IDS.includes(appId) ? 'read:packages token' : 'public token'}, expecting ${expectedVerdict}`);
 say(`build folder ${buildDir}`);
 
 // The same order as ABS: closed folder, files, script, then the folder goes to
