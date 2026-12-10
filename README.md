@@ -114,12 +114,22 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 | Packages, Nix, users, groups, sudo rules, folders, publish keys | `npm run provision:build-server` |
 | The four SQLite databases | the nightly snapshots on the web host: `restore.sh` (step 5) |
 | Secrets | nowhere. The credentials are encrypted with a key that exists only on the old machine, so keep the originals somewhere safe (step 3) |
-| Uptime Kuma's monitors, the Windows image, the Apple login, people's accounts | by hand (steps 7 to 10) |
+| Uptime Kuma's monitors, the Windows image, the Apple login, people's accounts, the GitLab runner | by hand (steps 7 to 11) |
 | Caches, container images, the Nix store, build folders, logs | not needed, they fill again |
 
 Anything else that runs on the machine and is not in this repository is not covered here and needs its own backup.
 
-Every command below runs on your machine, in the repository, unless it says otherwise. Until DNS points to the new machine (step 11), put `BUILD_SERVER_HOST=<address>` in front of each `npm run`.
+Every command below runs on your machine, in the repository, unless it says otherwise. Until DNS points to the new machine (step 12), put `BUILD_SERVER_HOST=<address>` in front of each `npm run`.
+
+What you need at hand before you start:
+
+- root on the new machine, `sudo` on the web host (step 4) and access to the DNS records of `walletscrutiny.com` (step 12);
+- the six secrets of step 3;
+- the Apple ID of the iOS verifications, its password and its trusted device, for the code Apple sends (step 7);
+- the Discord channel of the alerts, to create a webhook in it (step 8);
+- issue 984 and its downloads for the Windows image (step 9);
+- the SSH public keys of the people who get an account (step 10);
+- Maintainer rights on `walletscrutiny/walletscrutinyandroid`, to create a runner (step 11).
 
 **1. The machine.** Ubuntu 24.04, your SSH key for `root`, and `User root` for the host in `~/.ssh/config`, as for the deploys. The Windows builds need `/dev/kvm`. The current one has 12 cores, 62 GB of memory and 880 GB of disk.
 
@@ -129,7 +139,7 @@ Every command below runs on your machine, in the repository, unless it says othe
 npm run provision:build-server
 ```
 
-It installs the packages (Node.js 22, docker, podman, asciinema, sqlite3 and the rest), Nix, ipatool and Uptime Kuma, creates the users `build-server`, `abs-runner`, `abs-token` and `dep-rebuilder` with their groups, id ranges and lingering, writes the sudo rules, creates the folders and makes the two keys the results are copied to the web host with. It only adds what is missing and restarts nothing, so it is safe to run again, also on the server in use. It ends with the list of what is left, including the lines for step 4.
+It installs the packages (Node.js 22, docker, podman, asciinema, sqlite3 and the rest), Nix, ipatool and Uptime Kuma, creates the users `build-server`, `abs-runner`, `abs-token` and `dep-rebuilder` with their groups, id ranges and lingering, writes the sudo rules, creates the folders and makes the two keys the results are copied to the web host with. It also installs the sshd and sysctl settings of `external/configs/build_server`; the `hosts` file there belongs to the current machine and is not copied. It only adds what is missing and restarts nothing, so it is safe to run again, also on the server in use. It ends with the list of what is left, including the lines for step 4.
 
 **3. Secrets.**
 
@@ -176,7 +186,7 @@ npm run deploy:ws-notifications
 
 Each refuses to run, or its service does not start, while a credential it loads is missing. The build server loads all six.
 
-**7. Apple login for the iOS verifications.** On the build server, with the passphrase from step 3; it asks for the code Apple sends to the account's trusted device ([store watch README](external/build_server/ios/store-watch/README.md)):
+**7. Apple login for the iOS verifications.** With the same Apple ID as before, which already owns the watched apps. On the build server, with the passphrase from step 3; it asks for the code Apple sends to the account's trusted device ([store watch README](external/build_server/ios/store-watch/README.md)):
 
 ```bash
 sudo -u build-server -H ipatool auth login --email <apple id> --password '<password>' --keychain-passphrase '<passphrase>'
@@ -184,20 +194,48 @@ sudo -u build-server -H ipatool auth login --email <apple id> --password '<passw
 
 ABS downloads the store copies again by itself in its next cycle.
 
-**8. Uptime Kuma and the homepage check.** Kuma starts empty. Open `http://<server>:3001/`, create the login, the two Push monitors and the Discord notification as in the [homepage check README](external/web-monitoring/README.md) ("Service, configuration" and "Discord alerts"). Then store the two push URLs and deploy the check:
+**8. Uptime Kuma and the homepage check.** Kuma starts empty. Open `http://<server>:3001/`, create the login, the two Push monitors and the Discord notification (it needs a webhook URL of the Discord channel) as in the [homepage check README](external/web-monitoring/README.md) ("Service, configuration" and "Discord alerts"). Then store the two push URLs and deploy the check:
 
 ```bash
 npm run provision:build-server -- credentials
 npm run deploy:web-monitoring
 ```
 
-**9. Windows image.** The Windows builds need the golden image and the VM key in `/var/lib/walletscrutiny-windows` (the provisioning creates the folder and the group `windows-images`). Both are built by hand as described in issue 984. Until then no Windows wallet can be built.
+**9. Windows image.** The Windows builds need the golden image and the VM key in `/var/lib/walletscrutiny-windows` (the provisioning creates the folder and the group `windows-images`). Both are built by hand as described in issue 984. Until then no Windows wallet can be built. The image is a 180-day evaluation of Windows Server 2022, so it has to be rebuilt about twice a year in any case; `GOLDEN-INFO.txt` in its folder names the end date.
 
-**10. People.** Accounts and SSH keys of the admins and verifiers (`adduser`, `authorized_keys`), and the group for those who try iOS scripts: `sudo usermod -aG ios-testers <user>`.
+**10. People.** Accounts and SSH keys of the admins and verifiers (`adduser`, `authorized_keys`), then their groups with `sudo usermod -aG <group> <user>`: `docker` for those who run builds by hand, `kvm` and `windows-images` for whoever maintains the Windows image, `ios-testers` for those who try iOS scripts.
 
-**11. DNS.** Point `build.walletscrutiny.com` to the new address. The Uptime Kuma links in the homepage check README name the address too.
+**11. GitLab runner of the Android app.** The release pipeline of `walletscrutiny/walletscrutinyandroid` runs on a runner on this machine, under an account of its own with rootless podman and no `sudo` (today `bob-rb`). In that project, create a runner (Settings, CI/CD, Runners: protected, runs untagged jobs), delete the old one, and use its `glrt-` token as that account on the build server:
 
-**12. Check.**
+```bash
+# gitlab-runner for linux-amd64 from https://gitlab.com/gitlab-org/gitlab-runner/-/releases into ~/bin, checked against release.sha256
+systemctl --user enable --now podman.socket
+~/bin/gitlab-runner register --non-interactive --config ~/gitlab-runner/config.toml \
+  --url https://gitlab.com --token glrt-... --executor docker --docker-image alpine:3.24 \
+  --docker-host "unix:///run/user/$(id -u)/podman/podman.sock" --docker-volumes /cache
+```
+
+Then the user unit `~/.config/systemd/user/gitlab-runner.service`, started with `systemctl --user enable --now gitlab-runner`; as root, `loginctl enable-linger <account>` keeps it running without a login:
+
+```ini
+[Unit]
+Description=GitLab Runner (rootless podman)
+After=podman.socket network-online.target
+Requires=podman.socket
+
+[Service]
+ExecStart=%h/bin/gitlab-runner run --config %h/gitlab-runner/config.toml --working-directory %h/gitlab-runner
+Restart=always
+RestartSec=10
+Environment=DOCKER_HOST=unix:///run/user/%U/podman/podman.sock
+
+[Install]
+WantedBy=default.target
+```
+
+**12. DNS.** Point `build.walletscrutiny.com` to the new address. The Uptime Kuma links in the homepage check README name the address too.
+
+**13. Check.**
 
 ```bash
 ssh build.walletscrutiny.com 'systemctl --failed; systemctl list-timers "walletscrutiny-*"; systemctl is-active walletscrutiny-build-server walletscrutiny-dep-rebuilder'
