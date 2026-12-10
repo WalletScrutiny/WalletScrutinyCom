@@ -121,9 +121,16 @@ verify() {
   return "$status"
 }
 
+# No find over /tmp: it looks at every entry there, and fails when one of
+# another program disappears meanwhile, although the try folders were removed.
 clean() {
   lock
-  find /tmp -maxdepth 1 -name 'ios-try.*' -type d -user "$(id -un)" -exec rm -rf {} +
+  local dir
+  for dir in /tmp/ios-try.*; do
+    # Only real folders of this account: not a link, not another user's.
+    [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
+    rm -rf -- "$dir"
+  done
 }
 
 case "${1:-}" in

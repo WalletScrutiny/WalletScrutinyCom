@@ -96,6 +96,33 @@ describe('try-script.sh', () => {
     assert.equal(fs.existsSync(out), false);
   });
 
+  test('clean leaves a file and a link with the name alone', () => {
+    const { run } = setup();
+    const target = tempDir('try-target');
+    const stamp = `${process.pid}${Date.now()}`;
+    const file = `/tmp/ios-try.file${stamp}`;
+    const link = `/tmp/ios-try.link${stamp}`;
+    fs.writeFileSync(file, 'x');
+    fs.symlinkSync(target, link);
+    try {
+      assert.equal(run(['clean']).status, 0);
+      assert.equal(fs.existsSync(file), true);
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+      assert.equal(fs.existsSync(target), true);
+    } finally {
+      fs.rmSync(file, { force: true });
+      fs.rmSync(link, { force: true });
+    }
+  });
+
+  test('clean does not fail when there is no try folder', () => {
+    const { run } = setup();
+    assert.equal(run(['clean']).status, 0);
+    const again = run(['clean']);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(again.stderr, '');
+  });
+
   test('one try at a time', () => {
     const { home, run } = setup();
     const holder = spawnSync('flock', [path.join(home, '.ios-try.lock'), WRAPPER, 'verify', 'com.example.wallet', '1.2.3'], {
