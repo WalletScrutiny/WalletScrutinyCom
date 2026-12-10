@@ -90,8 +90,8 @@ REFRESH_TIMER_NAME="$6"
 RUN_NOW="$7"
 UNIT_DIR="${TARGET_DIR}/config"
 
-if [ ! -f /etc/credstore.encrypted/build-server-gh-token ]; then
-  echo "Missing /etc/credstore.encrypted/build-server-gh-token (the unit loads the GitHub token from it)" >&2
+if [ ! -f /etc/credstore.encrypted/build-server-gh-public-token ]; then
+  echo "Missing /etc/credstore.encrypted/build-server-gh-public-token (the unit loads the public-only GitHub token from it)" >&2
   exit 1
 fi
 if [ ! -f /etc/credstore.encrypted/source-analysis-alert-nsec ]; then

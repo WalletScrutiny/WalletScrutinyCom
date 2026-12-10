@@ -12,12 +12,12 @@ WorkingDirectory=/opt/source_analysis
 StateDirectory=walletscrutiny-source-analysis
 CacheDirectory=walletscrutiny-source-analysis
 
-# Same GitHub token as the build server (see README to use a separate one)
-LoadCredentialEncrypted=build-server-gh-token:/etc/credstore.encrypted/build-server-gh-token
+# The build server's public-only GitHub token: public reads, higher rate limit (README)
+LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/build-server-gh-public-token
 # The analyser's own Nostr key, for the malware alerts (README, "Alerts")
 LoadCredentialEncrypted=source-analysis-alert-nsec:/etc/credstore.encrypted/source-analysis-alert-nsec
 
-Environment=GITHUB_TOKEN_FILE=%d/build-server-gh-token
+Environment=GITHUB_TOKEN_FILE=%d/build-server-gh-public-token
 Environment=ALERT_NOSTR_NSEC_FILE=%d/source-analysis-alert-nsec
 Environment=SOURCE_ANALYSIS_DB_PATH=/var/lib/walletscrutiny-source-analysis/assets.db
 # Per-repository scratch (clone, node_modules, result), deleted after each repository

@@ -33,7 +33,7 @@ analysed inside a container, see [Sandbox](#sandbox).
 ## Install and run as a systemd service
 
 The service runs on the build server in its own tree, `/opt/source_analysis`,
-as the same user and with the same GitHub token as the Automated Build Server
+as the same user and with the same public-only GitHub token as the Automated Build Server
 (`external/build_server`, deployed separately to `/opt/build-server`). Only this
 folder is deployed: the analysis imports nothing from the rest of the repository
 and gets the wallet list from the site over HTTPS. It is a oneshot unit fired by
@@ -51,7 +51,7 @@ a timer every 6 hours:
 | parallel repositories | 3 (`SOURCE_ANALYSIS_CONCURRENCY`), each in its own container with the [Sandbox](#sandbox) limits, so 18 GB / 6 CPUs for the analysis containers by default, next to the build server (the Semgrep container has no limits); every log line is prefixed with the `[appId]` of its repository |
 | package caches | `/var/cache/walletscrutiny-source-analysis/cache` (`SOURCE_ANALYSIS_CACHE_DIR`), npm/yarn/gradle/pip caches, one set per wallet under `wallets/`; past `SOURCE_ANALYSIS_CACHE_MAX_GB` (20) the least recently used wallets' caches are wiped |
 | analysis image | `ANALYSIS_IMAGE` in `config.mjs`, pinned by digest; pulled by the deploy, superseded copies removed |
-| GitHub token | `/etc/credstore.encrypted/build-server-gh-token`, handed to the process as `GITHUB_TOKEN_FILE` |
+| GitHub token | `/etc/credstore.encrypted/build-server-gh-public-token` (public reads only), handed to the process as `GITHUB_TOKEN_FILE` |
 | dependency ladder | after the wallets, each pass resolves source repositories and checks tags for up to 3000 new package versions (`SOURCE_ANALYSIS_IDENTITY_PER_PASS`) and imports OSS Rebuild and Reproducible Central rebuild claims (`rebuildClaims.mjs`; a sparse checkout of about 170 MB next to the database, `SOURCE_ANALYSIS_RC_DIR`); `SOURCE_ANALYSIS_LADDER=off` skips it. Our own rebuilds (`rebuild-npm-cli.mjs`) do not run here: they build untrusted code, see docs/dependency-check.md |
 | logs | journal: `journalctl -u walletscrutiny-source-analysis.service` |
 
@@ -64,8 +64,8 @@ runs on the host, see [Sandbox](#sandbox). The service user needs to be in the
 
 Everything the source analysis needs on the server is listed here; it does
 not depend on `external/build_server/README.md`. It shares two names with the
-Automated Build Server: the user `build-server` and the GitHub token
-credential `build-server-gh-token`. On a machine where the build server is
+Automated Build Server: the user `build-server` and the public-only GitHub
+token credential `build-server-gh-public-token`. On a machine where the build server is
 already installed, `adduser` reports that the user exists and the credential
 can be left as it is; every other command is safe to run again.
 
@@ -85,18 +85,22 @@ sudo apt install nodejs
 sudo adduser --disabled-password --gecos '' build-server
 sudo usermod -aG docker build-server
 
-# GitHub token, encrypted for systemd (the unit loads it with LoadCredentialEncrypted)
+# Public-only GitHub token, encrypted for systemd (the unit loads it with LoadCredentialEncrypted)
 sudo mkdir -p /etc/credstore.encrypted
-echo -n 'ghp_xxx' | sudo systemd-creds encrypt --name=build-server-gh-token - /etc/credstore.encrypted/build-server-gh-token
+# paste the token, Enter, Ctrl-D (keeps it out of the shell history)
+sudo systemd-creds encrypt --name=build-server-gh-public-token - /etc/credstore.encrypted/build-server-gh-public-token
 ```
 
-The token needs no scopes: it only raises the GitHub API rate limit. To give
-the source analysis its own token instead (separate API rate limit), create a
-second credential and point the two `build-server-gh-token` lines of the unit
-at it:
+The token needs no permissions: a fine-grained token with repository access
+"Public repositories (read-only)". The analysis only reads public releases,
+tags and forks; the token just raises the GitHub API rate limit. It cannot pull
+private ghcr.io images, and none are configured (`APPS` in `config.mjs` is
+empty). To give the source analysis its own token instead (separate API rate
+limit), create a second credential and point the two `build-server-gh-public-token`
+lines of the unit at it:
 
 ```bash
-echo -n 'ghp_xxx' | sudo systemd-creds encrypt --name=source-analysis-gh-token - /etc/credstore.encrypted/source-analysis-gh-token
+sudo systemd-creds encrypt --name=source-analysis-gh-token - /etc/credstore.encrypted/source-analysis-gh-token  # paste, Enter, Ctrl-D
 ```
 
 The directories (`/opt/source_analysis`, `/var/lib/walletscrutiny-source-analysis`,
