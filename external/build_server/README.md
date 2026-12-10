@@ -34,6 +34,8 @@ node index.mjs --wsBotNostrPrivateKey <nostr_private_key>
 
 ## Install and run as a systemd service
 
+`npm run provision:build-server` sets up what "Server preparation", "Install the dependencies", "Install Nix" and "Build users" below describe (packages, Nix, users, groups, sudo rules, folders) and can be run again at any time; the deploy does the rest. The commands stay here to show what it does. The whole order for a new machine, with every other service that runs on the build server, is in the [repository README](../../README.md#rebuilding-the-build-server-from-scratch).
+
 ### Server preparation
 
 - Create a new user for the application:
@@ -87,11 +89,7 @@ Note: if the version of nodejs is not greater than or equal to 18.6.0, you can u
 
 ### Install Nix (for Nix-native verification scripts)
 
-Some verification scripts follow a vendor-documented Nix recipe instead of wrapping the build in a container. Install Nix on the host so those scripts can run `nix develop` or `nix build` directly:
-
-```bash
-sudo bash external/build_server/scripts/install-nix.sh
-```
+Some verification scripts follow a vendor-documented Nix recipe instead of wrapping the build in a container. They run `nix develop` or `nix build` on the host, so Nix is installed there, multi-user and with flakes enabled. `npm run provision:build-server` does it (`install_nix` in `external/configs/build_server/provision.sh`: the pinned release's installer, `experimental-features = nix-command flakes` in `/etc/nix/nix.conf`).
 
 Verify that the `build-server` user can use Nix:
 
@@ -100,22 +98,11 @@ sudo -u build-server nix --version
 sudo -u build-server nix flake metadata nixpkgs
 ```
 
-The installer links Nix into `/usr/local/bin` because `sudo -u build-server` does not load `/etc/profile.d/nix.sh` (non-login shell). Without those symlinks, `nix: command not found` is expected even when Nix is installed.
-
-If verification still fails, check that Nix exists at `/nix/var/nix/profiles/default/bin/nix` and re-run `sudo bash external/build_server/scripts/install-nix.sh`.
+The provisioning links `nix` into `/usr/local/bin` because `sudo -u build-server` does not load `/etc/profile.d/nix.sh` (non-login shell). Without that link, `nix: command not found` is expected even when Nix is installed.
 
 **Disk usage:** the `/nix/store` grows with each distinct build closure. Monitor free space; the first cold run of a Nix-based wallet can download several gigabytes. Parallel ABS jobs share the store safely (Nix handles locking).
 
-**Garbage collection:** the install script above also enables a weekly GC timer. To install it manually (from the deployed repo on the server):
-
-```bash
-sudo cp /opt/build-server/walletScrutinyCom/external/build_server/config/walletscrutiny-build-server-nix-gc.service /etc/systemd/system/
-sudo cp /opt/build-server/walletScrutinyCom/external/build_server/config/walletscrutiny-build-server-nix-gc.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now walletscrutiny-build-server-nix-gc.timer
-```
-
-To run GC manually: `sudo /opt/build-server/walletScrutinyCom/external/build_server/scripts/nix-store-gc.sh`
+**Garbage collection:** nothing collects the store on a schedule today. The deploy installs and enables `walletscrutiny-build-server-nix-gc.timer`, but the script its unit names is not in the repository, so the provisioning adds a drop-in that makes the unit do nothing. To free space by hand: `sudo nix-collect-garbage --delete-older-than 30d`.
 
 - Install npm modules:
 ```bash

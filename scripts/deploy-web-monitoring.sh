@@ -64,6 +64,14 @@ echo "Installing npm dependencies with $(node --version)..."
 npm ci --no-audit --no-fund
 echo "Installing Chromium for Playwright (skipped when already there)..."
 PLAYWRIGHT_BROWSERS_PATH="${TARGET_DIR}/ms-playwright" npx playwright install chromium
+# A new server lacks the system libraries Chromium links to; Playwright installs
+# them with apt. Only then: on a server that has them, apt is not touched.
+missing_libs="$(find "${TARGET_DIR}/ms-playwright" -type f \( -name chrome -o -name headless_shell -o -name chrome-headless-shell \) \
+    -exec ldd {} + 2>/dev/null | grep -c 'not found' || true)"
+if [ "${missing_libs:-0}" -gt 0 ]; then
+  echo "Installing the system libraries Chromium needs..."
+  PLAYWRIGHT_BROWSERS_PATH="${TARGET_DIR}/ms-playwright" npx playwright install-deps chromium
+fi
 
 if [ ! -f "${ENV_FILE}" ]; then
   echo "Missing ${ENV_FILE}: create it with UPTIME_KUMA_CONTENT_PUSH_URL=... and UPTIME_KUMA_JS_PUSH_URL=... (README, \"Deploy\")." >&2

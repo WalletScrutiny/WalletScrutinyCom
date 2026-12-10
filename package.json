@@ -60,6 +60,7 @@
     "verify-features:verify": "PPQ_API_KEY=$PPQ_API_KEY node scripts/featureVerifier.mjs --verify",
     "verify-features:apply": "node scripts/featureVerifier.mjs --apply --dry-run",
     "verify-features:commit": "node scripts/featureVerifier.mjs --apply",
+    "provision:build-server": "bash scripts/provision-build-server.sh",
     "deploy:build-server": "bash scripts/deploy-build-server.sh",
     "deploy:source-analysis": "bash scripts/deploy-source-analysis.sh",
     "deploy:dep-rebuilder": "bash scripts/deploy-dep-rebuilder.sh",
