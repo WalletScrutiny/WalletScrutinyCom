@@ -22,13 +22,29 @@ repository: https://github.com/SeedSigner/seedsigner
 bugbounty: 
 meta: ok
 verdict: sourceavailable
-date: 2026-10-30
+date: 2026-12-10
 signer: 
 twitter: SeedSigner
 social:
 - https://t.me/joinchat/GHNuc_nhNQjLPWsS
 - https://snort.social/p/npub17tyke9lkgxd98ruyeul6wt3pj3s9uxzgp9hxu5tsenjmweue6sqq4y3mgl
-builds: 
+builds:
+- arch: pi0
+  types:
+    img:
+    - seedsigner_os.*.pi0.img
+- arch: pi02w
+  types:
+    img:
+    - seedsigner_os.*.pi02w.img
+- arch: pi2
+  types:
+    img:
+    - seedsigner_os.*.pi2.img
+- arch: pi4
+  types:
+    img:
+    - seedsigner_os.*.pi4.img
 features:
 - selfBuild
 - airGapped
