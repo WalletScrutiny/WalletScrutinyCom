@@ -43,7 +43,7 @@ function unitEnv() {
   const packagesFile = path.join(tempDir(), 'build-server-gh-packages-token');
   fs.writeFileSync(packagesFile, `${PACKAGES_TOKEN}\n`);
   return {
-    GITHUB_TOKEN_FILE: write('build-server-gh-token', `${GITHUB_TOKEN}\n`),
+    GITHUB_BISQ_TOKEN_FILE: write('build-server-gh-bisq-token', `${GITHUB_TOKEN}\n`),
     GITHUB_PACKAGES_TOKEN_FILE: packagesFile,
     GITHUB_PUBLIC_TOKEN_FILE: write('build-server-gh-public-token', `${PUBLIC_TOKEN}\n`),
     WS_BOT_PK_FILE: write('build-server-ws-bot-pk', `${WS_BOT_HEX}\n`),
@@ -80,7 +80,7 @@ describe('loadRunSecrets', () => {
 
   test('an empty file is skipped, never used as a search text', () => {
     const env = unitEnv();
-    fs.writeFileSync(env.GITHUB_TOKEN_FILE, '\n\n');
+    fs.writeFileSync(env.GITHUB_BISQ_TOKEN_FILE, '\n\n');
     assert.ok(!loadRunSecrets({ env }).includes(''));
     const { tail } = tailWith('Task :app:compileReleaseKotlin FAILED\n', env);
     assert.equal(tail, 'Task :app:compileReleaseKotlin FAILED');
@@ -144,7 +144,7 @@ describe('outputTail redacts every secret ABS passes to a run', () => {
       JSON.stringify([0.2, 'o', `${GITHUB_TOKEN.slice(15)}\r\n`]),
       JSON.stringify([0.3, 'o', 'scriptrc=1\r\n']),
     ].join('\n') + '\n');
-    const { tail } = tailWith(readCastOutput(castFileName), { GITHUB_TOKEN_FILE: unitEnv().GITHUB_TOKEN_FILE });
+    const { tail } = tailWith(readCastOutput(castFileName), { GITHUB_BISQ_TOKEN_FILE: unitEnv().GITHUB_BISQ_TOKEN_FILE });
     assert.ok(!tail.includes(GITHUB_TOKEN.slice(0, 15)) && !tail.includes(GITHUB_TOKEN.slice(15)));
     assert.match(tail, /scriptrc=1$/);
   });

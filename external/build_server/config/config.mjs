@@ -124,7 +124,7 @@ export const OUTAGE_MAX_TRIES = 3;
 export const FEATURE_NO_VERDICT_RETRY = true;
 
 // Apps whose build scripts get a private GITHUB_TOKEN: the read:packages-only
-// token, or the real one for the apps in REAL_GITHUB_TOKEN_APP_IDS. Every other
+// token, or Bisq's token for the apps in BISQ_TOKEN_APP_IDS. Every other
 // script gets the public-only token instead, which keeps the private ones out
 // of its environment and so out of published recordings (Dan, Luis Miguel,
 // 2026-11-26). Scripts still run as the ABS user and can read the credential
@@ -138,12 +138,12 @@ export const GITHUB_TOKEN_APP_IDS = [
   'bisq',                  // Bisq 1 Windows: dispatches CI and reads its artifacts
 ];
 
-// The apps of GITHUB_TOKEN_APP_IDS that get the real token. It can write to
-// every repository of its account and edit GitHub Actions files, while the
-// GitHub Packages downloads of the other apps need only read:packages, so
-// they get the read:packages-only token (#1049). Add an app here only when
-// its script needs more than reading packages.
-export const REAL_GITHUB_TOKEN_APP_IDS = ['bisq'];
+// The apps of GITHUB_TOKEN_APP_IDS that get Bisq's token (build-server-gh-bisq-token):
+// a fine-grained token for xrviv/WalletScrutinyCom only, with Actions read and
+// write, for the Windows script that dispatches a workflow there and downloads
+// its artifacts. The other token apps only download from GitHub Packages and
+// get the read:packages-only token (#1049).
+export const BISQ_TOKEN_APP_IDS = ['bisq'];
 
 // Queue configuration
 export const QUEUE_TIMEOUT_HOURS = 6;

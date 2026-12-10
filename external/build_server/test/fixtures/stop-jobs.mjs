@@ -40,7 +40,6 @@ function job(version, name, body, extra = {}) {
     jobType: 'newRelease',
     buildShFileEvent: { id: name, content: Buffer.from(`#!/bin/sh\n${body}\n`).toString('base64') },
     outputFileName: `${name}.sh`,
-    githubToken: null,
     onCompilationProblem: () => { problems += 1; },
     publishResult: async () => { published += 1; },
     ...extra

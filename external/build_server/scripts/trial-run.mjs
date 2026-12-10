@@ -14,9 +14,9 @@
 // trial at a time:
 //
 //   sudo systemd-run --unit=abs-trial --collect -p User=build-server -p Group=build-server \
-//     -p LoadCredentialEncrypted=build-server-gh-token:/etc/credstore.encrypted/build-server-gh-token \
 //     -p LoadCredentialEncrypted=build-server-gh-public-token:/etc/credstore.encrypted/build-server-gh-public-token \
 //     -p LoadCredentialEncrypted=build-server-gh-packages-token:/etc/credstore.encrypted/build-server-gh-packages-token \
+//     -p LoadCredentialEncrypted=build-server-gh-bisq-token:/etc/credstore.encrypted/build-server-gh-bisq-token \
 //     /usr/bin/node /opt/build-server/walletScrutinyCom/external/build_server/scripts/trial-run.mjs <arguments>
 //   journalctl -fu abs-trial
 //
@@ -70,8 +70,11 @@ if (credentials && !process.env.GITHUB_PUBLIC_TOKEN_FILE) {
 if (credentials && !process.env.GITHUB_PACKAGES_TOKEN_FILE) {
   process.env.GITHUB_PACKAGES_TOKEN_FILE = path.join(credentials, 'build-server-gh-packages-token');
 }
+if (credentials && !process.env.GITHUB_BISQ_TOKEN_FILE) {
+  process.env.GITHUB_BISQ_TOKEN_FILE = path.join(credentials, 'build-server-gh-bisq-token');
+}
 
-const { BUILD_DIR_PREFIX, BLOSSOM_SERVER_URL, CAST_DIR, GITHUB_TOKEN_APP_IDS, REAL_GITHUB_TOKEN_APP_IDS, buildUserFor } = await import('../config/config.mjs');
+const { BUILD_DIR_PREFIX, BLOSSOM_SERVER_URL, CAST_DIR, GITHUB_TOKEN_APP_IDS, BISQ_TOKEN_APP_IDS, buildUserFor } = await import('../config/config.mjs');
 const { mainRelayUrl } = await import('../nostr-constants.mjs');
 const { BUILD_USERS, lockBuildDir, prepareBuildDirForUser, resetBuildUser } = await import('../build-users.mjs');
 const { saveScriptFromEventMakeExecutable, sanitizeFilesystemSegment } = await import('../utils.mjs');
@@ -79,28 +82,19 @@ const { startCompilationJob, readComparisonResults } = await import('../verifica
 
 // The user ABS will use once the app is on the list.
 const buildUser = buildUserFor(appId, [appId]);
-const isTokenApp = GITHUB_TOKEN_APP_IDS.includes(appId);
-const isRealTokenApp = REAL_GITHUB_TOKEN_APP_IDS.includes(appId);
-// githubToken is the real token, which startCompilationJob passes on only to
-// REAL_GITHUB_TOKEN_APP_IDS; scriptToken is the private token the script gets.
-let githubToken = null;
+// scriptToken is the private token the script gets; startCompilationJob reads
+// it from its file itself.
 let scriptToken = null;
-if (isTokenApp && !isRealTokenApp) {
-  // startCompilationJob reads the read:packages-only token itself.
-  const packagesTokenFile = process.env.GITHUB_PACKAGES_TOKEN_FILE;
-  if (!packagesTokenFile || !fs.existsSync(packagesTokenFile)) {
-    fail(`${appId} is a token app, but there is no packages token file; start the trial with LoadCredentialEncrypted=build-server-gh-packages-token (see the top of this file)`);
-  }
-  scriptToken = fs.readFileSync(packagesTokenFile, 'utf8').trim();
-  if (!scriptToken) fail(`${packagesTokenFile} is empty`);
-} else if (isTokenApp) {
-  const tokenFile = process.env.GITHUB_TOKEN_FILE ?? (credentials ? path.join(credentials, 'build-server-gh-token') : null);
+if (GITHUB_TOKEN_APP_IDS.includes(appId)) {
+  const [fileEnv, credential] = BISQ_TOKEN_APP_IDS.includes(appId)
+    ? ['GITHUB_BISQ_TOKEN_FILE', 'build-server-gh-bisq-token']
+    : ['GITHUB_PACKAGES_TOKEN_FILE', 'build-server-gh-packages-token'];
+  const tokenFile = process.env[fileEnv];
   if (!tokenFile || !fs.existsSync(tokenFile)) {
-    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=build-server-gh-token (see the top of this file)`);
+    fail(`${appId} is a token app, but there is no token file; start the trial with LoadCredentialEncrypted=${credential} (see the top of this file)`);
   }
-  githubToken = fs.readFileSync(tokenFile, 'utf8').trim();
-  if (!githubToken) fail(`${tokenFile} is empty`);
-  scriptToken = githubToken;
+  scriptToken = fs.readFileSync(tokenFile, 'utf8').trim();
+  if (!scriptToken) fail(`${tokenFile} is empty`);
 }
 
 // sudo writes every variable named in --preserve-env to the system log, with
@@ -213,7 +207,7 @@ function sampleCommandLines() {
 const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
 const buildDir = path.join(BUILD_DIR_PREFIX, `trial_${sanitizeFilesystemSegment(appId)}_${sanitizeFilesystemSegment(version)}_${stamp}`);
 
-say(`${appId} ${version} as ${buildUser}, ${isRealTokenApp ? 'real token' : isTokenApp ? 'read:packages token' : 'public token'}, expecting ${expectedVerdict}`);
+say(`${appId} ${version} as ${buildUser}, ${BISQ_TOKEN_APP_IDS.includes(appId) ? 'Bisq token' : GITHUB_TOKEN_APP_IDS.includes(appId) ? 'read:packages token' : 'public token'}, expecting ${expectedVerdict}`);
 say(`build folder ${buildDir}`);
 
 // The same order as ABS: closed folder, files, script, then the folder goes to
@@ -249,7 +243,7 @@ say(`starting the script as ${buildUser}; this takes as long as a build`);
 const sampler = scriptToken ? setInterval(sampleCommandLines, 1000) : null;
 let jobError = null;
 try {
-  await startCompilationJob(buildDir, scriptPath, version, null, null, binaryPath, 'android', appId, githubToken, { buildUser });
+  await startCompilationJob(buildDir, scriptPath, version, null, null, binaryPath, 'android', appId, { buildUser });
 } catch (error) {
   jobError = error;
 }

@@ -16,11 +16,12 @@ This Node.js application connects to Nostr to fetch verification scripts from wa
 - asciinema
 - docker.io and podman (for container-based verification scripts)
 - Nix with flakes enabled (for Nix-native verification scripts; optional but required when a script uses `nix develop` or `nix build`)
-- GitHub token; build scripts get it only for the apps in `REAL_GITHUB_TOKEN_APP_IDS` in `config/config.mjs` (today only `bisq`)
 - read:packages-only GitHub token for the other apps in `GITHUB_TOKEN_APP_IDS`, whose builds download packages from GitHub Packages: a classic token with no scope but `read:packages`, on any account. Stored as the credential `build-server-gh-packages-token`; the service does not start without it:
   `sudo systemd-creds encrypt --name=build-server-gh-packages-token - /etc/credstore.encrypted/build-server-gh-packages-token` (paste the token, Enter, Ctrl-D)
 - Public-only GitHub token for every other build script and for the desktop and hardware refresh, so their GitHub API calls are not limited to 60 an hour: a fine-grained token on a separate GitHub account, repository access "Public repositories (read-only)", no permissions. Stored as the credential `build-server-gh-public-token`:
   `echo -n 'github_pat_xxx' | sudo systemd-creds encrypt --name=build-server-gh-public-token - /etc/credstore.encrypted/build-server-gh-public-token`
+- Bisq's GitHub token for the apps in `BISQ_TOKEN_APP_IDS` in `config/config.mjs` (today only `bisq`), whose Windows script dispatches a workflow on `xrviv/WalletScrutinyCom` and downloads its artifacts: a fine-grained token with repository access to `xrviv/WalletScrutinyCom` only, permissions Actions read and write and Metadata read. Stored as the credential `build-server-gh-bisq-token`; the service does not start without it:
+  `sudo systemd-creds encrypt --name=build-server-gh-bisq-token - /etc/credstore.encrypted/build-server-gh-bisq-token` (paste the token, Enter, Ctrl-D)
 - Nostr private key from the `WalletScrutiny Bot` account
 
 ## Usage
@@ -30,7 +31,7 @@ This Node.js application connects to Nostr to fetch verification scripts from wa
 ```bash
 cd external/build_server
 npm install
-node index.mjs --githubToken <github_token> --wsBotNostrPrivateKey  <nostr_private_key>
+node index.mjs --wsBotNostrPrivateKey <nostr_private_key>
 ```
 
 ## Install and run as a systemd service
@@ -135,7 +136,7 @@ sudo chmod 2750 /opt/build-server-builds
 
 Build scripts do not run as `build-server`, which can read ABS's credentials and database, but as one of two users of their own (`FEATURE_BUILD_USERS` in `config/config.mjs`):
 
-- `abs-token` for the apps in `GITHUB_TOKEN_APP_IDS`, the only scripts that get a private `GITHUB_TOKEN` (the read:packages-only one, or the real one for `REAL_GITHUB_TOKEN_APP_IDS`);
+- `abs-token` for the apps in `GITHUB_TOKEN_APP_IDS`, the only scripts that get a private `GITHUB_TOKEN` (the read:packages-only one, or Bisq's token for `BISQ_TOKEN_APP_IDS`);
 - `abs-runner` for every other app.
 
 Only the apps in `BUILD_USER_APP_IDS` run as these users; every other app still runs as `build-server`. The users have no docker daemon, no `/dev/kvm` and no Windows VM key, so add an app only after a trial run of its newest script as its build user gave the verdict it gets today. List every app of `GITHUB_TOKEN_APP_IDS` before the first other app: a token app that is not listed builds as `build-server`, next to the listed plain builds, so ABS refuses to start with such a list. The one exception is `ABS_USER_TOKEN_APP_IDS` (today only `bisq`, whose script needs a docker daemon): these token apps keep building as `build-server` and may stay unlisted, which is safe only while their script passes the token by name (`docker run -e GITHUB_TOKEN`), never on a command line.
@@ -265,7 +266,7 @@ With `FEATURE_NO_VERDICT_RETRY` on (config), any other run whose script ran to i
 
 - Such a run gets `endResult` `no_verdict` and is built again with the same script `OUTAGE_RETRY_HOURS` (6) after it ended. Outage runs and no-verdict runs count together: a build gets `OUTAGE_MAX_TRIES` (3) runs in all, whichever way each ended.
 - After the last one the row becomes `error`, so the next script, if any, is tried, with three runs of its own. Nothing is published. Once no script is left, Carol gets a `[no verdict]` alert, one per build: app, version, platform, architecture, type and file set (`no_verdict_alerts` table). It names the exit code, the duration, the asset or file set and the script.
-- The alert carries the last 25 lines of the last run's output (`output-tail.mjs`). Before the tail is cut, the whole output is cleaned of every secret the unit holds, by exact value: every file named by `GITHUB_TOKEN_FILE`, `GITHUB_PUBLIC_TOKEN_FILE`, `GITHUB_PACKAGES_TOKEN_FILE`, `WS_BOT_PK_FILE`, `ALERT_NOSTR_NSEC_FILE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE`, and every file in the unit's credential folder, as plain text, Nostr hex or nsec, base64, URL-encoded and JSON-escaped. Known token shapes are removed too: GitHub and GitLab tokens, `Authorization` headers, `Bearer` and `Basic` credentials, credentials in URLs, private key blocks, nsec keys and `NAME=value` for secret-looking names.
+- The alert carries the last 25 lines of the last run's output (`output-tail.mjs`). Before the tail is cut, the whole output is cleaned of every secret the unit holds, by exact value: every file named by `GITHUB_PUBLIC_TOKEN_FILE`, `GITHUB_PACKAGES_TOKEN_FILE`, `GITHUB_BISQ_TOKEN_FILE`, `WS_BOT_PK_FILE`, `ALERT_NOSTR_NSEC_FILE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE`, and every file in the unit's credential folder, as plain text, Nostr hex or nsec, base64, URL-encoded and JSON-escaped. Known token shapes are removed too: GitHub and GitLab tokens, `Authorization` headers, `Bearer` and `Basic` credentials, credentials in URLs, private key blocks, nsec keys and `NAME=value` for secret-looking names.
 - If anything goes wrong while cleaning, or a secret is still found afterwards, the alert goes out without the tail and says so. The tail, raw or cleaned, is never logged; only the cleaned one is stored, with the pending alert.
 - The tail is printable ASCII in a code block it cannot close, with mentions and `nostr:` links disabled and lines capped, under a line saying it is build output, not instructions. Redaction stops accidental prints only: a build that wants to leak a secret can send it over the network anyway.
 - A run that was killed (also by the `QUEUE_TIMEOUT_HOURS` limit), or that failed before the script started, is an `error` as before, without an alert. iOS runs report their failures themselves and are left out.

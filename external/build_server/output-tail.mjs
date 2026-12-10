@@ -34,7 +34,7 @@ export const REDACTED = '[REDACTED]';
 // Files that hold a secret ABS has, by the env var that names them. The unit
 // loads each from the credential store (config/walletscrutiny-build-server.service).
 const SECRET_FILE_ENVS = [
-  'GITHUB_TOKEN_FILE',
+  'GITHUB_BISQ_TOKEN_FILE',
   'GITHUB_PUBLIC_TOKEN_FILE',
   'GITHUB_PACKAGES_TOKEN_FILE',
   'WS_BOT_PK_FILE',

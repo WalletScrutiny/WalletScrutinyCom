@@ -39,7 +39,7 @@ test('builds without a verdict are tried three times, then alerted with a redact
       BUILD_SERVER_TEST: '1',
       BUILD_SERVER_DB_PATH: ':memory:',
       CREDENTIALS_DIRECTORY: credDir,
-      GITHUB_TOKEN_FILE: cred('build-server-gh-token', GITHUB_TOKEN),
+      GITHUB_BISQ_TOKEN_FILE: cred('build-server-gh-bisq-token', GITHUB_TOKEN),
       GITHUB_PUBLIC_TOKEN_FILE: cred('build-server-gh-public-token', PUBLIC_TOKEN),
       WS_BOT_PK_FILE: cred('build-server-ws-bot-pk', WS_BOT_HEX),
       IPATOOL_PASSPHRASE_FILE: cred('build-server-ipatool-passphrase', PASSPHRASE),

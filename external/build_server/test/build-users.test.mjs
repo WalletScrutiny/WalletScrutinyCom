@@ -107,7 +107,7 @@ describe('startCompilationJob as a build user', () => {
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none} cwd=$(pwd)"\nprintf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml\n', { mode: 0o755 });
 
-      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'world.bitkey.app', 'ghp_real', { buildUser: 'abs-runner', castDir });
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'world.bitkey.app', { buildUser: 'abs-runner', castDir });
 
       assert.equal(path.dirname(result.castFileName), path.join(castDir, path.basename(buildDir)));
       assert.equal(fs.statSync(path.dirname(result.castFileName)).mode & 0o777, 0o700);
@@ -115,8 +115,8 @@ describe('startCompilationJob as a build user', () => {
       assert.equal(readComparisonResults(buildDir).verdict, 'reproducible');
       const cast = fs.readFileSync(result.castFileName, 'utf8');
       assert.match(cast, new RegExp(`cwd=${buildDir}`));
-      // Not a token app: the real token never reaches it.
-      assert.doesNotMatch(cast, /ghp_real/);
+      // Not a token app: no private token reaches it.
+      assert.doesNotMatch(cast, /ghp_packages|github_pat_bisq/);
       const sudoArgs = fs.readFileSync(path.join(binDir, 'sudo-args'), 'utf8').split('\n');
       assert.deepEqual(sudoArgs.slice(0, 4), ['-n', '-H', '-u', 'abs-runner']);
     } finally {
@@ -124,39 +124,64 @@ describe('startCompilationJob as a build user', () => {
     }
   });
 
-  test('a token app gets the read:packages token passed through sudo, never the real one', async () => {
+  test('a token app gets the read:packages token passed through sudo, never Bisq\'s', async () => {
     const { restore } = installFakes();
     const previous = process.env.GITHUB_PACKAGES_TOKEN_FILE;
-    const tokenFile = path.join(makeTempDir('packages-token'), 'build-server-gh-packages-token');
+    const previousBisq = process.env.GITHUB_BISQ_TOKEN_FILE;
+    const tokenDir = makeTempDir('packages-token');
+    const tokenFile = path.join(tokenDir, 'build-server-gh-packages-token');
     fs.writeFileSync(tokenFile, 'ghp_packages\n');
     process.env.GITHUB_PACKAGES_TOKEN_FILE = tokenFile;
+    process.env.GITHUB_BISQ_TOKEN_FILE = path.join(tokenDir, 'build-server-gh-bisq-token');
+    fs.writeFileSync(process.env.GITHUB_BISQ_TOKEN_FILE, 'github_pat_bisq\n');
     try {
       const buildDir = makeTempDir('job-token');
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none}"\n', { mode: 0o755 });
-      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'to.bitkit', 'ghp_real', { buildUser: 'abs-token', castDir: makeTempDir('casts-token') });
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'to.bitkit', { buildUser: 'abs-token', castDir: makeTempDir('casts-token') });
       const cast = fs.readFileSync(result.castFileName, 'utf8');
       assert.match(cast, /token=ghp_packages/);
-      assert.doesNotMatch(cast, /ghp_real/);
+      assert.doesNotMatch(cast, /github_pat_bisq/);
     } finally {
       if (previous === undefined) {
         delete process.env.GITHUB_PACKAGES_TOKEN_FILE;
       } else {
         process.env.GITHUB_PACKAGES_TOKEN_FILE = previous;
       }
+      if (previousBisq === undefined) {
+        delete process.env.GITHUB_BISQ_TOKEN_FILE;
+      } else {
+        process.env.GITHUB_BISQ_TOKEN_FILE = previousBisq;
+      }
       restore();
     }
   });
 
-  test('a real-token app gets the real token passed through sudo', async () => {
+  test('Bisq gets its own token passed through sudo, never the packages one', async () => {
     const { restore } = installFakes();
+    const previous = process.env.GITHUB_BISQ_TOKEN_FILE;
+    const previousPackages = process.env.GITHUB_PACKAGES_TOKEN_FILE;
+    const tokenDir = makeTempDir('bisq-token');
+    process.env.GITHUB_BISQ_TOKEN_FILE = path.join(tokenDir, 'build-server-gh-bisq-token');
+    fs.writeFileSync(process.env.GITHUB_BISQ_TOKEN_FILE, 'github_pat_bisq\n');
+    process.env.GITHUB_PACKAGES_TOKEN_FILE = path.join(tokenDir, 'build-server-gh-packages-token');
+    fs.writeFileSync(process.env.GITHUB_PACKAGES_TOKEN_FILE, 'ghp_packages\n');
     try {
-      const buildDir = makeTempDir('job-real-token');
+      const buildDir = makeTempDir('job-bisq-token');
       const script = path.join(buildDir, 'test_build.sh');
       fs.writeFileSync(script, '#!/bin/sh\necho "token=${GITHUB_TOKEN:-none}"\n', { mode: 0o755 });
-      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'bisq', 'ghp_real', { buildUser: 'abs-token', castDir: makeTempDir('casts-real-token') });
-      assert.match(fs.readFileSync(result.castFileName, 'utf8'), /token=ghp_real/);
+      const result = await startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'bisq', { buildUser: 'abs-token', castDir: makeTempDir('casts-bisq-token') });
+      const cast = fs.readFileSync(result.castFileName, 'utf8');
+      assert.match(cast, /token=github_pat_bisq/);
+      assert.doesNotMatch(cast, /ghp_packages/);
     } finally {
+      for (const [name, value] of [['GITHUB_BISQ_TOKEN_FILE', previous], ['GITHUB_PACKAGES_TOKEN_FILE', previousPackages]]) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
       restore();
     }
   });

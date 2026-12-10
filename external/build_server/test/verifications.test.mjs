@@ -306,7 +306,6 @@ describe('addJobToQueue forceRebuild', () => {
         content: Buffer.from('#!/bin/bash\nexit 0').toString('base64'),
       },
       outputFileName: 'build.sh',
-      githubToken: 'token',
       ...overrides,
     };
   }
@@ -889,7 +888,6 @@ describe('addJobToQueue after an outage', () => {
       assetKey: ASSET,
       jobType: 'asset',
       buildShFileEvent: { id: 'script-1', content: Buffer.from('#!/bin/bash\nexit 0').toString('base64') },
-      githubToken: 'token',
       ...overrides,
     };
   }
@@ -954,7 +952,6 @@ describe('addJobToQueue asset key', () => {
         id: 'script-1',
         content: Buffer.from('#!/bin/bash\nexit 0').toString('base64'),
       },
-      githubToken: 'token',
       ...overrides,
     };
   }
