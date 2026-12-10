@@ -36,7 +36,8 @@ RELAY_SINCE=1775900133
 
 # where things are on the server (external/configs/strfry, external/configs/blossom-server)
 BLOSSOM_DATA="${WS_BLOSSOM_DATA:-/root/blossom-server/data}"
-STRFRY="${WS_STRFRY:-/usr/local/bin/strfry --config /etc/strfry/strfry.conf}"
+STRFRY_BIN="${WS_STRFRY_BIN:-/usr/local/bin/strfry}"
+STRFRY_CONF="${WS_STRFRY_CONF:-/etc/strfry/strfry.conf}"
 STRFRY_USER="${WS_STRFRY_USER:-strfry}"
 
 all_blobs=0; no_blobs=0; verify_only=0
@@ -108,9 +109,9 @@ status=0
 
 # The server side of the Blossom steps: python3 reads this from stdin.
 cat > "$tmp/remote.py" <<'PY'
-import hashlib, os, re, shutil, sqlite3, sys, tempfile
+import hashlib, os, pwd, re, shutil, sqlite3, subprocess, sys, tempfile
 
-cmd, data = sys.argv[1], sys.argv[2]
+cmd, data, strfry, strfry_conf, strfry_user = sys.argv[1:6]
 db = os.path.join(data, "sqlite.db")
 blobs = os.path.join(data, "blobs")
 
@@ -128,7 +129,36 @@ if cmd == "check":
         die("cannot read " + blobs)
     if not shutil.which("rsync"):
         die("rsync is not installed (apt install rsync)")
+    if not os.access(strfry, os.X_OK):
+        die("no strfry at " + strfry)
+    if not os.access(strfry_conf, os.R_OK):
+        die("cannot read " + strfry_conf)
     print("ok")
+
+elif cmd == "export":
+    # Every strfry command first raises its open-files limit to relay.nofiles of
+    # the config (1000000) and gives up if it may not; a login may not (limits.conf:
+    # 20000), only the service may. The export needs no such limit, so it runs from
+    # a copy of the config with nofiles = 0 ("do not set"). strfry reads its
+    # database as the user the relay runs as; root steps down to it.
+    with open(strfry_conf) as handle:
+        config = re.sub(r"(?m)^(\s*nofiles\s*=).*$", r"\1 0", handle.read())
+    fd, copy = tempfile.mkstemp(prefix="strfry-export-", suffix=".conf")
+    try:
+        os.write(fd, config.encode())
+        os.close(fd)
+        os.chmod(copy, 0o644)
+        argv = [strfry, "--config", copy, "export"]
+        if os.geteuid() == 0:
+            try:
+                pwd.getpwnam(strfry_user)
+                argv = ["runuser", "-u", strfry_user, "--"] + argv
+            except KeyError:
+                pass
+        status = subprocess.call(argv)
+    finally:
+        os.remove(copy)
+    sys.exit(status)
 
 elif cmd == "snapshot":
     # sqlite's backup API: a consistent copy while the server keeps writing
@@ -177,7 +207,7 @@ else:
     die("unknown step " + cmd)
 PY
 
-remote_py() { "${ssh_cmd[@]}" "$remote" "python3 - $1 '$BLOSSOM_DATA'" < "$tmp/remote.py"; }
+remote_py() { "${ssh_cmd[@]}" "$remote" "python3 - $1 '$BLOSSOM_DATA' '$STRFRY_BIN' '$STRFRY_CONF' '$STRFRY_USER'" < "$tmp/remote.py"; }
 
 echo "[1/4] Checking $remote ..."
 remote_py check > "$tmp/check" || fail "cannot use $remote (ssh access, python3, paths: see above)"
@@ -186,9 +216,7 @@ remote_py check > "$tmp/check" || fail "cannot use $remote (ssh access, python3,
 # --- the relay: every event, as strfry writes them (one JSON object per line) ---
 echo "[2/4] Relay: exporting the events ..."
 events="$dest/relay/events-$stamp.jsonl.zst"
-# strfry reads its database as the user the relay runs as; root steps down to it
-export_cmd="if [ \"\$(id -u)\" = 0 ] && id '$STRFRY_USER' >/dev/null 2>&1; then exec runuser -u '$STRFRY_USER' -- $STRFRY export; else exec $STRFRY export; fi"
-if ! "${ssh_cmd[@]}" "$remote" "$export_cmd" 2> "$tmp/export.err" | zstd -q -T0 -o "$tmp/events.zst"; then
+if ! remote_py export 2> "$tmp/export.err" | zstd -q -T0 -o "$tmp/events.zst"; then
   cat "$tmp/export.err" >&2
   fail "the export of the relay's events failed; nothing of this run was stored"
 fi

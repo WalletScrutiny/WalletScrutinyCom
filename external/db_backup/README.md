@@ -333,9 +333,11 @@ events of the snapshot before it.
 Restoring, from the local directory on your machine:
 
 ```bash
-# relay: into an empty database, as the user the relay runs as
-zstd -dc relay/events-<UTC time>.jsonl.zst \
-  | ssh root@files.nostr.info 'runuser -u strfry -- strfry --config /etc/strfry/strfry.conf import'
+# relay: into an empty database, as the user the relay runs as, from a copy of the
+# config with nofiles = 0 (see below)
+zstd -dc relay/events-<UTC time>.jsonl.zst | ssh root@files.nostr.info '
+  sed "s/nofiles = .*/nofiles = 0/" /etc/strfry/strfry.conf > /tmp/strfry-import.conf &&
+  runuser -u strfry -- /usr/local/bin/strfry --config /tmp/strfry-import.conf import; rm -f /tmp/strfry-import.conf'
 
 # Blossom: with blossom_server.service stopped, then start it
 zstd -dc blossom/sqlite-<UTC time>.db.zst | ssh root@files.nostr.info 'cat > /root/blossom-server/data/sqlite.db'
@@ -344,6 +346,12 @@ rsync -rt --exclude /.partial blossom/blobs/ root@files.nostr.info:/root/blossom
 
 The index still lists the orphans that were not copied; the server answers 404
 for them.
+
+Why the copy of the config: every `strfry` command first raises its open-files
+limit to `relay.nofiles` of `strfry.conf` (1000000) and stops with `Unable to set
+NOFILES limit` if it may not. The service may (`LimitNOFILE` in `strfry.service`);
+a login as `strfry` may not (`limits.conf`: 20000). `nofiles = 0` means "do not
+set". `pull-nostr-host.sh` exports the same way.
 
 ## Notes
 
