@@ -27,7 +27,7 @@ fi
 # what did arrive is still checked
 count=0
 while IFS= read -r f; do
-  [[ "$f" == *.db.zst ]] || continue
+  [[ "$f" == *.zst ]] || continue
   count=$((count + 1))
   if zstd -tq "$dest/$f"; then echo "ok   $f"; else echo "BAD  $f" >&2; bad=1; fi
 done < "$new"
