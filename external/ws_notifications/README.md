@@ -13,17 +13,18 @@ Draft verifications (kind 30801) are not notified.
 
 ## Requirements
 
-- Node.js >= 18.6.0
+- Node.js >= 22 (for the built-in `WebSocket`)
 - Nostr private key for the WalletScrutiny Bot account (same credential as the build server: `build-server-ws-bot-pk`)
 - Linux server with systemd
 
-This service is self-contained: deploy only the contents of this directory to `/opt/ws-notifications`. It does not depend on other paths in the WalletScrutiny repository at runtime.
+Besides this directory, the service uses one file from the repository at runtime: `src/nostr-client.mjs` (imported as `../../src/nostr-client.mjs`). The deploy keeps that layout in its own tree, independent of the build server's.
 
 ## Development
 
 ```bash
 cd external/ws_notifications
 npm install
+npm ci --prefix ../..   # src/nostr-client.mjs resolves its packages from the repository root
 node index.mjs --wsBotNostrPrivateKey <nsec>
 node index.mjs --dry-run
 ```
@@ -45,71 +46,42 @@ Optional flags and environment variables:
 
 ## Install on the server
 
-Production install path: **`/opt/ws-notifications`**
+Production install path: **`/opt/ws-notifications`**, on the build server host. The service runs as the existing **`build-server`** user and reuses the build server's encrypted Nostr bot credential (`/etc/credstore.encrypted/build-server-ws-bot-pk`).
 
-The service runs as the existing **`build-server`** user and reuses the same encrypted Nostr bot credential as the build server (`/etc/credstore.encrypted/build-server-ws-bot-pk`). If the build server is already installed, you can skip user and credential setup.
+### 1. Prerequisites (once)
 
-### 1. Prerequisites
+- Node.js >= 22 on the server (`node --version`)
+- `build-server` system user and the bot credential: both exist once the build server is installed. Otherwise follow the build server README for both.
 
-- Node.js >= 18.6.0 (`node --version`)
-- `build-server` system user (create only if it does not exist yet):
+### 2. Deploy (first install and every upgrade)
 
-```bash
-sudo adduser --system --group --home /opt/build-server build-server
-```
-
-- Encrypted credential for the WalletScrutiny Bot Nostr private key (same as build server). If not set up yet, follow the build server README credential steps, then continue.
-
-### 2. Deploy application files
-
-From your checkout (or a release tarball), copy **only this directory** to the server:
+From your checkout:
 
 ```bash
-sudo mkdir -p /opt/ws-notifications
-sudo rsync -a --delete \
-  external/ws_notifications/ \
-  /opt/ws-notifications/
+npm run deploy:ws-notifications            # RUN_NOW=1 starts a run right after the deploy
 ```
 
-Or from the server, if the repo is already on the machine:
+`scripts/deploy-ws-notifications.sh` builds this tree locally, runs the tests in it, and copies it to the server:
 
-```bash
-sudo mkdir -p /opt/ws-notifications
-sudo rsync -a --delete \
-  /path/to/walletScrutinyCom/external/ws_notifications/ \
-  /opt/ws-notifications/
+```
+/opt/ws-notifications/
+  package.json, package-lock.json, node_modules/   (from external/ws_notifications)
+  src/nostr-client.mjs
+  external/ws_notifications/                       (WorkingDirectory of the unit)
 ```
 
-Install production dependencies:
+On the server it then runs `npm ci` as `build-server`, checks that `better-sqlite3` opens a database, and installs and enables the units. It refuses to deploy while a run is in progress.
 
-```bash
-cd /opt/ws-notifications
-sudo -u build-server npm install --omit=dev
-```
+`node_modules` is always installed on the server: `better-sqlite3` is a native module and only loads under the Node.js version it was built for. **After a Node.js upgrade on the server, deploy again**; until then every run fails with `NODE_MODULE_VERSION`.
 
-Set ownership:
-
-```bash
-sudo chown -R build-server:build-server /opt/ws-notifications
-```
-
-### 3. Install systemd units
-
-```bash
-sudo cp /opt/ws-notifications/config/walletscrutiny-ws-notifications.service /etc/systemd/system/
-sudo cp /opt/ws-notifications/config/walletscrutiny-ws-notifications.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now walletscrutiny-ws-notifications.timer
-```
-
-systemd creates automatically (via `StateDirectory` / `LogsDirectory`):
+systemd creates automatically (via `StateDirectory` / `LogsDirectory`), and the deploy leaves alone:
 
 | Path | Purpose |
 |------|---------|
 | `/var/lib/walletscrutiny-ws-notifications/notifications.db` | SQLite database |
 | `/var/log/ws-notifications/` | Rotating log files |
 
-### 4. Verify
+### 3. Verify
 
 Check that the timer is scheduled:
 
@@ -128,21 +100,12 @@ journalctl -u walletscrutiny-ws-notifications.service -n 50
 Dry-run on the server (no publish, no DB writes; key optional):
 
 ```bash
-sudo -u build-server node /opt/ws-notifications/index.mjs --dry-run
+cd /opt/ws-notifications/external/ws_notifications
+sudo -u build-server WS_NOTIFICATIONS_DB_PATH=/var/lib/walletscrutiny-ws-notifications/notifications.db \
+  WS_NOTIFICATIONS_LOG_DIR=/var/log/ws-notifications node index.mjs --dry-run
 ```
 
-### 5. Upgrade
-
-```bash
-sudo rsync -a --delete /path/to/walletScrutinyCom/external/ws_notifications/ /opt/ws-notifications/
-cd /opt/ws-notifications
-sudo -u build-server npm install --omit=dev
-sudo cp config/walletscrutiny-ws-notifications.service /etc/systemd/system/
-sudo cp config/walletscrutiny-ws-notifications.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-```
-
-No need to restart a long-running process: the timer launches a fresh oneshot each hour.
+The timer launches a fresh oneshot each hour, so a deploy needs no restart.
 
 ## Database schema
 
