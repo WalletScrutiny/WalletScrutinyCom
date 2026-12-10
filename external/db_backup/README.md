@@ -1,8 +1,8 @@
 # Database backup
 
 Nightly snapshots of the SQLite databases the WalletScrutiny services keep on the
-build server, copied to another server, and a script to pull them to your own
-machine.
+build server and of the Buzz relay's Postgres database, copied to another server,
+and a script to pull them to your own machine.
 
 | Name | Written by | Database |
 |------|-----------|----------|
@@ -10,9 +10,12 @@ machine.
 | `assets` | source analysis | `/var/lib/walletscrutiny-source-analysis/assets.db` |
 | `notifications` | WS notifications | `/var/lib/walletscrutiny-ws-notifications/notifications.db` |
 | `dep-rebuilder` | dependency rebuilder | `/var/lib/dep-rebuilder/data/dep-rebuilder.db` |
+| `buzz` | Buzz relay (`buzz.walletscrutiny.com`) | the Postgres database in the relay's container |
 
-Not included: the Blossom server (its index and blobs need their own backup) and
-Uptime Kuma. `WS_BACKUP_DATABASES` takes more `name=path` pairs.
+Not included: the Blossom server (its index and blobs need their own backup),
+Uptime Kuma, and everything of the Buzz relay but its database: the uploaded
+files, the git repositories and its `.env` (repository README, "The Buzz relay").
+`WS_BACKUP_DATABASES` takes more `name=path` pairs.
 
 How it works (`backup.sh`, run by `walletscrutiny-db-backup.timer` at 03:30 UTC):
 
@@ -28,6 +31,28 @@ How it works (`backup.sh`, run by `walletscrutiny-db-backup.timer` at 03:30 UTC)
    for a database that pruned nothing in that run, so losing this directory (new
    server) does not empty the remote copy. `WS_BACKUP_PUSH_DELETE=no` makes it keep
    everything.
+
+The Buzz relay's database is not a file but a Postgres server in a Docker
+container, so its snapshot is a dump:
+
+1. The script looks for the running container that uses the Docker volume labelled
+   `com.buzz.volume=postgres` (upstream's Compose files label it so). `WS_BACKUP_BUZZ`
+   in the `env` file names the container instead, or turns this part off with `off`.
+2. `pg_dump` in that container writes a consistent state while the relay keeps
+   running. `zstd` packs it into
+   `/var/lib/walletscrutiny-db-backup/buzz/buzz-<UTC time>.pgdump.zst`.
+3. `pg_restore --list` in the same container must be able to read the dump, or it
+   is not stored and the unit fails.
+4. Retention and the copy are the same as for the other snapshots.
+
+On a machine that has no such volume this part is skipped, until a dump has been
+taken there once: from then on a missing volume makes the unit fail. A volume whose
+container is not running always does. The unit can talk to Docker because
+`build-server` is in the group `docker`.
+
+**The dump holds every message of the relay in clear text, those of private
+channels too.** On the other server it can be read by root there and by whoever
+has a pull key (below). Set `WS_BACKUP_BUZZ=off` if that server must not hold it.
 
 The rebuilder's database belongs to its own user `dep-rebuilder` (build code runs as
 that user, so it does not run as `build-server`). The backup reads it as `build-server`
@@ -125,8 +150,8 @@ write is still consistent (the last committed state).
 
 ## Pulling to your machine
 
-`pull.sh` copies the snapshots from the web host to a local directory and
-checks every new file with `zstd -t`. It never deletes locally, so your copy keeps
+`pull.sh` copies the snapshots from the web host to a local directory, the Buzz
+relay's dumps included, and checks every new file with `zstd -t`. It never deletes locally, so your copy keeps
 history beyond the server's retention. It exits with status 1 if the copy or a
 check failed. Needs `rsync` and `zstd`.
 
@@ -154,6 +179,7 @@ of each database back in place. Run it as root on the build server:
 /opt/db-backup/restore.sh --check          # fetch, unpack and check; installs nothing
 /opt/db-backup/restore.sh                  # all databases
 /opt/db-backup/restore.sh assets           # one of them
+/opt/db-backup/restore.sh buzz             # the Buzz relay's database (below)
 /opt/db-backup/restore.sh --from ~/walletscrutiny-db-backups    # from a directory, not the web host
 ```
 
@@ -181,6 +207,40 @@ for that database, mode 660) the owner, start the service. A restored
 `notifications.db` is at most a night old; the bot then repeats at most that
 night's notifications.
 
+### Restoring the Buzz relay's database
+
+`restore.sh buzz` loads the newest dump that Postgres can read into the relay's
+running Postgres container, in one transaction: either everything is restored or
+the database stays empty. It only does so while that database has no tables. Run
+without a name, `restore.sh` skips the relay while its Postgres does not run.
+
+On a new machine, with the relay's deploy folder and its `.env` in place, start
+only Postgres, restore, then start the rest:
+
+```bash
+cd <the relay's deploy folder>
+docker compose up -d --wait postgres
+/opt/db-backup/restore.sh buzz
+./run.sh start
+```
+
+If the relay has already started once, it has created its tables. Empty the
+database first:
+
+```bash
+docker compose stop relay
+docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+/opt/db-backup/restore.sh buzz
+./run.sh start
+```
+
+This brings back the messages, channels, members and settings up to the night of
+the dump. Uploaded files and git repositories are not in the database: messages
+that point to them come back, the files themselves do not.
+
+`restore.sh --check` reads the newest dump with `pg_restore --list` in the running
+container and installs nothing.
+
 On a new server, restore the databases before the services first run (repository
 README, "Rebuilding the build server from scratch"). The backup can be deployed
 at any point: the snapshots on the web host stay until the new server has pruned
@@ -193,4 +253,6 @@ for the first time, 3 weeks later.
   run, not a lost server; this backup does not replace or touch it.
 - The unit runs as `build-server`, the owner of the databases, with
   `ProtectSystem=strict` and write access only to the data directories of the
-  databases and its own state directory.
+  databases and its own state directory. It reaches the Buzz relay's Postgres
+  through Docker (`docker exec`), which `build-server` may use as a member of the
+  group `docker`.
