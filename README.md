@@ -117,19 +117,48 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 | Uptime Kuma's monitors, the Windows image, the Apple login, people's accounts, the GitLab runner | by hand (steps 7 to 11) |
 | Caches, container images, the Nix store, build folders, logs | not needed, they fill again |
 
-Anything else that runs on the machine and is not in this repository is not covered here and needs its own backup.
+**What is not on the build server.** Losing the machine does not touch these, and no step below rebuilds them:
+
+- the website with its nginx, the files the services publish under `/api/` and the nightly database snapshots: the web host, `walletscrutiny.com`;
+- the Blossom server `files.nostr.info`, which holds the build scripts and build recordings the verifications point to (`BLOSSOM_SERVER_URL`), and the Nostr relay `relay.nostr.info`, which holds the verifications themselves (`mainRelayUrl`): both on one other machine;
+- the iOS builds: they run on GitHub's Macs, in `WalletScrutiny/ios-builds`;
+- the code, the issues and the pipelines: GitLab.
+
+**What is on it besides this repository.** The Buzz relay `buzz.walletscrutiny.com`, with the team's channels and the channel ABS posts its alerts to, runs on this machine as a set of Docker containers with its own database and file store. Nothing in this repository installs it or backs it up, and the steps below do not bring it back: it needs its own backup and its own instructions. While it is down, ABS logs its alerts as failed and keeps building.
 
 Every command below runs on your machine, in the repository, unless it says otherwise. Until DNS points to the new machine (step 12), put `BUILD_SERVER_HOST=<address>` in front of each `npm run`.
 
-What you need at hand before you start:
+What you need before you start, and where each thing comes from:
 
-- root on the new machine, `sudo` on the web host (step 4) and access to the DNS records of `walletscrutiny.com` (step 12);
-- the six secrets of step 3;
-- the Apple ID of the iOS verifications, its password and its trusted device, for the code Apple sends (step 7);
-- the Discord channel of the alerts, to create a webhook in it (step 8);
-- issue 984 and its downloads for the Windows image (step 9);
-- the SSH public keys of the people who get an account (step 10);
-- Maintainer rights on `walletscrutiny/walletscrutinyandroid`, to create a runner (step 11).
+| What | Where it comes from | Step |
+| --- | --- | --- |
+| A checkout of this repository on your machine, with Node.js, `ssh`, `rsync` and `tar` | GitLab. Every `npm run` below starts on your machine | all |
+| `root` on the new machine | the hosting provider, when the machine is ordered: your SSH public key for `root` | 1 |
+| The six secrets | see the table in step 3, one line per secret | 3 |
+| `sudo` on the web host | whoever administers `walletscrutiny.com`. That person can also do step 4 for you, from the three lines the provisioning prints | 4 |
+| The Apple ID of the iOS verifications, its password, and its trusted device for the code Apple sends | whoever created that Apple account. The password is typed once, for the login, and stored nowhere | 7 |
+| A Discord webhook URL | made new in the Discord channel of the alerts: channel settings, Integrations, Webhooks. Your Discord account needs "Manage Webhooks" there | 8 |
+| The two Uptime Kuma push URLs | made new by Kuma, one per Push monitor you create | 8 |
+| The recipe and the downloads of the Windows image | issue 984 of this project on GitLab | 9 |
+| The SSH public keys of the people who get an account | each person | 10 |
+| Maintainer rights on `walletscrutiny/walletscrutinyandroid` | an owner of the `walletscrutiny` group on GitLab | 11 |
+| Access to the DNS records of `walletscrutiny.com` | the account at the domain's registrar, whose name servers hold the records (`dig NS walletscrutiny.com` names them) | 12 |
+
+**If the old machine still starts,** take from it, as root, what otherwise has to be made new or found:
+
+```bash
+# a secret as it is stored; repeat with each name of the table in step 3
+systemd-creds decrypt --name=build-server-ws-bot-pk /etc/credstore.encrypted/build-server-ws-bot-pk -
+# people's accounts with their home folders (the keys are in .ssh/authorized_keys there) and their groups
+getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1, $6}'
+getent group docker kvm windows-images ios-testers
+# the Windows image with its VM key, 12 GB
+du -sh /var/lib/walletscrutiny-windows
+```
+
+Copying `/var/lib/walletscrutiny-windows` to the new machine, with owners and modes (`rsync -a`), should save step 9, and copying Uptime Kuma's data (`/var/lib/private/uptime-kuma`) should save the settings of step 8; neither copy has been tried.
+
+No copy of the secrets is kept by anything in this repository. A machine that does not start any more gives none of them back, so put each of them in a password store while it runs.
 
 **1. The machine.** Ubuntu 24.04, your SSH key for `root`, and `User root` for the host in `~/.ssh/config`, as for the deploys. The Windows builds need `/dev/kvm`. The current one has 12 cores, 62 GB of memory and 880 GB of disk.
 
@@ -149,16 +178,18 @@ npm run provision:build-server -- credentials
 
 It asks for each credential a unit of this repository loads and that is not stored yet, and encrypts it for systemd (`/etc/credstore.encrypted`). Leave one empty to skip it and run the command again later; name credentials after `credentials` to replace them. It also asks for the two Uptime Kuma push URLs, which exist only after step 8: leave them empty the first time.
 
-| Credential | What it is | If the original is lost |
-| --- | --- | --- |
-| `build-server-ws-bot-pk` | nsec of the `WalletScrutiny Bot` account, which signs every verification ABS publishes | cannot be replaced: a new key is a new account, and the old public key is written into the site and ABS (`wsBotPublicKey`) |
-| `build-server-gh-packages-token` | classic GitHub token with no scope but `read:packages`, for the apps in `GITHUB_TOKEN_APP_IDS` ([Requirements](external/build_server/README.md#requirements)) | create a new token |
-| `build-server-gh-public-token` | fine-grained GitHub token of a separate account, public repositories read-only, for every other build script, the app refresh and the source analysis | create a new token |
-| `source-analysis-alert-nsec` | nsec of the WalletScrutiny Notification account, which signs the alerts | a new key works, once its account is a member of the Buzz relay and of the alert channel |
-| `build-server-ios-builds-token` | fine-grained GitHub token for `WalletScrutiny/ios-builds`, "Actions: Read and write" ([iOS README](external/build_server/ios/README.md)) | create a new token |
-| `build-server-ipatool-passphrase` | passphrase of ipatool's keychain | choose a new one and use it for the login in step 7 |
+| Credential | What it is | Where to take it from | If it cannot be found |
+| --- | --- | --- | --- |
+| `build-server-ws-bot-pk` | nsec of the `WalletScrutiny Bot` Nostr account, which signs every verification ABS publishes | whoever created the account keeps the nsec. The right one belongs to the public key `168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335` (`wsBotPublicKey` in `src/nostr-constants.mjs`) | it cannot be replaced: a new key is a new account, and the old public key is written into the site and ABS |
+| `build-server-gh-packages-token` | classic GitHub token with no scope but `read:packages`, for the apps in `GITHUB_TOKEN_APP_IDS` ([Requirements](external/build_server/README.md#requirements)) | GitHub, any account: Settings, Developer settings, Personal access tokens, Tokens (classic), Generate new token; tick `read:packages` and nothing else | make a new one the same way |
+| `build-server-gh-public-token` | fine-grained GitHub token for every other build script, the app refresh and the source analysis | GitHub, an account used for nothing else: Settings, Developer settings, Personal access tokens, Fine-grained tokens; Repository access "Public repositories (read-only)", no permission added | make a new one the same way |
+| `source-analysis-alert-nsec` | nsec of the WalletScrutiny Notification account (Buzz shows it as `WalletScrutiny Alerts`). It posts ABS's alerts to the Reproducible-Builds channel of the Buzz relay and sends the source analysis alerts as private Nostr messages | whoever created the account keeps the nsec | a new key works: make a new Nostr key and have an admin of the Buzz relay add its account to the relay and to the Reproducible-Builds channel (`REGRESSION_ALERT_CHANNEL_ID` in ABS's `config/config.mjs`). ABS publishes the account's name by itself at start |
+| `build-server-ios-builds-token` | fine-grained GitHub token that starts the iOS builds ([iOS README](external/build_server/ios/README.md)) | GitHub, an account with access to `WalletScrutiny/ios-builds`: Fine-grained tokens; Resource owner `WalletScrutiny`, "Only select repositories" with `ios-builds`, Repository permission "Actions: Read and write" and nothing else. If the organization asks for it, one of its owners approves the token | make a new one the same way |
+| `build-server-ipatool-passphrase` | passphrase that encrypts ipatool's stored Apple session | your choice: any long random text, for example from `openssl rand -base64 24` | choose a new one and use it for the login in step 7 |
 
-**4. Web host.** The provisioning made new keys, so the web host must accept them. On `walletscrutiny.com`, replace the line in `authorized_keys` of the accounts `source-analysis`, `db-backup` and `dep-rebuilder` with the three lines the provisioning printed (run step 2 again to see them). Then, on the build server, check that all three answer with a line ending in ` .`:
+A GitHub token ends on the date chosen when it was made. After that date the builds that need it fail until a new token is stored with `npm run provision:build-server -- credentials <name>`, so write the dates down.
+
+**4. Web host.** The provisioning made new keys, so the web host must accept them. On `walletscrutiny.com`, replace the line in `~/.ssh/authorized_keys` of the accounts `source-analysis`, `db-backup` and `dep-rebuilder` with the three lines the provisioning printed (run step 2 again to see them). The provisioning also printed the fingerprint of the web host's key it saved: it must be the one `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` shows on the web host. An account that does not exist there, as on a new web host, is created as its service's README says: [source analysis](external/source_analysis/README.md) ("Setting up from scratch", step 2), [database backup](external/db_backup/README.md) (step 2) and [dependency rebuilder](external/dep_rebuilder/README.md). Then, on the build server, check that all three answer with a line ending in ` .`:
 
 ```bash
 sudo -u build-server rsync --list-only -e 'ssh -i /etc/walletscrutiny-source-analysis/publish_ed25519 -o UserKnownHostsFile=/etc/walletscrutiny-source-analysis/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes' source-analysis@walletscrutiny.com:/
@@ -192,16 +223,16 @@ Each refuses to run, or its service does not start, while a credential it loads 
 sudo -u build-server -H ipatool auth login --email <apple id> --password '<password>' --keychain-passphrase '<passphrase>'
 ```
 
-ABS downloads the store copies again by itself in its next cycle.
+ABS downloads the store copies again by itself in its next cycle. If that Apple account is lost, log in with a new one made for this and nothing else: ABS "buys" each free app on its first download. Whether another account's store copies match the verifications published so far has not been checked ([iOS README](external/build_server/ios/README.md)).
 
-**8. Uptime Kuma and the homepage check.** Kuma starts empty. Open `http://<server>:3001/`, create the login, the two Push monitors and the Discord notification (it needs a webhook URL of the Discord channel) as in the [homepage check README](external/web-monitoring/README.md) ("Service, configuration" and "Discord alerts"). Then store the two push URLs and deploy the check:
+**8. Uptime Kuma and the homepage check.** Kuma starts empty. Open `http://<server>:3001/`, create the login (a new name and password of your choice), the two Push monitors, one for the page text and one for JavaScript errors, and the Discord notification (it needs a webhook URL of the Discord channel) as in the [homepage check README](external/web-monitoring/README.md) ("Service, configuration" and "Discord alerts"). The check pushes every 4 minutes, so give both monitors a heartbeat interval above that, for example 300 seconds. Each monitor's page shows its Push URL. Then store the two push URLs and deploy the check:
 
 ```bash
 npm run provision:build-server -- credentials
 npm run deploy:web-monitoring
 ```
 
-**9. Windows image.** The Windows builds need the golden image and the VM key in `/var/lib/walletscrutiny-windows` (the provisioning creates the folder and the group `windows-images`). Both are built by hand as described in issue 984. Until then no Windows wallet can be built. The image is a 180-day evaluation of Windows Server 2022, so it has to be rebuilt about twice a year in any case; `GOLDEN-INFO.txt` in its folder names the end date.
+**9. Windows image.** The Windows builds need the golden image and the VM key in `/var/lib/walletscrutiny-windows` (the provisioning creates the folder and the group `windows-images`). Both are built by hand as described in issue 984. Until then no Windows wallet can be built. The image is a 180-day evaluation of Windows Server 2022, so it has to be rebuilt about twice a year in any case; `golden-2022/GOLDEN-INFO.txt` in that folder names the end date and the SHA-256 of every download that went into the image.
 
 **10. People.** Accounts and SSH keys of the admins and verifiers (`adduser`, `authorized_keys`), then their groups with `sudo usermod -aG <group> <user>`: `docker` for those who run builds by hand, `kvm` and `windows-images` for whoever maintains the Windows image, `ios-testers` for those who try iOS scripts.
 
@@ -233,7 +264,7 @@ Environment=DOCKER_HOST=unix:///run/user/%U/podman/podman.sock
 WantedBy=default.target
 ```
 
-**12. DNS.** Point `build.walletscrutiny.com` to the new address. The Uptime Kuma links in the homepage check README name the address too.
+**12. DNS.** Change the A record of `build.walletscrutiny.com` to the new address. `buzz.walletscrutiny.com` has the same address today and follows only once the Buzz relay runs on the new machine. The Uptime Kuma links in the homepage check README name the address too.
 
 **13. Check.**
 
