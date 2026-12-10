@@ -181,8 +181,8 @@ for that database, mode 660) the owner, start the service. A restored
 `notifications.db` is at most a night old; the bot then repeats at most that
 night's notifications.
 
-On a new server, restore the databases before the services first run (build
-server README, "Rebuilding the server from scratch"). The backup can be deployed
+On a new server, restore the databases before the services first run (repository
+README, "Rebuilding the build server from scratch"). The backup can be deployed
 at any point: the snapshots on the web host stay until the new server has pruned
 for the first time, 3 weeks later.
 

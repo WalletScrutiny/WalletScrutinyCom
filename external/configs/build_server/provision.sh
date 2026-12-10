@@ -15,8 +15,8 @@
 #                                it, asks for those again:
 #                                provision.sh credentials build-server-gh-public-token
 #
-# What stays manual is listed in external/build_server/README.md,
-# "Rebuilding the server from scratch".
+# What stays manual is listed in the repository README,
+# "Rebuilding the build server from scratch".
 #
 # Environment:
 #   WEB_HOST   the host the results are published to (default: walletscrutiny.com)
@@ -368,7 +368,7 @@ summary() {
   rb_pub="$(cat /etc/walletscrutiny-dep-rebuilder/publish_ed25519.pub)"
   cat <<EOF
 
-==> Done. Left to do by hand (external/build_server/README.md, "Rebuilding the server from scratch"):
+==> Done. Left to do by hand (README.md, "Rebuilding the build server from scratch"):
 
 1. The secrets:   npm run provision:build-server -- credentials
    stored now:    $(ls "$CREDSTORE" 2>/dev/null | tr '\n' ' ')

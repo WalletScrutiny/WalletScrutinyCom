@@ -103,3 +103,105 @@ See more details at https://walletscrutiny.com/verifications/
 The WABS is a service that runs on the build server and is responsible for launching automatic verifications when a new version of a wallet is released.
 
 See more details at `external/build_server/README.md`.
+
+## Rebuilding the build server from scratch
+
+Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine, in order. It covers the six services of this repository: the [Automated Build Server](external/build_server/README.md), the [source analysis](external/source_analysis/README.md), the [dependency rebuilder](external/dep_rebuilder/README.md), the [database backup](external/db_backup/README.md), the [WS notifications](external/ws_notifications/README.md) and the [homepage check](external/web-monitoring/README.md).
+
+| What | Where it comes back from |
+| --- | --- |
+| Code, systemd units | this repository: `npm run deploy:*` |
+| Packages, Nix, users, groups, sudo rules, folders, publish keys | `npm run provision:build-server` |
+| The four SQLite databases | the nightly snapshots on the web host: `restore.sh` (step 5) |
+| Secrets | nowhere. The credentials are encrypted with a key that exists only on the old machine, so keep the originals somewhere safe (step 3) |
+| Uptime Kuma's monitors, the Windows image, the Apple login, people's accounts | by hand (steps 7 to 10) |
+| Caches, container images, the Nix store, build folders, logs | not needed, they fill again |
+
+Anything else that runs on the machine and is not in this repository is not covered here and needs its own backup.
+
+Every command below runs on your machine, in the repository, unless it says otherwise. Until DNS points to the new machine (step 11), put `BUILD_SERVER_HOST=<address>` in front of each `npm run`.
+
+**1. The machine.** Ubuntu 24.04, your SSH key for `root`, and `User root` for the host in `~/.ssh/config`, as for the deploys. The Windows builds need `/dev/kvm`. The current one has 12 cores, 62 GB of memory and 880 GB of disk.
+
+**2. Provision.**
+
+```bash
+npm run provision:build-server
+```
+
+It installs the packages (Node.js 22, docker, podman, asciinema, sqlite3 and the rest), Nix, ipatool and Uptime Kuma, creates the users `build-server`, `abs-runner`, `abs-token` and `dep-rebuilder` with their groups, id ranges and lingering, writes the sudo rules, creates the folders and makes the two keys the results are copied to the web host with. It only adds what is missing and restarts nothing, so it is safe to run again, also on the server in use. It ends with the list of what is left, including the lines for step 4.
+
+**3. Secrets.**
+
+```bash
+npm run provision:build-server -- credentials
+```
+
+It asks for each credential a unit of this repository loads and that is not stored yet, and encrypts it for systemd (`/etc/credstore.encrypted`). Leave one empty to skip it and run the command again later; name credentials after `credentials` to replace them. It also asks for the two Uptime Kuma push URLs, which exist only after step 8: leave them empty the first time.
+
+| Credential | What it is | If the original is lost |
+| --- | --- | --- |
+| `build-server-ws-bot-pk` | nsec of the `WalletScrutiny Bot` account, which signs every verification ABS publishes | cannot be replaced: a new key is a new account, and the old public key is written into the site and ABS (`wsBotPublicKey`) |
+| `build-server-gh-packages-token` | classic GitHub token with no scope but `read:packages`, for the apps in `GITHUB_TOKEN_APP_IDS` ([Requirements](external/build_server/README.md#requirements)) | create a new token |
+| `build-server-gh-public-token` | fine-grained GitHub token of a separate account, public repositories read-only, for every other build script, the app refresh and the source analysis | create a new token |
+| `source-analysis-alert-nsec` | nsec of the WalletScrutiny Notification account, which signs the alerts | a new key works, once its account is a member of the Buzz relay and of the alert channel |
+| `build-server-ios-builds-token` | fine-grained GitHub token for `WalletScrutiny/ios-builds`, "Actions: Read and write" ([iOS README](external/build_server/ios/README.md)) | create a new token |
+| `build-server-ipatool-passphrase` | passphrase of ipatool's keychain | choose a new one and use it for the login in step 7 |
+
+**4. Web host.** The provisioning made new keys, so the web host must accept them. On `walletscrutiny.com`, replace the line in `authorized_keys` of the accounts `source-analysis`, `db-backup` and `dep-rebuilder` with the three lines the provisioning printed (run step 2 again to see them). Then, on the build server, check that all three answer with a line ending in ` .`:
+
+```bash
+sudo -u build-server rsync --list-only -e 'ssh -i /etc/walletscrutiny-source-analysis/publish_ed25519 -o UserKnownHostsFile=/etc/walletscrutiny-source-analysis/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes' source-analysis@walletscrutiny.com:/
+sudo -u build-server rsync --list-only -e 'ssh -i /etc/walletscrutiny-source-analysis/publish_ed25519 -o UserKnownHostsFile=/etc/walletscrutiny-source-analysis/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes' db-backup@walletscrutiny.com:/
+sudo -u dep-rebuilder rsync --list-only -e 'ssh -i /etc/walletscrutiny-dep-rebuilder/publish_ed25519 -o UserKnownHostsFile=/etc/walletscrutiny-dep-rebuilder/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes' dep-rebuilder@walletscrutiny.com:/
+```
+
+**5. Databases.** Before any service starts for the first time:
+
+```bash
+npm run deploy:db-backup
+ssh build.walletscrutiny.com /opt/db-backup/restore.sh
+```
+
+`restore.sh` fetches the newest snapshot of each database from the web host, checks it and puts it in place with the right owner. It never replaces a database that exists. Without this step ABS builds again what it had given up on, the bot repeats the notifications of the day, and the source analysis needs hours to fill its database again. Details: [db_backup](external/db_backup/README.md), "Restoring".
+
+**6. Deploys.**
+
+```bash
+npm run deploy:build-server
+npm run deploy:source-analysis
+npm run deploy:dep-rebuilder
+npm run deploy:ws-notifications
+```
+
+Each refuses to run, or its service does not start, while a credential it loads is missing. The build server loads all six.
+
+**7. Apple login for the iOS verifications.** On the build server, with the passphrase from step 3; it asks for the code Apple sends to the account's trusted device ([store watch README](external/build_server/ios/store-watch/README.md)):
+
+```bash
+sudo -u build-server -H ipatool auth login --email <apple id> --password '<password>' --keychain-passphrase '<passphrase>'
+```
+
+ABS downloads the store copies again by itself in its next cycle.
+
+**8. Uptime Kuma and the homepage check.** Kuma starts empty. Open `http://<server>:3001/`, create the login, the two Push monitors and the Discord notification as in the [homepage check README](external/web-monitoring/README.md) ("Service, configuration" and "Discord alerts"). Then store the two push URLs and deploy the check:
+
+```bash
+npm run provision:build-server -- credentials
+npm run deploy:web-monitoring
+```
+
+**9. Windows image.** The Windows builds need the golden image and the VM key in `/var/lib/walletscrutiny-windows` (the provisioning creates the folder and the group `windows-images`). Both are built by hand as described in issue 984. Until then no Windows wallet can be built.
+
+**10. People.** Accounts and SSH keys of the admins and verifiers (`adduser`, `authorized_keys`), and the group for those who try iOS scripts: `sudo usermod -aG ios-testers <user>`.
+
+**11. DNS.** Point `build.walletscrutiny.com` to the new address. The Uptime Kuma links in the homepage check README name the address too.
+
+**12. Check.**
+
+```bash
+ssh build.walletscrutiny.com 'systemctl --failed; systemctl list-timers "walletscrutiny-*"; systemctl is-active walletscrutiny-build-server walletscrutiny-dep-rebuilder'
+ssh build.walletscrutiny.com 'systemctl start walletscrutiny-db-backup.service && /opt/db-backup/restore.sh --check'
+```
+
+The last line takes a backup on the new machine and checks that it can be restored. `restore.sh --check` installs nothing, so it is also the way to test the backups on the server in use.

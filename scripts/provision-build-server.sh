@@ -13,8 +13,8 @@
 #   npm run provision:build-server -- credentials     # type in the secrets that are missing
 #   npm run provision:build-server -- credentials build-server-gh-public-token   # replace one
 #
-# The whole order for a new machine: external/build_server/README.md,
-# "Rebuilding the server from scratch".
+# The whole order for a new machine: README.md,
+# "Rebuilding the build server from scratch".
 #
 # Environment:
 #   BUILD_SERVER_HOST   default: build.walletscrutiny.com
