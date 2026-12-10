@@ -113,7 +113,7 @@ Everything `build.walletscrutiny.com` runs for WalletScrutiny, on a new machine,
 | Code, systemd units | this repository: `npm run deploy:*` |
 | Packages, Nix, users, groups, sudo rules, folders, publish keys | `npm run provision:build-server` |
 | The four SQLite databases | the nightly snapshots on the web host: `restore.sh` (step 5) |
-| The Buzz relay's database | the same nightly snapshots: `restore.sh buzz` ([The Buzz relay](#the-buzz-relay)); its files, git repositories and settings are not backed up |
+| The Buzz relay's database, without the DMs | the same nightly snapshots: `restore.sh buzz` ([The Buzz relay](#the-buzz-relay)); its files, git repositories and settings are not backed up |
 | Secrets | nowhere. The credentials are encrypted with a key that exists only on the old machine, so keep the originals somewhere safe (step 3) |
 | Uptime Kuma's monitors, the Windows image, the Apple login, people's accounts, the GitLab runner | by hand (steps 7 to 11) |
 | Caches, container images, the Nix store, build folders, logs | not needed, they fill again |
@@ -282,7 +282,7 @@ The last line takes a backup on the new machine and checks that it can be restor
 
 It runs as six Docker containers: the relay, a pairing relay, Postgres, Redis, an object store and Caddy for HTTPS. Upstream describes the installation in [`deploy/compose/README.md`](https://github.com/block/buzz/blob/relay-v0.3.0/deploy/compose/README.md): copy `.env.example` to `.env`, fill it in, then `BUZZ_COMPOSE_TLS=true ./run.sh start`. The pairing relay is not in upstream's Compose files of 0.3.0, so how it is set up here is written down only in the deploy folder.
 
-Its Postgres database, which holds the messages, the channels and the members, is in the nightly backup of this repository: a dump goes to the web host with the SQLite snapshots, and `restore.sh buzz` loads it into the new relay's empty database ([db_backup](external/db_backup/README.md), "Restoring the Buzz relay's database"). That dump holds every message in clear text, those of private channels too, and whoever is root on the web host can read it.
+Its Postgres database, which holds the messages, the channels and the members, is in the nightly backup of this repository: a dump goes to the web host with the SQLite snapshots, and `restore.sh buzz` loads it into the new relay's empty database ([db_backup](external/db_backup/README.md), "The Buzz relay's database" and "Restoring the Buzz relay's database"). The DMs are taken out before the dump is written, so they are not backed up and are gone after a restore. The dump holds every channel message in clear text, those of private channels too, and whoever is root on the web host can read it.
 
 To bring the relay back on a new machine you also need copies of these, kept somewhere else, and nothing in this repository makes them (upstream's own list is `./run.sh backup-hint`):
 
@@ -293,4 +293,4 @@ To bring the relay back on a new machine you also need copies of these, kept som
 
 The Caddy volumes hold only the HTTPS certificate, which Caddy requests again once `buzz.walletscrutiny.com` points to the new machine (step 12).
 
-In order: install the relay from the deploy folder, start only its Postgres, run `/opt/db-backup/restore.sh buzz`, start the rest. With the database alone the messages, channels and members are back up to the night of the dump, and uploaded files and git repositories are missing. This was tried on a test machine with relay 0.3.0 and the same `.env` as before; a restore next to a new `.env`, and restoring the bucket and the git volume, have not been tried.
+In order: install the relay from the deploy folder, start only its Postgres, run `/opt/db-backup/restore.sh buzz`, start the rest. With the database alone the channels, their messages and the members are back up to the night of the dump, DMs start empty, and uploaded files and git repositories are missing. This was tried on a test machine with relay 0.3.0 and the same `.env` as before; a restore next to a new `.env`, and restoring the bucket and the git volume, have not been tried.

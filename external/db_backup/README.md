@@ -10,7 +10,7 @@ and a script to pull them to your own machine.
 | `assets` | source analysis | `/var/lib/walletscrutiny-source-analysis/assets.db` |
 | `notifications` | WS notifications | `/var/lib/walletscrutiny-ws-notifications/notifications.db` |
 | `dep-rebuilder` | dependency rebuilder | `/var/lib/dep-rebuilder/data/dep-rebuilder.db` |
-| `buzz` | Buzz relay (`buzz.walletscrutiny.com`) | the Postgres database in the relay's container |
+| `buzz` | Buzz relay (`buzz.walletscrutiny.com`) | the Postgres database in the relay's container, without the DMs |
 
 Not included: the Blossom server (its index and blobs need their own backup),
 Uptime Kuma, and everything of the Buzz relay but its database: the uploaded
@@ -32,28 +32,6 @@ How it works (`backup.sh`, run by `walletscrutiny-db-backup.timer` at 03:30 UTC)
    server) does not empty the remote copy. `WS_BACKUP_PUSH_DELETE=no` makes it keep
    everything.
 
-The Buzz relay's database is not a file but a Postgres server in a Docker
-container, so its snapshot is a dump:
-
-1. The script looks for the running container that uses the Docker volume labelled
-   `com.buzz.volume=postgres` (upstream's Compose files label it so). `WS_BACKUP_BUZZ`
-   in the `env` file names the container instead, or turns this part off with `off`.
-2. `pg_dump` in that container writes a consistent state while the relay keeps
-   running. `zstd` packs it into
-   `/var/lib/walletscrutiny-db-backup/buzz/buzz-<UTC time>.pgdump.zst`.
-3. `pg_restore --list` in the same container must be able to read the dump, or it
-   is not stored and the unit fails.
-4. Retention and the copy are the same as for the other snapshots.
-
-On a machine that has no such volume this part is skipped, until a dump has been
-taken there once: from then on a missing volume makes the unit fail. A volume whose
-container is not running always does. The unit can talk to Docker because
-`build-server` is in the group `docker`.
-
-**The dump holds every message of the relay in clear text, those of private
-channels too.** On the other server it can be read by root there and by whoever
-has a pull key (below). Set `WS_BACKUP_BUZZ=off` if that server must not hold it.
-
 The rebuilder's database belongs to its own user `dep-rebuilder` (build code runs as
 that user, so it does not run as `build-server`). The backup reads it as `build-server`
 with the supplementary group `dep-rebuilder`, which `deploy:db-backup` adds through a
@@ -66,6 +44,59 @@ permission to read"). The same key and web-host account serve all four databases
 
 One database failing (missing file, failed check) does not stop the others; the
 unit then ends with exit status 1, so `systemctl --failed` and the journal show it.
+
+### The Buzz relay's database
+
+The Buzz relay's database is not a file but a Postgres server in a Docker
+container, so its snapshot is a dump, and the dump holds no DMs:
+
+1. The script looks for the running container that uses the Docker volume labelled
+   `com.buzz.volume=postgres` (upstream's Compose files label it so). `WS_BACKUP_BUZZ`
+   in the `env` file names the container instead, or turns this part off with `off`.
+2. It copies the relay's database into a scratch database, `ws_backup_scratch`, in
+   the same Postgres (`pg_dump` into `pg_restore`). The live database is only read,
+   and the relay keeps running.
+3. `buzz-without-dms.sql` removes the DMs from the copy: the DM conversations, their
+   messages, reactions, edits and deletions, and every row of another table that
+   names one of them. If something of a DM is referenced in a way it cannot follow,
+   it stops, nothing is stored and the unit fails.
+4. `pg_dump` of the copy, packed by `zstd` into
+   `/var/lib/walletscrutiny-db-backup/buzz/buzz-<UTC time>.pgdump.zst`. The copy is
+   dropped, also when the unit is stopped in the middle.
+5. `pg_restore --list` in the same container must be able to read the dump, or it
+   is not stored and the unit fails.
+6. Retention and the copy to the other server are the same as for the other snapshots.
+
+The scratch copy needs room next to the live database. Before it starts, the script
+compares the database's size with the free space of Postgres's data directory and
+refuses, with the numbers in the error, unless twice the database plus 2 GB are free:
+a full disk would stop the relay.
+
+What a dump still says about DMs: the relay's audit log keeps one line per event
+(who wrote an event in which DM conversation and when, never the text); the log is
+a hash chain and is left whole. Encrypted Nostr messages (kind 1059) stay too; the
+relay cannot read them.
+
+The filter was checked with relay 0.3.0. It finds messages by the relay's own
+structure (a message is a row of `events`, a DM is a channel of type `dm`) and
+looks at every table, so a table a later version adds is covered. A later version
+that keeps message text somewhere else would need the filter extended. When the
+relay's database is newer than the checked one, the run logs a `WARNING` line with
+this heading; check the filter against that version and raise
+`BUZZ_FILTER_CHECKED` in `backup.sh`.
+
+`WS_BACKUP_BUZZ_KEEP_DMS=yes` in the `env` file dumps the whole database, DMs
+included, without the scratch copy.
+
+On a machine that has no such volume this part is skipped, until a dump has been
+taken there once: from then on a missing volume makes the unit fail. A volume whose
+container is not running always does. The unit can talk to Docker because
+`build-server` is in the group `docker`.
+
+**The dump holds every channel message of the relay in clear text, those of
+private channels too.** On the other server it can be read by root there and by
+whoever has a pull key (below). Set `WS_BACKUP_BUZZ=off` if that server must not
+hold it.
 
 ## Setting up
 
@@ -234,9 +265,11 @@ docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB"
 ./run.sh start
 ```
 
-This brings back the messages, channels, members and settings up to the night of
-the dump. Uploaded files and git repositories are not in the database: messages
-that point to them come back, the files themselves do not.
+This brings back the channels with their messages, the members and the settings
+up to the night of the dump. DMs are not in the dump: after a restore the relay is
+as if they had never been opened, and people open them again and start empty.
+Uploaded files and git repositories are not in the database: messages that point
+to them come back, the files themselves do not.
 
 `restore.sh --check` reads the newest dump with `pg_restore --list` in the running
 container and installs nothing.
