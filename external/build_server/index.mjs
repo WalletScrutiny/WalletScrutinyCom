@@ -24,7 +24,7 @@ import {
 } from './utils.mjs';
 import { verifyAssetsFromRegistry, processNewReleaseVerification, queue, stopStartingJobs, resultsHandled } from './verifications.mjs';
 import { closeDb, initDb, markStaleQueuedAttemptsAsInterrupted } from './ddbbUtils.mjs';
-import { publishAlertProfile, retryPendingRegressionAlerts } from './regression-alert.mjs';
+import { publishAlertProfile, relayIncompleteWatch, retryPendingRegressionAlerts } from './regression-alert.mjs';
 import { createAssetWatcher, createWakeDebounce } from './asset-watch.mjs';
 import { installClosedConnectionGuard } from './closed-connection-guard.mjs';
 import {
@@ -54,6 +54,7 @@ async function mainProcess(wsBotNostrPrivateKey) {
     await connectToNostr(wsBotNostrPrivateKey);
     const { verifications: allVerificationsRaw, complete } = await getAllVerifications([WS_BOT_NOSTR_PUBKEY_HEX, ...APPROVED_VERIFIERS_PUBKEY_HEX]);
     if (!complete) {
+      await relayIncompleteWatch.note(false);
       // With a part of the verifications, verified releases look unverified: they
       // would be rebuilt and alerted on. The next round asks again.
       appLog.warn('Verifications from the project relay are incomplete: skipping this round (GitLab #1037).');

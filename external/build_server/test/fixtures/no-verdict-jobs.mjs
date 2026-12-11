@@ -4,9 +4,9 @@
 // they can reach, and prints, as JSON, what the database holds after each.
 import fs from 'fs';
 import path from 'path';
-import { addJobToQueue, queue } from '../../verifications.mjs';
-import { initDb } from '../../ddbbUtils.mjs';
-import { BUILD_DIR_PREFIX, CAST_DIR } from '../../config/config.mjs';
+import { addJobToQueue, queue, unpublishedReason } from '../../verifications.mjs';
+import { initDb, update as updateRow } from '../../ddbbUtils.mjs';
+import { BUILD_DIR_PREFIX, CAST_DIR, DEBUG_APP_IDS } from '../../config/config.mjs';
 
 // Nothing may reach a real relay: the alert key is not set up either.
 globalThis.fetch = async () => { throw new Error('no network in this test'); };
@@ -95,6 +95,48 @@ try {
   out.timedOutAgain = await runJob(slow);
   // An iOS job (it runs ABS's own driver) reports its failures itself.
   out.ios = await runJob(job('3.0.0', 'ios', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
+  // Every script of a build ended in error, and no other alert said so (#1044).
+  // The second and last script of 4.0.0 is stopped at the time limit.
+  out.chainedLast = await runJob(job('4.0.0', 'chained-last', 'exec sleep 30', { timeoutMs: 2000 }));
+  // A run ABS could not publish: the publish step marks the row as error and
+  // says why, as createVerificationAfterCompilation does for an ftbfs without
+  // a binary hash.
+  const notPublished = async (...args) => {
+    updateRow(args[9], { endResult: 'error' });
+    return { notPublished: unpublishedReason('ftbfs', 'no hash', null) };
+  };
+  const writesFtbfs = 'printf "verdict: ftbfs\\n" > COMPARISON_RESULTS.yaml';
+  out.unpublished = await runJob(job('6.0.0', 'unpublished', writesFtbfs, { publishResult: notPublished }));
+  // A build on the force-rebuild list runs every round. It is alerted once
+  // while it keeps failing, and again after a published result or with a
+  // script it had not run before.
+  DEBUG_APP_IDS.forceRebuild.push({ appId: APP_ID, version: '7.0.0' });
+  const forced = job('7.0.0', 'forced', writesFtbfs, { publishResult: notPublished });
+  const alertsFor = version => db.prepare('SELECT COUNT(*) AS n FROM failed_build_alerts WHERE version = ?').get(version).n;
+  out.forcedAlerts = [];
+  for (const round of [
+    forced,
+    forced,
+    forced,
+    { ...forced, publishResult: async (...args) => { updateRow(args[9], { endResult: 'ftbfs' }); } },
+    forced,
+    forced,
+    { ...forced, buildShFileEvent: { ...forced.buildShFileEvent, id: 'forced-new' } },
+    { ...forced, buildShFileEvent: { ...forced.buildShFileEvent, id: 'forced-new' } }
+  ]) {
+    await runJob(round);
+    out.forcedAlerts.push(alertsFor('7.0.0'));
+  }
+  out.forced = db.prepare('SELECT endResult FROM verifications WHERE version = ? ORDER BY id').all('7.0.0').map(row => row.endResult);
+  // 1.0.0 run again after its rows were deleted: its no-verdict alert went out
+  // before, so this time the all-scripts alert says it.
+  db.prepare('DELETE FROM verifications WHERE version = ?').run('1.0.0');
+  await runJob(noVerdict);
+  letSixHoursPass();
+  await runJob(noVerdict);
+  letSixHoursPass();
+  out.rerun = await runJob(noVerdict);
+  out.failedBuildAlerts = db.prepare("SELECT version, scripts, reason FROM failed_build_alerts WHERE version <> '7.0.0' ORDER BY version").all();
   out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();
   out.outageAlerts = db.prepare('SELECT version, tries FROM outage_alerts').all();
 } finally {
