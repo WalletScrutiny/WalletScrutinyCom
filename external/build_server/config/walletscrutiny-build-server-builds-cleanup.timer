@@ -1,8 +1,8 @@
 [Unit]
-Description=Daily cleanup of old build directories and Podman and Docker containers and images
+Description=Cleanup, four times a day, of old build directories and Podman and Docker containers and images
 
 [Timer]
-OnCalendar=daily
+OnCalendar=*-*-* 00/6:00:00
 Persistent=true
 
 [Install]
