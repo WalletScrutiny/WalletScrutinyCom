@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Removes immediate child directories of /opt/build-server-builds whose last
-# modification time is strictly older than RETENTION_DAYS (GNU find -mtime +N).
+# modification time is older than RETENTION_DAYS (GNU find -mmin, so exactly
+# that many days, not rounded down to whole days like -mtime).
 # Deletion goes through sudo + build-server-safe-rmdir.sh because build artifacts
 # are often owned by container UIDs, not by build-server.
 #
@@ -12,7 +13,8 @@ set -euo pipefail
 # docker group. Running containers and the images they use are left in place.
 
 BASE_DIR="/opt/build-server-builds"
-RETENTION_DAYS=7
+RETENTION_DAYS=4
+RETENTION_MINUTES=$((RETENTION_DAYS * 24 * 60))
 
 # The root-owned copy (README): the one next to this script is writable by
 # build-server, so sudoers must never point at it.
@@ -32,7 +34,7 @@ if [[ -d "$BASE_DIR" ]]; then
         echo "Error: failed to remove ${dir}" >&2
         failed=1
       fi
-    done < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"${RETENTION_DAYS}" -print0)
+    done < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -type d -mmin +"${RETENTION_MINUTES}" -print0)
   fi
 fi
 
@@ -42,7 +44,7 @@ if [[ -d "$CAST_DIR" ]]; then
       echo "Error: failed to remove ${dir}" >&2
       failed=1
     fi
-  done < <(find "$CAST_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"${RETENTION_DAYS}" -print0)
+  done < <(find "$CAST_DIR" -mindepth 1 -maxdepth 1 -type d -mmin +"${RETENTION_MINUTES}" -print0)
 fi
 
 # Go durations have no day unit.
