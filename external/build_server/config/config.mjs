@@ -200,7 +200,8 @@ export const runsAsBuildUsers = () => FEATURE_BUILD_USERS && !isDebugEnv() && pr
 // gets today. The four token apps below passed their trial run as abs-token
 // with the verdict they get today (Danny, 2026-12-02). Edge, BitPay,
 // BlueWallet, MetaMask and Swiss Bitcoin Pay passed theirs as abs-runner, all
-// not_reproducible as expected (#1049 c, 2026-12-10).
+// not_reproducible as expected (#1049 c, 2026-12-10). Mycelium passed its as
+// abs-runner, reproducible as expected (#1049 c, 2026-12-11).
 export const BUILD_USER_APP_IDS = [
   'to.bitkit',
   'com.tangem.wallet',
@@ -211,6 +212,7 @@ export const BUILD_USER_APP_IDS = [
   'io.bluewallet.bluewallet',
   'io.metamask',
   'ch.swissbitcoinpay.checkout',
+  'com.mycelium.wallet',
 ];
 export const buildUserFor = (appId, buildUserAppIds = BUILD_USER_APP_IDS) => {
   if (!buildUserAppIds.includes(appId)) {
