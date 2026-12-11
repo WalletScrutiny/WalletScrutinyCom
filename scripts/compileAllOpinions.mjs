@@ -15,7 +15,7 @@
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import { verifyEvent } from 'nostr-tools/pure';
 import {
   connectNostr,

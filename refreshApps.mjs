@@ -2,7 +2,7 @@ import appStore from './scripts/helperAppStore.mjs';
 import playStore from './scripts/helperPlayStore.mjs';
 import fs from 'fs';
 import readline from 'readline';
-import yaml from 'js-yaml';
+import * as yaml from './scripts/yamlCompat.mjs';
 const defunctsFile = '_data/defunct.yaml';
 process.env.TZ = 'UTC'; // fix timezone issues
 
@@ -17,7 +17,7 @@ async function refresh (markRemoved, apps) {
   }
   var yamlStr = yaml.dump(data, {
     schema: yaml.FAILSAFE_SCHEMA,
-    noArrayIndent: true
+    seqNoIndent: true
   });
   if (!data[today]) {
     yamlStr += `\n${today}:\n`;

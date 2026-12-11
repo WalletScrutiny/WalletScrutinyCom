@@ -41,7 +41,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import { SimplePool, verifyEvent, nip19 } from 'nostr-tools';
 import { dependencyTriageKind, DELETION_KIND, acceptEvents, acceptDeletions, isDeleted, mergeTriageEvents } from '../src/dependency-triage.mjs';
 import { eventRelayUrls, mainRelayUrl } from '../src/nostr-constants.mjs';

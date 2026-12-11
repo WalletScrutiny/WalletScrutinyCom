@@ -27,7 +27,8 @@ import {
   isBuildScriptFileEvent,
   isShutdownRequested
 } from './utils.mjs';
-import yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../../scripts/yamlV4Compat.mjs';
 import { appLog, verificationsLog } from './logger.mjs';
 import { buildVerificationContent } from '../../src/build-server-report.mjs';
 
@@ -51,6 +52,8 @@ import { buildScriptExecutionEnv } from './script-env.mjs';
 import { JOB_MARK_ENV, SHIM_DIR, findRealDocker, stopBuild } from './stop-build.mjs';
 import { describeVersionOverride, resolveAndroidWalletVersion } from './apk-version.mjs';
 import { getApkSignerForHashes, missedApkSignerLookups, selectCandidatesBySigner, startApkSignerCycle, verificationHashes } from './apk-signer.mjs';
+
+const yaml = v4Compat(jsYaml);
 
 // Verdicts a build script may write to COMPARISON_RESULTS.yaml. Each one is
 // published to Nostr, whatever the script's exit code was.

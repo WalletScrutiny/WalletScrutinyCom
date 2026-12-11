@@ -3,7 +3,7 @@ import https from 'https';
 import { fileTypeFromFile } from 'file-type';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 
 process.env.TZ = 'UTC'; // fix timezone issues
 
@@ -119,7 +119,7 @@ function getLastRemovedCheck() {
 function updateLastRemovedCheck() {
   try {
     const data = { date: new Date() };
-    const content = yaml.dump(data);
+    const content = dumpHeader(data);
     fs.writeFileSync(lastCheckFile, content);
   } catch (err) {
     console.error(`Error writing ${lastCheckFile}: ${err}`);
@@ -230,19 +230,30 @@ function omitEmptyOptionalHeaderFields (header) {
   return out;
 }
 
+// Frontmatter (and lastRemovedCheck.yml) write null as an empty value and dates as plain YYYY-MM-DD.
+// js-yaml 5 drops the space js-yaml 4 wrote after "key:" for an empty value; a
+// placeholder keeps it.
+const EMPTY = '__ws_empty_value__';
+const HEADER_SCHEMA = yaml.V4_SCHEMA.withTags(
+  {
+    ...yaml.nullCoreTag,
+    implicitFirstChars: [...yaml.nullCoreTag.implicitFirstChars, EMPTY[0]],
+    checkPattern: source => source === EMPTY || yaml.nullCoreTag.checkPattern(source),
+    represent: () => EMPTY
+  },
+  { ...yaml.timestampTag, represent: dateOrEmpty }
+);
+
+function dumpHeader (data, options) {
+  return yaml.dump(data, { ...options, schema: HEADER_SCHEMA }).replace(new RegExp(` ${EMPTY}$`, 'gm'), ' ');
+}
+
 function getResult (header, body) {
-  const schema = yaml.DEFAULT_SCHEMA;
-  schema.compiledTypeMap.scalar['tag:yaml.org,2002:null'].represent.lowercase = function () { return ''; };
-  schema.compiledTypeMap.scalar['tag:yaml.org,2002:timestamp'].represent = function (it) { return dateOrEmpty(it); };
   const headerOut = omitEmptyOptionalHeaderFields(header);
   return `---
-${yaml.dump(headerOut, {
-  noArrayIndent: true,
-  schema: schema,
-  lineWidth: -1,
-  styles: {
-    '!!timestamp': 'plain'  // Prevent quoting of dates
-  }
+${dumpHeader(headerOut, {
+  seqNoIndent: true,
+  lineWidth: -1
 })}
 ---
 

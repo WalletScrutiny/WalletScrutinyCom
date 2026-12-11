@@ -36,7 +36,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import pLimit from 'p-limit';
 import { readAndroidAlternativeStores, setAndroidAlternativeStore } from './alternativeStoresFrontmatter.mjs';
 
