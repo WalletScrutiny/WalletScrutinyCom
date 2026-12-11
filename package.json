@@ -13,7 +13,7 @@
   },
   "homepage": "https://walletscrutiny.com",
   "engines": {
-    "node": ">= 22.12"
+    "node": ">= 22.22.3"
   },
   "devDependencies": {
     "@babel/core": "^8.1.5",
@@ -22,10 +22,10 @@
     "@perttu/app-store-scraper": "^2.1.0",
     "@playwright/test": "^1.65.2",
     "babel-loader": "^10.1.1",
-    "cssnano": "^8.0.10",
+    "cssnano": "^10.1.1",
     "file-type": "^22.2.0",
     "google-play-scraper": "github:facundoolano/google-play-scraper#df5df78730e6a47b64ed87128596666f04052db2",
-    "html-minifier-terser": "^6.1.0",
+    "html-minifier-terser": "^7.2.0",
     "html-webpack-plugin": "^5.6.8",
     "js-yaml": "^5.6.0",
     "linkedom": "^0.18.15",
