@@ -13,7 +13,7 @@
   },
   "homepage": "https://walletscrutiny.com",
   "engines": {
-    "node": ">= 22"
+    "node": ">= 22.12"
   },
   "devDependencies": {
     "@babel/core": "^8.1.5",
