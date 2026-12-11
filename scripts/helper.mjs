@@ -119,7 +119,7 @@ function getLastRemovedCheck() {
 function updateLastRemovedCheck() {
   try {
     const data = { date: new Date() };
-    const content = yaml.dump(data, { schema: HEADER_SCHEMA });
+    const content = dumpHeader(data);
     fs.writeFileSync(lastCheckFile, content);
   } catch (err) {
     console.error(`Error writing ${lastCheckFile}: ${err}`);
@@ -231,17 +231,28 @@ function omitEmptyOptionalHeaderFields (header) {
 }
 
 // Frontmatter (and lastRemovedCheck.yml) write null as an empty value and dates as plain YYYY-MM-DD.
-const HEADER_SCHEMA = yaml.DUMP_SCHEMA.withTags(
-  { ...yaml.nullYaml11Tag, represent: () => '' },
+// js-yaml 5 drops the space js-yaml 4 wrote after "key:" for an empty value; a
+// placeholder keeps it.
+const EMPTY = '__ws_empty_value__';
+const HEADER_SCHEMA = yaml.V4_SCHEMA.withTags(
+  {
+    ...yaml.nullCoreTag,
+    implicitFirstChars: [...yaml.nullCoreTag.implicitFirstChars, EMPTY[0]],
+    checkPattern: source => source === EMPTY || yaml.nullCoreTag.checkPattern(source),
+    represent: () => EMPTY
+  },
   { ...yaml.timestampTag, represent: dateOrEmpty }
 );
+
+function dumpHeader (data, options) {
+  return yaml.dump(data, { ...options, schema: HEADER_SCHEMA }).replace(new RegExp(` ${EMPTY}$`, 'gm'), ' ');
+}
 
 function getResult (header, body) {
   const headerOut = omitEmptyOptionalHeaderFields(header);
   return `---
-${yaml.dump(headerOut, {
+${dumpHeader(headerOut, {
   seqNoIndent: true,
-  schema: HEADER_SCHEMA,
   lineWidth: -1
 })}
 ---

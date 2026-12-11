@@ -3,12 +3,15 @@ import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
-import * as yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../../../../scripts/yamlV4Compat.mjs';
 
 import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
 import { GithubError } from '../github-actions.mjs';
 import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
+
+const yaml = v4Compat(jsYaml);
 
 afterEach(removeTempDirs);
 

@@ -1,11 +1,14 @@
 import fs from 'fs/promises';
-import * as yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../yamlV4Compat.mjs';
 import readline from 'readline';
 import gplay from 'google-play-scraper';
 import { app } from '@perttu/app-store-scraper';
 import { Semaphore } from '../helper.mjs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+
+const yaml = v4Compat(jsYaml);
 
 const playSem = new Semaphore(5);
 const appleSem = new Semaphore(3);

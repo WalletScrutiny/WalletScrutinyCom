@@ -1,8 +1,11 @@
 import gplay from 'google-play-scraper';
 import { app as appleApp, search } from '@perttu/app-store-scraper';
 import fs from 'fs/promises';
-import * as yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../yamlV4Compat.mjs';
 import { Semaphore } from '../helper.mjs';
+
+const yaml = v4Compat(jsYaml);
 
 const discoveredWalletsLogFile = 'bitcoin-wallet-discovery.yaml';
 

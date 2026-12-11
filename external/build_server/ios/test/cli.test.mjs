@@ -7,10 +7,13 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { gunzipSync } from 'zlib';
-import * as yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../../../../scripts/yamlV4Compat.mjs';
 
 import { IOS_COMPARER } from '../config.mjs';
 import { hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
+
+const yaml = v4Compat(jsYaml);
 
 // The driver as ABS starts it, a process of its own, against two local
 // servers that stand in for GitHub: its API, and the other host its logs and

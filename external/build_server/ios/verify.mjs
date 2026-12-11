@@ -17,7 +17,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import * as yaml from 'js-yaml';
+import * as jsYaml from 'js-yaml';
+import { v4Compat } from '../../../scripts/yamlV4Compat.mjs';
 import {
   GITHUB_API_URL,
   IOS_ARTIFACT_FILE,
@@ -41,6 +42,8 @@ import { classifyComparison, ensureComparer, runComparer } from './comparer.mjs'
 import { compareEntitlements, readEntitlements } from './entitlements.mjs';
 import { createGithubActions } from './github-actions.mjs';
 import { capText, encodeRecipe, extractZipEntry, FAILURE_FILE, formatDuration, inspectIpa, plainText, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
+
+const yaml = v4Compat(jsYaml);
 
 export const RESULTS_FILE = 'COMPARISON_RESULTS.yaml';
 // Polls of a running build that may fail in a row (GitHub hiccups) before the
