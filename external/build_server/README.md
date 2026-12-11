@@ -85,7 +85,7 @@ sudo cp -r walletScrutinyCom /opt/build-server/walletScrutinyCom
 sudo apt install asciinema docker.io podman nodejs npm -y
 ```
 
-Note: if the version of nodejs is not greater than or equal to 18.6.0, you can use `nodesource` distribution to install a newer version with `curl -fsSL https://deb.nodesource.com/setup_20.x | bash -` and then `sudo apt install -y nodejs` or install it globally: `bash -c "sudo npm install --global npm@latest"`
+Note: if the version of nodejs is older than 22.22.2, you can use `nodesource` distribution to install a newer version with `curl -fsSL https://deb.nodesource.com/setup_22.x | bash -` and then `sudo apt install -y nodejs` or install it globally: `bash -c "sudo npm install --global npm@latest"`
 
 ### Install Nix (for Nix-native verification scripts)
 
