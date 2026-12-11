@@ -9,7 +9,7 @@
     "test": "WS_NOTIFICATIONS_TEST=1 WS_NOTIFICATIONS_DB_PATH=:memory: node --test --test-reporter=../../test/summary-reporter.mjs \"test/**/*.test.mjs\""
   },
   "dependencies": {
-    "better-sqlite3": "^12.11.1",
+    "better-sqlite3": "^13.2.0",
     "minimist": "^1.2.8",
     "nostr-tools": "2.25.1",
     "winston": "^3.19.0",
