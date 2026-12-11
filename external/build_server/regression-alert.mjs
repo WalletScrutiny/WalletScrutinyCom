@@ -31,6 +31,22 @@
 // the build wrote: the last lines of its output, with secrets redacted and in
 // a code block it cannot end (output-tail.mjs, #1043).
 //
+// Every other build that ends with every script in `error` is alerted as
+// [all scripts failed], once per last attempt row in `failed_build_alerts`: a
+// script stopped at the time limit or killed, a failure before the script ran,
+// a result ABS could not publish, or a no-verdict or outage build whose own
+// alert was sent before (#1044). Keyed on the row id, so a build run again
+// after its rows were deleted is alerted again. A build that fails again
+// after its alert (one on the force-rebuild list runs every round) is not
+// alerted again until it published a result or ran a script it had not run
+// before: see failingSinceAlert.
+//
+// When the project relay's answer stays incomplete, ABS skips every round
+// (GitLab #1037) and no build starts. createRelayIncompleteWatch alerts that
+// as [relay incomplete] once it lasts RELAY_INCOMPLETE_ALERT_HOURS, and sends
+// a follow-up when a round is complete again. Not stored: a restart starts
+// the clock again.
+//
 // At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
 // on the same relay, so the alerts show a name in Buzz.
 //
@@ -50,7 +66,8 @@ import {
   REGRESSION_ALERT_PROFILE,
   REGRESSION_ALERT_TIMEOUT_SECONDS,
   REGRESSION_ALERT_APP_IDS,
-  SKIPPED_SIGNER_ALERT_APP_IDS
+  SKIPPED_SIGNER_ALERT_APP_IDS,
+  RELAY_INCOMPLETE_ALERT_HOURS
 } from './config/config.mjs';
 
 // Verdicts that count as a regression, by status of the base verification.
@@ -280,6 +297,101 @@ export function noVerdictAlertText(rows, mentionName) {
   return lines.join('\n');
 }
 
+export function ensureFailedBuildAlertsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS failed_build_alerts (
+      rowId INTEGER PRIMARY KEY,
+      appId TEXT NOT NULL,
+      version TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      arch TEXT NOT NULL,
+      type TEXT NOT NULL,
+      assetKey TEXT NOT NULL,
+      assetEventId TEXT,
+      scripts INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      buildScriptEventId TEXT,
+      createdAt TEXT DEFAULT (datetime('now')),
+      notifiedAt TEXT
+    );
+  `);
+}
+
+/**
+ * Record one build whose every script ended in error. `rowId` is the
+ * verifications row of its last script. Returns true when the row is new.
+ */
+export function recordFailedBuild(db, row) {
+  ensureFailedBuildAlertsTable(db);
+  const result = db.prepare(`
+    INSERT OR IGNORE INTO failed_build_alerts
+      (rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId)
+    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId)
+  `).run({ assetEventId: null, buildScriptEventId: null, ...row });
+  return result.changes > 0;
+}
+
+// The same build target as the verifications row `a`, as SAME_TARGET in
+// ddbbUtils.mjs.
+const sameTargetAs = (a, b) => `
+  ${b}.appId = ${a}.appId AND ${b}.platform = ${a}.platform
+  AND ${b}.arch = ${a}.arch AND ${b}.type = ${a}.type
+  AND ((${a}.assetKey = '' AND ${b}.assetKey = '' AND ${b}.version = ${a}.version)
+    OR (${a}.assetKey <> '' AND ${b}.assetKey = ${a}.assetKey))`;
+
+// End results of a run that did not publish anything.
+const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict')`;
+
+/**
+ * The attempt row of an earlier [all scripts failed] alert for the build of
+ * verifications row `rowId`, when the build kept failing since: none of its
+ * runs after that row published a result, and every script it ran since had
+ * run by then. Null when it is to be alerted: a first failure, one after a
+ * result or a new script, or one whose earlier rows were deleted (#1044).
+ */
+export function failingSinceAlert(db, rowId) {
+  ensureFailedBuildAlertsTable(db);
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'verifications'`).get()) {
+    return null;
+  }
+  return db.prepare(`
+    SELECT p.id AS rowId
+    FROM verifications c
+    JOIN verifications p ON p.id < c.id AND ${sameTargetAs('c', 'p')}
+    JOIN failed_build_alerts f ON f.rowId = p.id
+    WHERE c.id = @rowId
+      AND NOT EXISTS (
+        SELECT 1 FROM verifications s
+        WHERE s.id > p.id AND s.id < c.id AND ${sameTargetAs('c', 's')}
+          AND s.endResult NOT IN ${NOT_A_RESULT})
+      AND NOT EXISTS (
+        SELECT 1 FROM verifications s
+        WHERE s.id > p.id AND s.id <= c.id AND ${sameTargetAs('c', 's')}
+          AND NOT EXISTS (
+            SELECT 1 FROM verifications q
+            WHERE q.id <= p.id AND ${sameTargetAs('c', 'q')}
+              AND q.buildScriptEventId = s.buildScriptEventId))
+    ORDER BY p.id DESC
+    LIMIT 1
+  `).get({ rowId })?.rowId ?? null;
+}
+
+export function failedBuildAlertText(rows, mentionName) {
+  const lines = [
+    `🚨 [all scripts failed] @${mentionName} ABS gave up on ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: every script ended in error. Nothing was published, and ABS does not try again by itself.`
+  ];
+  for (const r of rows) {
+    const target = [r.platform, r.arch, r.type].filter(Boolean).join(', ');
+    lines.push('');
+    lines.push(`- ${r.appId} ${r.version} (${target}): ${r.scripts === 1 ? '1 script' : `${r.scripts} scripts`}; the last one ${r.reason}`);
+    lines.push(r.assetKey
+      ? `  asset ${r.assetEventId ?? 'unknown'}, file set ${r.assetKey}`
+      : '  release build, no asset');
+    lines.push(`  last script ${r.buildScriptEventId ?? 'unknown'}, attempt row ${r.rowId}; the ABS log has the details`);
+  }
+  return lines.join('\n');
+}
+
 function secretKeyBytes(secret, nip19) {
   const s = secret.trim();
   if (s.startsWith('nsec1')) {
@@ -459,6 +571,20 @@ export async function deliverNoVerdictAlerts(db, { send, mentionName = REGRESSIO
   return pending.length;
 }
 
+/**
+ * Send one message listing every failed build not delivered yet, and mark
+ * them delivered when the relay accepts it. Returns the number of rows sent.
+ */
+export async function deliverFailedBuildAlerts(db, { send, mentionName = REGRESSION_ALERT_MENTION.name } = {}) {
+  ensureFailedBuildAlertsTable(db);
+  const pending = db.prepare(`SELECT * FROM failed_build_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, rowId`).all();
+  if (!pending.length) return 0;
+  await send(failedBuildAlertText(pending, mentionName));
+  const mark = db.prepare(`UPDATE failed_build_alerts SET notifiedAt = datetime('now') WHERE rowId = ?`);
+  for (const r of pending) mark.run(r.rowId);
+  return pending.length;
+}
+
 function loadAlertSecret() {
   return loadSecret({ name: 'ALERT_NOSTR_NSEC', fileEnv: 'ALERT_NOSTR_NSEC_FILE', argName: 'alertNostrNsec' });
 }
@@ -485,6 +611,11 @@ async function deliverOutagesWithConfiguredKey(db) {
 async function deliverNoVerdictWithConfiguredKey(db) {
   const secret = loadAlertSecret();
   return deliverNoVerdictAlerts(db, { send: content => postToBuzz(content, { secret }) });
+}
+
+async function deliverFailedBuildsWithConfiguredKey(db) {
+  const secret = loadAlertSecret();
+  return deliverFailedBuildAlerts(db, { send: content => postToBuzz(content, { secret }) });
 }
 
 /**
@@ -588,12 +719,15 @@ export async function alertSkippedSigner(db, { appId, version, platform, signer,
  * back') and `signs` lists the labels of OUTAGE_PATTERNS seen in the last
  * run: fixed text, since the cast itself is written by the build. The version
  * comes from the asset registration and is filtered as for skipped signers.
- * Never throws.
+ * Resolves to true when the build was recorded for an alert now or, after a
+ * failed delivery, for the retry; false when it was alerted before or alerts
+ * are off. Never throws.
  */
 export async function alertOutage(db, { appId, version, platform, outcome, signs, tries, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverOutagesWithConfiguredKey } = {}) {
-  if (!enabled) return;
+  if (!enabled) return false;
+  let fresh = false;
   try {
-    const fresh = recordOutage(db, {
+    fresh = recordOutage(db, {
       appId,
       version: PLAIN_VERSION.test(version ?? '') ? version : 'unreadable version',
       platform,
@@ -602,12 +736,13 @@ export async function alertOutage(db, { appId, version, platform, outcome, signs
       tries,
       buildScriptEventId
     });
-    if (!fresh) return;
+    if (!fresh) return false;
     const sent = await deliver(db);
     appLog.info(`[OUTAGE_ALERT] ${appId} ${version}: sent ${sent} given-up build(s) to Buzz`);
   } catch (error) {
     appLog.error(`[OUTAGE_ALERT] ${appId} ${version}: alert not sent, retried with the next one or next cycle: ${error?.message ?? error}`);
   }
+  return fresh;
 }
 
 // App ids, platforms, architectures and types come from verification events
@@ -619,12 +754,13 @@ const plainName = value => (PLAIN_NAME.test(value ?? '') ? value : '');
  * Hook for a build ABS gave up on because no try gave a verdict (see
  * holdBackNoVerdict in verifications.mjs). `tail` and `tailNote` come from
  * outputTail in output-tail.mjs: the redacted tail, or null and a fixed
- * reason. Never throws.
+ * reason. Resolves as alertOutage. Never throws.
  */
 export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
-  if (!enabled) return;
+  if (!enabled) return false;
+  let fresh = false;
   try {
-    const fresh = recordNoVerdict(db, {
+    fresh = recordNoVerdict(db, {
       appId: plainName(appId) || 'unreadable app id',
       version: PLAIN_VERSION.test(version ?? '') ? version : 'unreadable version',
       platform: plainName(platform),
@@ -639,19 +775,111 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
       tail: tail ?? null,
       tailNote: tail ? null : (tailNote ?? null)
     });
-    if (!fresh) return;
+    if (!fresh) return false;
     const sent = await deliver(db);
     appLog.info(`[NO_VERDICT_ALERT] ${appId} ${version}: sent ${sent} no-verdict build(s) to Buzz`);
   } catch (error) {
     appLog.error(`[NO_VERDICT_ALERT] ${appId} ${version}: alert not sent, retried with the next one or next cycle: ${error?.message ?? error}`);
   }
+  return fresh;
 }
+
+/**
+ * Hook for a build whose last script ended in error with no other script
+ * left (see addJobToQueue in verifications.mjs). `reason` is fixed text from
+ * failureReason there, never build output. Never throws.
+ */
+export async function alertFailedBuild(db, { rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverFailedBuildsWithConfiguredKey } = {}) {
+  if (!enabled) return;
+  try {
+    const alertedRow = failingSinceAlert(db, rowId);
+    if (alertedRow !== null) {
+      appLog.info(`[FAILED_BUILD_ALERT] ${appId} ${version}: failed again (attempt row ${rowId}), as alerted for attempt row ${alertedRow}; not alerted again`);
+      return;
+    }
+    const fresh = recordFailedBuild(db, {
+      rowId,
+      appId: plainName(appId) || 'unreadable app id',
+      version: PLAIN_VERSION.test(version ?? '') ? version : 'unreadable version',
+      platform: plainName(platform),
+      arch: plainName(arch),
+      type: plainName(type),
+      assetKey: HEX_HASH.test(assetKey ?? '') ? assetKey : '',
+      assetEventId: HEX_HASH.test(assetEventId ?? '') ? assetEventId : null,
+      scripts: Math.max(1, scripts ?? 1),
+      reason,
+      buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null
+    });
+    if (!fresh) return;
+    const sent = await deliver(db);
+    appLog.info(`[FAILED_BUILD_ALERT] ${appId} ${version}: sent ${sent} failed build(s) to Buzz`);
+  } catch (error) {
+    appLog.error(`[FAILED_BUILD_ALERT] ${appId} ${version}: alert not sent, retried with the next one or next cycle: ${error?.message ?? error}`);
+  }
+}
+
+function formatHours(ms) {
+  const minutes = Math.floor(ms / 60000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/**
+ * Watches whether ABS rounds are skipped because the project relay's answer
+ * was incomplete. Call note(complete) once per round that asked the relay.
+ * Sends [relay incomplete] once the skipped rounds have lasted `hours`, and a
+ * follow-up at the next complete round. A failed send is tried again at the
+ * next skipped round. note() never throws.
+ */
+export function createRelayIncompleteWatch({ hours = RELAY_INCOMPLETE_ALERT_HOURS, enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name, now = Date.now } = {}) {
+  let since = null;
+  let skipped = 0;
+  let alerted = false;
+  return {
+    async note(complete) {
+      if (complete) {
+        const lasted = since === null ? 0 : now() - since;
+        const wasAlerted = alerted;
+        since = null;
+        skipped = 0;
+        alerted = false;
+        if (wasAlerted && enabled) {
+          try {
+            await send(`✅ [relay incomplete] The project relay's answer is complete again after ${formatHours(lasted)}; ABS rounds run.`);
+            appLog.info('[RELAY_INCOMPLETE_ALERT] complete-again message sent to Buzz');
+          } catch (error) {
+            appLog.error(`[RELAY_INCOMPLETE_ALERT] complete-again message not sent: ${error?.message ?? error}`);
+          }
+        }
+        return;
+      }
+      since ??= now();
+      skipped += 1;
+      const lasted = now() - since;
+      if (alerted || !enabled || lasted < hours * 60 * 60 * 1000) return;
+      try {
+        await send([
+          `🚨 [relay incomplete] @${mentionName} ABS skipped every round for ${formatHours(lasted)} (${skipped} rounds): the project relay's answer was incomplete each time.`,
+          '',
+          'No build starts until a round gets a complete answer. The ABS log has the "incomplete" warnings.'
+        ].join('\n'));
+        alerted = true;
+        appLog.info(`[RELAY_INCOMPLETE_ALERT] alert sent to Buzz after ${skipped} skipped rounds`);
+      } catch (error) {
+        appLog.error(`[RELAY_INCOMPLETE_ALERT] alert not sent, tried again at the next skipped round: ${error?.message ?? error}`);
+      }
+    }
+  };
+}
+
+// The one ABS uses: index.mjs notes the verifications, verifications.mjs the
+// asset registrations.
+export const relayIncompleteWatch = createRelayIncompleteWatch();
 
 /**
  * Retry regressions whose alert failed earlier. Called once per main cycle.
  * Never throws.
  */
-export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey, deliverOutages = deliverOutagesWithConfiguredKey, deliverNoVerdicts = deliverNoVerdictWithConfiguredKey } = {}) {
+export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverWithConfiguredKey, deliverSkipped = deliverSkippedWithConfiguredKey, deliverOutages = deliverOutagesWithConfiguredKey, deliverNoVerdicts = deliverNoVerdictWithConfiguredKey, deliverFailedBuilds = deliverFailedBuildsWithConfiguredKey } = {}) {
   if (!enabled) return;
   try {
     ensureRegressionAlertsTable(db);
@@ -692,5 +920,15 @@ export async function retryPendingRegressionAlerts(db, { enabled = FEATURE_REGRE
     }
   } catch (error) {
     appLog.error(`[NO_VERDICT_ALERT] retry failed: ${error?.message ?? error}`);
+  }
+  try {
+    ensureFailedBuildAlertsTable(db);
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM failed_build_alerts WHERE notifiedAt IS NULL`).get();
+    if (n) {
+      const sent = await deliverFailedBuilds(db);
+      appLog.info(`[FAILED_BUILD_ALERT] retried: sent ${sent} pending failed build(s) to Buzz`);
+    }
+  } catch (error) {
+    appLog.error(`[FAILED_BUILD_ALERT] retry failed: ${error?.message ?? error}`);
   }
 }
