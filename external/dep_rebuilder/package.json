@@ -11,7 +11,7 @@
   "dependencies": {
     "better-sqlite3": "^12.11.1",
     "minimist": "^1.2.8",
-    "nostr-tools": "^2.23.8"
+    "nostr-tools": "2.25.1"
   },
   "engines": {
     "node": ">= 18.6.0"

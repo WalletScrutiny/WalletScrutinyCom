@@ -184,7 +184,8 @@ export function createAssetWatcher({
             return;
           }
           relay.subscription = null;
-          scheduleRetry(relay, [].concat(reasons).join(', '));
+          // nostr-tools >= 2.24 passes { url, reason } objects, older versions plain strings.
+          scheduleRetry(relay, [].concat(reasons).map(r => r?.reason ?? r).join(', '));
         },
       });
       relay.subscription = current;

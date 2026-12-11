@@ -116,11 +116,15 @@ describe('closed-connection guard on real processes', () => {
   });
 
   // Real nostr-tools pool against a local fake relay, with the library's own
-  // reconnect switched on to raise the real error (the build server no longer
-  // uses it): see the fixture. It describes nostr-tools 2.23.8; another
-  // version behaves differently in this sequence and fails here, which is the
-  // cue to re-check the guard.
-  test('the real nostr-tools error is ignored and the subscription is sent again', () => {
+  // reconnect switched on (the build server no longer uses it): see the
+  // fixture. Under 2.23.8 the late handshake raised SendingOnClosedConnection
+  // and the guard re-opened the subscription. 2.25.1 detaches the abandoned
+  // socket, so nothing is raised and nothing is re-opened, but the library's
+  // reconnect does not send the subscription again either, so no event
+  // arrives. The build server re-opens subscriptions itself (asset-watch.test.mjs).
+  // Another version behaves differently here and fails, which is the cue to
+  // re-check the guard.
+  test('nostr-tools 2.25.1 raises no closed-connection error in the relay-drop sequence', () => {
     const child = fileURLToPath(new URL('./fixtures/relay-drop-child.mjs', import.meta.url));
     const result = runNode([child, '--library-reconnect']);
     const steps = Object.fromEntries(result.stdout.trim().split('\n').filter(Boolean).map((line) => {
@@ -128,14 +132,14 @@ describe('closed-connection guard on real processes', () => {
       return [step, data];
     }));
 
-    assert.equal(result.status, 0, `child failed:\n${result.stdout}\n${result.stderr}`);
+    // Exit code 2: the child ran to the end but received no event.
+    assert.equal(result.status, 2, `child failed:\n${result.stdout}\n${result.stderr}`);
     assert.deepEqual(steps.subscribed, { requests: 1 });
     assert.deepEqual(steps['connect-timeout'], { timedOut: true });
-    assert.deepEqual(steps['survived-late-open'], { ignored: 1 });
-    // The relay looks connected, so only the reopen request can trigger this.
+    assert.deepEqual(steps['survived-late-open'], { ignored: 0 });
     assert.deepEqual(steps.reconnected, { allConnected: true });
-    assert.deepEqual(steps.reopened, { newRequests: 1, reopenCount: 1 });
-    assert.deepEqual(steps['event-delivered'], { delivered: true });
-    assert.deepEqual(steps.settled, { reopenCounts: [2, 2, 2] });
+    assert.deepEqual(steps.reopened, { newRequests: 0, reopenCount: 0 });
+    assert.deepEqual(steps['event-delivered'], { delivered: false });
+    assert.deepEqual(steps.settled, { reopenCounts: [0, 0, 0] });
   });
 });

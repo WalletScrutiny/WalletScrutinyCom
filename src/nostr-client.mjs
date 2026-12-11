@@ -227,7 +227,8 @@ async function fetchPage(relayUrl, filter, maxWait) {
       onevent: (event) => events.push(event),
       onclose: (reasons) => resolve({
         events,
-        eose: reasons.every(reason => reason === CLOSED_ON_EOSE) && Date.now() - startedAt < maxWait - 50,
+        // nostr-tools >= 2.24 passes { url, reason } objects, older versions plain strings.
+        eose: reasons.every(r => (r?.reason ?? r) === CLOSED_ON_EOSE) && Date.now() - startedAt < maxWait - 50,
       }),
     });
   });
