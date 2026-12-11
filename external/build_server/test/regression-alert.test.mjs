@@ -33,7 +33,8 @@ import {
   deliverFailedBuildAlerts,
   alertFailedBuild,
   failedBuildAlertText,
-  createRelayIncompleteWatch
+  createRelayIncompleteWatch,
+  failingSinceAlert
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -711,6 +712,46 @@ describe('all scripts failed alerts', () => {
     const off = new Database(':memory:');
     await alertFailedBuild(off, input, { enabled: false, deliver: async () => assert.fail('must not send') });
     assert.equal(off.prepare("SELECT name FROM sqlite_master WHERE name = 'failed_build_alerts'").get(), undefined);
+  });
+
+  test('a build that keeps failing is alerted once, again after a result or a new script', async () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, appId TEXT, platform TEXT, version TEXT,
+      arch TEXT, type TEXT, buildScriptEventId TEXT, assetKey TEXT, endResult TEXT)`);
+    const addRow = (endResult, { script = 'b'.repeat(64), assetKey = ASSET, version = '3.1.0' } = {}) => Number(db.prepare(
+      `INSERT INTO verifications (appId, platform, version, arch, type, buildScriptEventId, assetKey, endResult)
+       VALUES ('com.example.wallet', 'android', ?, '', '', ?, ?, ?)`
+    ).run(version, script, assetKey, endResult).lastInsertRowid);
+    const sent = [];
+    const fail = async (opts = {}) => {
+      const rowId = addRow('error', opts);
+      await alertFailedBuild(db, { ...input, rowId, buildScriptEventId: opts.script ?? input.buildScriptEventId, assetKey: opts.assetKey ?? ASSET }, { enabled: true, deliver: deliverTo(sent) });
+      return sent.length;
+    };
+    assert.equal(await fail(), 1);
+    assert.equal(await fail(), 1);
+    // Runs that published nothing do not end the streak.
+    for (const endResult of ['outage', 'no_verdict', 'interrupted']) addRow(endResult);
+    assert.equal(await fail(), 1);
+    addRow('not_reproducible');
+    assert.equal(await fail(), 2);
+    assert.equal(await fail(), 2);
+    // A script the build had not run before.
+    assert.equal(await fail({ script: 'c'.repeat(64) }), 3);
+    assert.equal(await fail({ script: 'c'.repeat(64) }), 3);
+    assert.equal(await fail(), 3);
+    // Another file set is another build.
+    assert.equal(await fail({ assetKey: 'd'.repeat(64) }), 4);
+    // The alerted row deleted, as when a build's rows are deleted to run it again.
+    const last = db.prepare('SELECT MAX(rowId) AS id FROM failed_build_alerts WHERE assetKey = ?').get(ASSET).id;
+    assert.notEqual(failingSinceAlert(db, addRow('error')), null);
+    db.prepare('DELETE FROM verifications WHERE id <= ?').run(last);
+    assert.equal(await fail(), 5);
+    // A release build (no asset) is the same build by version.
+    assert.equal(await fail({ assetKey: '', version: '3.2.0' }), 6);
+    assert.equal(await fail({ assetKey: '', version: '3.2.0' }), 6);
+    assert.equal(await fail({ assetKey: '', version: '3.3.0' }), 7);
   });
 
   test('the outage and no-verdict alerts say whether they recorded the build', async () => {

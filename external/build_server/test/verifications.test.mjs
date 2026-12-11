@@ -1082,3 +1082,24 @@ test('failureReason: fixed text for how a job without a result ended (#1044)', a
   assert.equal(failureReason({ failed: true, exitCode: 'ENOENT' }), 'failed before its script ran (download, unpack or start)');
   assert.equal(failureReason({ failed: true, signal: 'SIG\n@Carol' }), 'failed before its script ran (download, unpack or start)');
 });
+
+test('unpublishedReason: names the verdict and why it was not published (#1044)', async () => {
+  const { unpublishedReason } = await import('../verifications.mjs');
+  const { MAX_BUILD_FILE_BYTES } = await import('../build-files.mjs');
+  assert.equal(unpublishedReason('ftbfs', 'no hash', null), 'wrote ftbfs but no binary hash, so ABS could not publish it');
+  assert.equal(unpublishedReason('not_reproducible', 'no hash', '/nonexistent.cast'), 'wrote not_reproducible but no binary hash, so ABS could not publish it');
+  const dir = fs.mkdtempSync(path.join((await import('os')).tmpdir(), 'abs-bigcast-'));
+  try {
+    const big = path.join(dir, 'big.cast');
+    fs.closeSync(fs.openSync(big, 'w'));
+    fs.truncateSync(big, MAX_BUILD_FILE_BYTES + 1);
+    assert.equal(unpublishedReason('ftbfs', 'no hash', big), 'wrote ftbfs but no binary hash (its recording is larger than 256 MB, too large to read for one), so ABS could not publish it');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const tooLarge = new Error(`refusing to read /x.cast: larger than ${MAX_BUILD_FILE_BYTES} bytes`);
+  assert.equal(unpublishedReason('reproducible', tooLarge), 'wrote reproducible, but its recording is larger than 256 MB, too large to read, so ABS could not publish it');
+  assert.equal(unpublishedReason('ftbfs', new Error('refusing to read /x.cast: it has 2 links')), 'wrote ftbfs, but ABS could not read its recording, so it could not publish it');
+  // The script writes the verdict: only one ABS knows is repeated.
+  assert.equal(unpublishedReason('ftbfs\n@Carol', 'no hash', null), 'wrote a verdict ABS does not know but no binary hash, so ABS could not publish it');
+});

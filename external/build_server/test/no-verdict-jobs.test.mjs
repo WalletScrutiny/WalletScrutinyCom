@@ -88,7 +88,11 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.match(rerun.reason, /^exited with code 1 after \d+ s and wrote no verdict$/);
     assert.deepEqual(chainedLast, { version: '4.0.0', scripts: 2, reason: 'was stopped at the time limit' });
     assert.deepEqual(timedOut, { version: '5.0.0', scripts: 1, reason: 'was stopped at the time limit' });
-    assert.deepEqual(unpublished, { version: '6.0.0', scripts: 1, reason: 'ran, but ABS could not publish its result' });
+    assert.deepEqual(unpublished, { version: '6.0.0', scripts: 1, reason: 'wrote ftbfs but no binary hash, so ABS could not publish it' });
+    // Force-rebuild rounds: fail, fail, fail, published, fail, fail, new
+    // script fails, it fails again. Alerted at the first, fifth and seventh.
+    assert.deepEqual(out.forcedAlerts, [1, 1, 1, 1, 2, 2, 3, 3]);
+    assert.deepEqual(out.forced, ['error', 'error', 'error', 'ftbfs', 'error', 'error', 'error', 'error']);
 
     assert.equal(out.alerts.length, 1);
     const [alert] = out.alerts;

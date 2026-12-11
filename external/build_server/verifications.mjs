@@ -34,7 +34,7 @@ import { buildVerificationContent } from '../../src/build-server-report.mjs';
 export { buildVerificationContent };
 import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, FEATURE_NO_VERDICT_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
 import { IOS_PLATFORM } from './ios/config.mjs';
-import { readBuildFileSync } from './build-files.mjs';
+import { MAX_BUILD_FILE_BYTES, readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
 import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
@@ -915,7 +915,7 @@ export async function addJobToQueue({
         `to APK versionName ${publishedVersion}: rowId=${dbVerificationRowId}`
       );
     }
-    await publishResult(
+    const published = await publishResult(
       returnParamsFromCompilationJob,
       verification,
       publishedVersion,
@@ -928,9 +928,10 @@ export async function addJobToQueue({
       dbVerificationRowId
     );
     // Publishing marks the row as error itself when it has nothing to publish
-    // (no binary hash, an unreadable cast); no next script is queued then.
+    // (no binary hash, an unreadable cast) and says why in `notPublished`; no
+    // next script is queued then.
     if (getVerificationRow(dbVerificationRowId)?.endResult === 'error') {
-      await alertIfLastScript('ran, but ABS could not publish its result');
+      await alertIfLastScript(published?.notPublished ?? 'ran, but ABS could not publish its result');
     }
   })).catch(async error => {
     if (!markInterruptedIfStopping()) {
@@ -965,6 +966,32 @@ export function failureReason(result) {
     return 'failed before its script ran (download, unpack or start)';
   }
   return 'ended without a verdict ABS knows';
+}
+
+/**
+ * Why a run that wrote `verdict` was not published, as fixed text for the
+ * [all scripts failed] alert (#1044). `problem` is 'no hash' or the error
+ * reading the cast. Only a verdict ABS knows is named: the script writes it.
+ */
+export function unpublishedReason(verdict, problem, castFileName) {
+  const wrote = PUBLISHABLE_VERDICTS.includes(verdict) || RECORDED_ONLY_VERDICTS.includes(verdict)
+    ? `wrote ${verdict}`
+    : 'wrote a verdict ABS does not know';
+  const tooLarge = `its recording is larger than ${Math.round(MAX_BUILD_FILE_BYTES / (1024 * 1024))} MB, too large to read`;
+  if (problem === 'no hash') {
+    let castTooLarge = false;
+    try {
+      castTooLarge = Boolean(castFileName) && fs.statSync(castFileName).size > MAX_BUILD_FILE_BYTES;
+    } catch {
+      // no cast at all: nothing more to say
+    }
+    return castTooLarge
+      ? `${wrote} but no binary hash (${tooLarge} for one), so ABS could not publish it`
+      : `${wrote} but no binary hash, so ABS could not publish it`;
+  }
+  return /larger than \d+ bytes/.test(problem?.message ?? '')
+    ? `${wrote}, but ${tooLarge}, so ABS could not publish it`
+    : `${wrote}, but ABS could not read its recording, so it could not publish it`;
 }
 
 /**
@@ -1533,7 +1560,7 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
     if (dbVerificationRowId !== null) {
       updateVerificationRow(dbVerificationRowId, { endResult: 'error' });
     }
-    return null;
+    return { notPublished: unpublishedReason(verdict, 'no hash', castFileName) };
   }
 
   if (!PUBLISHABLE_VERDICTS.includes(verdict)) {
@@ -1552,7 +1579,7 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
     if (dbVerificationRowId !== null) {
       updateVerificationRow(dbVerificationRowId, { endResult: 'error' });
     }
-    return null;
+    return { notPublished: unpublishedReason(verdict, error) };
   }
   const castFile = new File([castFileContent], path.basename(castFileName), { type: 'application/x-asciicast' });
   let castFileHash = null;

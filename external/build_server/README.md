@@ -262,7 +262,8 @@ Whenever a build's last script ends in `error` and no other script is left for i
 
 - Not sent when the `[no verdict]` or `[outage]` alert for the same run went out: those already say the build was given up.
 - One per last attempt row (`failed_build_alerts` table, keyed on the row id): a build built again after its `error` rows were deleted, as under "Retry a build the ABS already attempted", is alerted again if it fails again.
-- It names the app, version, platform, architecture, type, how many scripts ended in error, how the last one ended (fixed text, never build output), the asset or file set, the last script and its row. The ABS log has the details. iOS runs are left out.
+- A build that keeps failing is alerted once: one on the force-rebuild list (`DEBUG_APP_IDS.forceRebuild`) runs every round, and fails again with the same scripts. It is alerted again only after one of its runs published a result, or when it ran a script it had not run before.
+- It names the app, version, platform, architecture, type, how many scripts ended in error, how the last one ended and the asset or file set, the last script and its row. How the last one ended is fixed text, never build output: the verdict it wrote, if ABS knows it, and why it was not published (`wrote ftbfs but no binary hash, so ABS could not publish it`, a recording too large to read), or the cause (time limit, killed, exit code without a verdict, failure before the script ran). The ABS log has the details. iOS runs are left out.
 
 ### Rounds skipped on an incomplete relay answer
 

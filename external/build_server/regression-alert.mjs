@@ -36,7 +36,10 @@
 // script stopped at the time limit or killed, a failure before the script ran,
 // a result ABS could not publish, or a no-verdict or outage build whose own
 // alert was sent before (#1044). Keyed on the row id, so a build run again
-// after its rows were deleted is alerted again.
+// after its rows were deleted is alerted again. A build that fails again
+// after its alert (one on the force-rebuild list runs every round) is not
+// alerted again until it published a result or ran a script it had not run
+// before: see failingSinceAlert.
 //
 // When the project relay's answer stays incomplete, ABS skips every round
 // (GitLab #1037) and no build starts. createRelayIncompleteWatch alerts that
@@ -326,6 +329,51 @@ export function recordFailedBuild(db, row) {
     VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId)
   `).run({ assetEventId: null, buildScriptEventId: null, ...row });
   return result.changes > 0;
+}
+
+// The same build target as the verifications row `a`, as SAME_TARGET in
+// ddbbUtils.mjs.
+const sameTargetAs = (a, b) => `
+  ${b}.appId = ${a}.appId AND ${b}.platform = ${a}.platform
+  AND ${b}.arch = ${a}.arch AND ${b}.type = ${a}.type
+  AND ((${a}.assetKey = '' AND ${b}.assetKey = '' AND ${b}.version = ${a}.version)
+    OR (${a}.assetKey <> '' AND ${b}.assetKey = ${a}.assetKey))`;
+
+// End results of a run that did not publish anything.
+const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict')`;
+
+/**
+ * The attempt row of an earlier [all scripts failed] alert for the build of
+ * verifications row `rowId`, when the build kept failing since: none of its
+ * runs after that row published a result, and every script it ran since had
+ * run by then. Null when it is to be alerted: a first failure, one after a
+ * result or a new script, or one whose earlier rows were deleted (#1044).
+ */
+export function failingSinceAlert(db, rowId) {
+  ensureFailedBuildAlertsTable(db);
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'verifications'`).get()) {
+    return null;
+  }
+  return db.prepare(`
+    SELECT p.id AS rowId
+    FROM verifications c
+    JOIN verifications p ON p.id < c.id AND ${sameTargetAs('c', 'p')}
+    JOIN failed_build_alerts f ON f.rowId = p.id
+    WHERE c.id = @rowId
+      AND NOT EXISTS (
+        SELECT 1 FROM verifications s
+        WHERE s.id > p.id AND s.id < c.id AND ${sameTargetAs('c', 's')}
+          AND s.endResult NOT IN ${NOT_A_RESULT})
+      AND NOT EXISTS (
+        SELECT 1 FROM verifications s
+        WHERE s.id > p.id AND s.id <= c.id AND ${sameTargetAs('c', 's')}
+          AND NOT EXISTS (
+            SELECT 1 FROM verifications q
+            WHERE q.id <= p.id AND ${sameTargetAs('c', 'q')}
+              AND q.buildScriptEventId = s.buildScriptEventId))
+    ORDER BY p.id DESC
+    LIMIT 1
+  `).get({ rowId })?.rowId ?? null;
 }
 
 export function failedBuildAlertText(rows, mentionName) {
@@ -744,6 +792,11 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
 export async function alertFailedBuild(db, { rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverFailedBuildsWithConfiguredKey } = {}) {
   if (!enabled) return;
   try {
+    const alertedRow = failingSinceAlert(db, rowId);
+    if (alertedRow !== null) {
+      appLog.info(`[FAILED_BUILD_ALERT] ${appId} ${version}: failed again (attempt row ${rowId}), as alerted for attempt row ${alertedRow}; not alerted again`);
+      return;
+    }
     const fresh = recordFailedBuild(db, {
       rowId,
       appId: plainName(appId) || 'unreadable app id',
