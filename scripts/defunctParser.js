@@ -63,7 +63,7 @@ function writeYamlFile (filePath, data) {
     }
   }
 
-  let yamlStr = yaml.dump(formattedData, { lineWidth: -1, quotingType: '"', forceQuotes: false, indent: 2 });
+  let yamlStr = yaml.dump(formattedData, { lineWidth: -1, quoteStyle: 'double', forceQuotes: false, indent: 2 });
   yamlStr = yamlStr.replace(/"(\d{4}-\d{2}-\d{2})"/g, '$1');
 
   yamlStr = yamlStr.replace(/^(\s*)-\s/gm, '- ');

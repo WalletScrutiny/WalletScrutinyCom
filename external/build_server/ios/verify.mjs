@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import {
   GITHUB_API_URL,
   IOS_ARTIFACT_FILE,

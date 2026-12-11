@@ -7,7 +7,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { gunzipSync } from 'zlib';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 
 import { IOS_COMPARER } from '../config.mjs';
 import { hasPython, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';

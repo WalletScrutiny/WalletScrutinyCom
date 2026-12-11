@@ -15,7 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const FEATURES_YML = path.join(ROOT, '_data', 'features.yml');
@@ -79,7 +79,7 @@ for (const [plat, folder] of Object.entries(PLATFORMS)) {
 
     // Rebuild file
     const reviewBody = getReviewBody(content);
-    const newFm = yaml.dump(fm, { lineWidth: 120, quotingType: '"', forceQuotes: false }).trim();
+    const newFm = yaml.dump(fm, { lineWidth: 120, quoteStyle: 'double', forceQuotes: false }).trim();
     const newContent = `---\n${newFm}\n---\n\n${freeformBlock}${reviewBody.trimStart()}`;
 
     fs.writeFileSync(filepath, newContent);

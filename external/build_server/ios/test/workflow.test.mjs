@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 
 import { IOS_ARTIFACT_FILE, IOS_ARTIFACT_NAME, IOS_BUILD_STEP_NAME, IOS_BUILD_TIMEOUT_MINUTES, IOS_BUILDS_RUNNER, IOS_BUILDS_WORKFLOW } from '../config.mjs';
 import { QUEUE_TIMEOUT_HOURS } from '../../config/config.mjs';

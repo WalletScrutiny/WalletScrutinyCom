@@ -12,7 +12,7 @@
     "app-info-parser": "^1.1.6",
     "better-sqlite3": "^12.11.1",
     "isomorphic-dompurify": "^3.23.0",
-    "js-yaml": "^4.3.3",
+    "js-yaml": "^5.6.0",
     "nostr-tools": "2.23.8",
     "p-queue": "^9.3.5",
     "winston": "^3.19.0",

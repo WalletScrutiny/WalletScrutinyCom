@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import yaml from 'js-yaml';
+import * as yaml from '../../scripts/yamlCompat.mjs';
 
 // scripts/rb/ws-depcheck.sh against a small fake checkout and a fake scanner:
 // the inventory, the YAML block and the failure path are the script's own

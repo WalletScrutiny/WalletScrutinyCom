@@ -33,7 +33,7 @@
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import helper from './helper.mjs';
 
 const PLATFORMS = [

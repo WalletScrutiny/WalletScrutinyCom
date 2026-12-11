@@ -22,7 +22,7 @@ import crypto from 'crypto';
 import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 const gplay = require('google-play-scraper');
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');

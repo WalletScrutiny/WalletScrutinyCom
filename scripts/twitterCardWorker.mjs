@@ -15,7 +15,7 @@ import { parentPort } from 'worker_threads';
 import fs from 'fs';
 import pkg from '@napi-rs/canvas';
 const { createCanvas, loadImage } = pkg;
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import path from 'path';
 import { buildVerificationIndex, getReproducibilityHistory } from './nostrVerificationIndex.mjs';
 

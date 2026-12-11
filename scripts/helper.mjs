@@ -3,7 +3,7 @@ import https from 'https';
 import { fileTypeFromFile } from 'file-type';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 
 process.env.TZ = 'UTC'; // fix timezone issues
 
@@ -119,7 +119,7 @@ function getLastRemovedCheck() {
 function updateLastRemovedCheck() {
   try {
     const data = { date: new Date() };
-    const content = yaml.dump(data);
+    const content = yaml.dump(data, { schema: HEADER_SCHEMA });
     fs.writeFileSync(lastCheckFile, content);
   } catch (err) {
     console.error(`Error writing ${lastCheckFile}: ${err}`);
@@ -230,19 +230,19 @@ function omitEmptyOptionalHeaderFields (header) {
   return out;
 }
 
+// Frontmatter (and lastRemovedCheck.yml) write null as an empty value and dates as plain YYYY-MM-DD.
+const HEADER_SCHEMA = yaml.DUMP_SCHEMA.withTags(
+  { ...yaml.nullYaml11Tag, represent: () => '' },
+  { ...yaml.timestampTag, represent: dateOrEmpty }
+);
+
 function getResult (header, body) {
-  const schema = yaml.DEFAULT_SCHEMA;
-  schema.compiledTypeMap.scalar['tag:yaml.org,2002:null'].represent.lowercase = function () { return ''; };
-  schema.compiledTypeMap.scalar['tag:yaml.org,2002:timestamp'].represent = function (it) { return dateOrEmpty(it); };
   const headerOut = omitEmptyOptionalHeaderFields(header);
   return `---
 ${yaml.dump(headerOut, {
-  noArrayIndent: true,
-  schema: schema,
-  lineWidth: -1,
-  styles: {
-    '!!timestamp': 'plain'  // Prevent quoting of dates
-  }
+  seqNoIndent: true,
+  schema: HEADER_SCHEMA,
+  lineWidth: -1
 })}
 ---
 

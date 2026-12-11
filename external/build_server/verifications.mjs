@@ -27,7 +27,7 @@ import {
   isBuildScriptFileEvent,
   isShutdownRequested
 } from './utils.mjs';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { appLog, verificationsLog } from './logger.mjs';
 import { buildVerificationContent } from '../../src/build-server-report.mjs';
 

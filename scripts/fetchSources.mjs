@@ -22,7 +22,7 @@ function execAsync(cmd, opts = {}) {
 }
 
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const CACHE_DIR = path.join(ROOT, 'scripts', 'cache', 'feature-text');

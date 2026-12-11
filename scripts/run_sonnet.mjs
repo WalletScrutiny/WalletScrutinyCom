@@ -4,7 +4,7 @@ import path from 'path';
 import { execSync } from 'child_process';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 
 const ROOT = '/root/.openclaw/workspace-walletscrutiny/walletScrutinyCom';
 const CACHE_TEXT_DIR = path.join(ROOT, 'scripts/cache/feature-text');

@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from './yamlCompat.mjs';
 import helper from './helper.mjs';
 
 export const MOBILE_DIR = '_mobile';

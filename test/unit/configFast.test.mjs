@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import yaml from 'js-yaml';
+import * as yaml from '../../scripts/yamlCompat.mjs';
 
 // _config.fast.yml must keep every exclude from _config.yml (Jekyll replaces
 // the list when merging configs, so the copy drifts silently otherwise).

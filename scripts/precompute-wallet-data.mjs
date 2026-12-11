@@ -17,7 +17,7 @@ import {
   platformVerdict,
 } from './mobileWalletStore.mjs';
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 
 const ROOT = process.cwd();
 

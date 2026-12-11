@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import readline from 'readline';
 import gplay from 'google-play-scraper';
 import { app } from '@perttu/app-store-scraper';

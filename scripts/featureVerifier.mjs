@@ -26,7 +26,7 @@ import { createRequire } from 'module';
 import { printRefreshSubsection } from './refresh-ui.mjs';
 
 const require = createRequire(import.meta.url);
-const yaml = require('js-yaml');
+const yaml = require('./yamlCompat.mjs');
 // ESM-default-exporting packages — must use .default when loaded via require()
 const _gplay = require('google-play-scraper');
 const gplay = _gplay.default || _gplay;
@@ -66,7 +66,7 @@ if (!PHASE_FETCH && !PHASE_VERIFY && !PHASE_APPLY && !PHASE_SANITIZE) {
 
 function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true }); }
 function readYaml(fp) { try { return yaml.load(fs.readFileSync(fp, 'utf8')); } catch { return null; } }
-function writeYaml(fp, data) { ensureDir(path.dirname(fp)); fs.writeFileSync(fp, yaml.dump(data, { lineWidth: 120, quotingType: '"' }), 'utf8'); }
+function writeYaml(fp, data) { ensureDir(path.dirname(fp)); fs.writeFileSync(fp, yaml.dump(data, { lineWidth: 120, quoteStyle: 'double' }), 'utf8'); }
 
 function parseFrontmatter(content) {
   const m = content.match(/^---\n([\s\S]*?)\n---/);
