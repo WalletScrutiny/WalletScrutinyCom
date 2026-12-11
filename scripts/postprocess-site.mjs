@@ -46,7 +46,7 @@ const HTML_OPTIONS = {
 };
 
 const brotli = promisify(brotliCompress);
-const cssMinifier = postcss([cssnano({ preset: 'default' })]);
+const cssMinifier = postcss([cssnano()]);
 
 async function listFiles(dir, depth = 0) {
   const entries = await readdir(dir, { withFileTypes: true });
