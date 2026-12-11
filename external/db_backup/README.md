@@ -300,13 +300,15 @@ job, with an SSH login that can read `/root/blossom-server/data` and run `strfry
 ```
 
 Needs `ssh`, `rsync`, `zstd` and `sha256sum` on your machine, `python3` and
-`rsync` on the server. Both services keep running.
+`rsync` on the server. Both services keep running. The files are compressed for
+the transfer and on your disk (`zstd`): two thirds of the bytes are APKs, and
+those hold their code uncompressed, so they take a bit under half the room.
 
 | Written below the local directory | What it is |
 | --- | --- |
 | `relay/events-<UTC time>.jsonl.zst` | every event of the relay, one per line (`strfry export`, one read transaction) |
 | `blossom/sqlite-<UTC time>.db.zst` | the Blossom index: a snapshot through SQLite's backup API, `PRAGMA integrity_check` on the server, same hash after the transfer |
-| `blossom/blobs/<sha256>[.ext]` | the files, named as on the server; every fetched file is hashed against its name |
+| `blossom/blobs/<sha256>[.ext].zst` | the files, named as on the server plus `.zst`; each is decompressed again and hashed against its name before it is stored |
 | `blossom/blobs-<UTC time>.tsv` | every file on the server with size, upload time and what was decided |
 
 Which files are copied:
@@ -324,11 +326,14 @@ the `x` and `output-file` tags of four kinds, read from the local event backup);
 here any mention in any event of the relay keeps a file.
 
 Each run adds one snapshot of the events and one of the index and fetches the
-files that are not here yet; nothing is ever deleted locally, old snapshots
-included. A transfer that was cut off continues in the next run. The exit status
-is 1 if a step failed, a file does not match its name (it is moved to
-`blossom/bad/` and fetched again next time), or the export has less than half the
-events of the snapshot before it.
+files that are not here yet; no backup is ever deleted locally, old snapshots
+included. The files come 4 GB at a time (`WS_BATCH_BYTES`) into
+`blossom/.incoming/` and are compressed from there, so a run needs room for the
+compressed files plus twice one batch. A run that was cut off continues in the
+next one, which also compresses the files an earlier version of the script stored
+as they were. The exit status is 1 if a step failed, a file does not match its
+name (it is moved to `blossom/bad/` and fetched again next time), or the export
+has less than half the events of the snapshot before it.
 
 Restoring, from the local directory on your machine:
 
@@ -339,9 +344,12 @@ zstd -dc relay/events-<UTC time>.jsonl.zst | ssh root@files.nostr.info '
   sed "s/nofiles = .*/nofiles = 0/" /etc/strfry/strfry.conf > /tmp/strfry-import.conf &&
   runuser -u strfry -- /usr/local/bin/strfry --config /tmp/strfry-import.conf import; rm -f /tmp/strfry-import.conf'
 
-# Blossom: with blossom_server.service stopped, then start it
+# Blossom: with blossom_server.service stopped, then start it. The files go over
+# compressed and are unpacked on the server, which needs zstd for it (apt install zstd)
 zstd -dc blossom/sqlite-<UTC time>.db.zst | ssh root@files.nostr.info 'cat > /root/blossom-server/data/sqlite.db'
-rsync -rt --exclude /.partial blossom/blobs/ root@files.nostr.info:/root/blossom-server/data/blobs/
+rsync -rt blossom/blobs/ root@files.nostr.info:/root/blossom-server/data/blobs-packed/
+ssh root@files.nostr.info 'cd /root/blossom-server/data && mkdir -p blobs &&
+  find blobs-packed -type f -name "*.zst" -exec zstd -d -q -f --rm --output-dir-flat blobs {} + && rmdir blobs-packed'
 ```
 
 The index still lists the orphans that were not copied; the server answers 404

@@ -7,6 +7,7 @@
 #   --all-blobs   copy every Blossom file, the orphans too
 #   --no-blobs    only the relay's events and the Blossom index
 #   --verify      only hash every Blossom file already here against its name
+#                 (reads and decompresses all of them)
 #
 # host defaults to $BLOSSOM_SSH_HOST or files.nostr.info (as checkBlossomSpam.mjs),
 # local-dir to ~/walletscrutiny-nostr-host-backup. The login must be able to read
@@ -15,14 +16,14 @@
 # What it writes below local-dir:
 #   relay/events-<UTC time>.jsonl.zst     every event of the relay (strfry export)
 #   blossom/sqlite-<UTC time>.db.zst      the Blossom index, a consistent snapshot
-#   blossom/blobs/<sha256>[.ext]          the files
+#   blossom/blobs/<sha256>[.ext].zst      the files, each compressed with zstd
 #   blossom/blobs-<UTC time>.tsv          every file on the server and what was decided
 #
 # A Blossom file is copied if its hash appears in an event of the export just
 # taken (or in the repository's local event backup, backup/nostr-*-events, if
 # there is one), or if it is older than the relay and so cannot be judged
 # (MIN_CREATED_AT of checkBlossomSpam.mjs). The rest are orphans and are skipped.
-# Nothing is ever deleted here. Exit status 1 if a step or a check failed.
+# No backup is ever deleted here. Exit status 1 if a step or a check failed.
 # Needs ssh, rsync, zstd and sha256sum here; python3 and rsync on the server.
 # See README.md, "The relay and the Blossom server".
 set -euo pipefail
@@ -39,6 +40,9 @@ BLOSSOM_DATA="${WS_BLOSSOM_DATA:-/root/blossom-server/data}"
 STRFRY_BIN="${WS_STRFRY_BIN:-/usr/local/bin/strfry}"
 STRFRY_CONF="${WS_STRFRY_CONF:-/etc/strfry/strfry.conf}"
 STRFRY_USER="${WS_STRFRY_USER:-strfry}"
+# The files are fetched this many bytes at a time and compressed in between, so
+# the uncompressed files of one batch are all the extra room a run needs.
+BATCH_BYTES="${WS_BATCH_BYTES:-4294967296}"
 
 all_blobs=0; no_blobs=0; verify_only=0
 args=()
@@ -63,40 +67,69 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 for tool in ssh rsync zstd awk; do
   command -v "$tool" >/dev/null || fail "$tool is not installed here"
 done
-if command -v sha256sum >/dev/null; then sha256() { sha256sum "$1" | cut -d' ' -f1; }
-elif command -v shasum >/dev/null; then sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# sha256 of what it reads
+if command -v sha256sum >/dev/null; then sha256() { sha256sum | cut -d' ' -f1; }
+elif command -v shasum >/dev/null; then sha256() { shasum -a 256 | cut -d' ' -f1; }
 else fail "neither sha256sum nor shasum is installed here"; fi
 
 human() { awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'; }
 
 blobs_dir="$dest/blossom/blobs"
+incoming="$dest/blossom/.incoming"
+blob_name='^[0-9a-f]{64}(\.[A-Za-z0-9]+)*$'
 
-# Hash the given local blobs (names relative to blobs_dir, one per line on
-# stdin) against their names. A file that does not match is moved out of the
-# way, so that the next run fetches it again and reports again.
-check_blobs() {
-  local name bad=0 count=0
+# the blobs in a directory, one name per line
+blobs_in() { (cd "$1" && find . -maxdepth 1 -type f | sed 's|^\./||' | grep -E "$blob_name" | sort) || true; }
+
+# A file that does not match its name is moved out of the way, so that the next
+# run fetches it again and reports again.
+bad_blob() {
+  mkdir -p "$dest/blossom/bad"
+  mv -f "$1" "$dest/blossom/bad/"
+  echo "BAD  $(basename "$1"): content does not match its name, moved to $dest/blossom/bad/" >&2
+}
+
+# Store what rsync delivered: each file in .incoming/ becomes blobs/<name>.zst
+# and is removed. Before that the compressed file is read back and hashed against
+# the name, so what is stored is known to decompress to the file the name stands for.
+pack_incoming() {
+  local name bad=0
+  packed_count=0; packed_raw=0; packed_stored=0
   while IFS= read -r name; do
-    [ -f "$blobs_dir/$name" ] || continue
-    count=$((count + 1))
-    if [ "$(sha256 "$blobs_dir/$name")" != "${name%%.*}" ]; then
-      mkdir -p "$dest/blossom/bad"
-      mv -f "$blobs_dir/$name" "$dest/blossom/bad/$name"
-      echo "BAD  $name: content does not match its name, moved to $dest/blossom/bad/" >&2
+    zstd -q -f -9 -T0 "$incoming/$name" -o "$tmp/pack.zst" \
+      || fail "could not compress $name (disk full?); it stays in $incoming and is stored by the next run"
+    if [ "$(zstd -dc "$tmp/pack.zst" | sha256)" != "${name%%.*}" ]; then
+      rm -f "$tmp/pack.zst"
+      bad_blob "$incoming/$name"
       bad=1
+      continue
     fi
-  done
-  echo "  $count file(s) hashed"
+    packed_raw=$((packed_raw + $(wc -c < "$incoming/$name")))
+    packed_stored=$((packed_stored + $(wc -c < "$tmp/pack.zst")))
+    mv -f "$tmp/pack.zst" "$blobs_dir/$name.zst"
+    rm -f "$incoming/$name"
+    packed_count=$((packed_count + 1))
+  done < <(blobs_in "$incoming")
   return "$bad"
 }
 
 if [ "$verify_only" = 1 ]; then
   [ -d "$blobs_dir" ] || fail "no Blossom files in $blobs_dir"
   echo "Hashing the Blossom files in $blobs_dir ..."
-  (cd "$blobs_dir" && find . -maxdepth 1 -type f | sed 's|^\./||' | sort) > "$dest/blossom/.verify-list"
-  status=0
-  check_blobs < "$dest/blossom/.verify-list" || status=1
-  rm -f "$dest/blossom/.verify-list"
+  status=0; count=0
+  while IFS= read -r name; do
+    count=$((count + 1))
+    case "$name" in
+      *.zst) got="$(zstd -dc "$blobs_dir/$name" 2>/dev/null | sha256)" || true ;;
+      # stored as it was by the first version of this script; the next run compresses it
+      *) got="$(sha256 < "$blobs_dir/$name")" ;;
+    esac
+    if [ "$got" != "${name%%.*}" ]; then
+      bad_blob "$blobs_dir/$name"
+      status=1
+    fi
+  done < <(blobs_in "$blobs_dir")
+  echo "  $count file(s) hashed"
   [ "$status" = 0 ] && echo "all match"
   exit "$status"
 fi
@@ -245,7 +278,7 @@ echo "[3/4] Blossom: snapshot of the index ..."
 index="$dest/blossom/sqlite-$stamp.db.zst"
 remote_py snapshot > "$tmp/sqlite.db" 2> "$tmp/snapshot.err" || { cat "$tmp/snapshot.err" >&2; fail "the snapshot of the Blossom index failed"; }
 want="$(sed -n 's/^sha256=//p' "$tmp/snapshot.err")"
-if [ -z "$want" ] || [ "$(sha256 "$tmp/sqlite.db")" != "$want" ]; then
+if [ -z "$want" ] || [ "$(sha256 < "$tmp/sqlite.db")" != "$want" ]; then
   cat "$tmp/snapshot.err" >&2
   fail "the Blossom index arrived damaged (its hash differs from the one the server took); not stored"
 fi
@@ -331,32 +364,68 @@ if [ ! -s "$tmp/wanted" ]; then
   exit "$status"
 fi
 
-# room for what is not here yet (or is here with another size)
-need=0
-while IFS=$'\t' read -r name size _; do
-  have=-1
-  [ -f "$blobs_dir/$name" ] && have="$(wc -c < "$blobs_dir/$name")"
-  [ "$have" -eq "$size" ] || need=$((need + size))
-done < <(awk -F'\t' '$4 != "orphan-skipped"' "$report")
-free=$(($(df -Pk "$dest" | awk 'NR == 2 { print $4 }') * 1024))
-echo "  to fetch: $(human "$need"), free here: $(human "$free")"
-[ "$need" -lt "$free" ] || fail "not enough room in $dest for the Blossom files"
-
-# blobs never change, so a file that is here with its size and time is left alone;
-# a transfer that was cut off continues from .partial/ in the next run
-if ! rsync -a --partial-dir=.partial --files-from="$tmp/wanted" --out-format='%n' \
-    -e "${ssh_cmd[*]}" "$remote:$BLOSSOM_DATA/blobs/" "$blobs_dir/" > "$tmp/new"; then
-  echo "ERROR: rsync of the Blossom files from $remote failed; run again to continue" >&2
-  status=1
+# Left by an earlier run: files that arrived but were not stored yet (the run was
+# cut off), and files the first version of this script stored as they were.
+mkdir -p "$incoming"
+find "$incoming" -maxdepth 1 -type f -name '.*' -exec rm -f {} +   # rsync's unfinished temporary files
+if [ -d "$blobs_dir/.partial" ] && [ ! -e "$incoming/.partial" ]; then
+  mv "$blobs_dir/.partial" "$incoming/.partial"
 fi
-grep -v '/$' "$tmp/new" > "$tmp/new-files" || true
-echo "  checking the fetched files against their names ..."
-check_blobs < "$tmp/new-files" || status=1
+while IFS= read -r name; do
+  case "$name" in *.zst) ;; *) mv "$blobs_dir/$name" "$incoming/$name" ;; esac
+done < <(blobs_in "$blobs_dir")
+pack_incoming || status=1
+[ "$packed_count" -eq 0 ] || echo "  $packed_count file(s) of an earlier run compressed: $(human "$packed_raw") stored as $(human "$packed_stored")"
+
+# What is not here yet, in batches of BATCH_BYTES. Blobs never change, so a
+# file that is stored is never fetched again.
+awk -F'\t' -v OFS='\t' '$4 != "orphan-skipped" { print $1, $2 }' "$report" |
+  while IFS=$'\t' read -r name size; do
+    [ -f "$blobs_dir/$name.zst" ] || printf '%s\t%s\n' "$name" "$size"
+  done |
+  awk -F'\t' -v OFS='\t' -v limit="$BATCH_BYTES" '
+    BEGIN { batch = 1 }
+    { if (bytes > 0 && bytes + $2 > limit) { batch++; bytes = 0 }
+      bytes += $2; print batch, $1, $2 }' > "$tmp/fetch.tsv"
+free_here() { echo $(($(df -Pk "$dest" | awk 'NR == 2 { print $4 }') * 1024)); }
+if [ -s "$tmp/fetch.tsv" ]; then
+  batches="$(tail -n 1 "$tmp/fetch.tsv" | cut -f1)"
+  need="$(awk -F'\t' '{ bytes += $3 } END { printf "%d\n", bytes }' "$tmp/fetch.tsv")"
+  echo "  to fetch: $(wc -l < "$tmp/fetch.tsv" | tr -d ' ') file(s), $(human "$need") before compression, in $batches batch(es); free here: $(human "$(free_here)")"
+  batch=1
+  while [ "$batch" -le "$batches" ]; do
+    awk -F'\t' -v batch="$batch" '$1 == batch { print $2 }' "$tmp/fetch.tsv" > "$tmp/batch"
+    batch_bytes="$(awk -F'\t' -v batch="$batch" '$1 == batch { bytes += $3 } END { printf "%d\n", bytes }' "$tmp/fetch.tsv")"
+    # the files of the batch as they are, plus, at worst, as much again compressed
+    free="$(free_here)"
+    if [ $((batch_bytes * 2)) -ge "$free" ]; then
+      echo "ERROR: not enough room in $dest for the next files: $(human "$batch_bytes") to fetch, twice that needed while they are compressed, $(human "$free") free. What is stored stays; run again to continue" >&2
+      status=1
+      break
+    fi
+    # -z: most of the bytes are APKs, and those hold their code uncompressed, so they
+    # travel at about half their size (measured on files of the server, 2026-12-11).
+    # A transfer that was cut off continues from .partial/ in the next run.
+    fetched=1
+    rsync -az --partial-dir=.partial --files-from="$tmp/batch" \
+      -e "${ssh_cmd[*]}" "$remote:$BLOSSOM_DATA/blobs/" "$incoming/" || fetched=0
+    pack_incoming || status=1
+    echo "  batch $batch/$batches: $packed_count file(s), $(human "$packed_raw") stored as $(human "$packed_stored")"
+    if [ "$fetched" = 0 ]; then
+      echo "ERROR: rsync of the Blossom files from $remote failed; run again to continue" >&2
+      status=1
+      break
+    fi
+    batch=$((batch + 1))
+  done
+else
+  echo "  every file is here already"
+fi
 
 # every wanted file must be here now
 lacking=0
 while IFS= read -r name; do
-  [ -f "$blobs_dir/$name" ] || lacking=$((lacking + 1))
+  [ -f "$blobs_dir/$name.zst" ] || lacking=$((lacking + 1))
 done < "$tmp/wanted"
 if [ "$lacking" -gt 0 ]; then
   echo "ERROR: $lacking file(s) that should have been copied are not here" >&2
