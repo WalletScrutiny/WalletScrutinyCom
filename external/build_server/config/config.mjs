@@ -60,8 +60,13 @@ export const HOURS_BETWEEN_EXECUTIONS = 1;
 // Seconds to wait after the first new asset before waking (a bundle
 // registration arrives as several events in a row).
 export const ASSET_WATCH_DEBOUNCE_SECONDS = 30;
-// Minutes between watchdog checks that re-open the subscription on relays that
-// are disconnected (set to 0 to disable the watchdog).
+// Seconds to wait before a relay's closed subscription is opened again: the
+// first value after the first failure, the next after each further failure in
+// a row, the last one from then on.
+export const ASSET_WATCH_RETRY_SECONDS = [10, 30, 60, 120, 300];
+// Minutes between watchdog checks. A check re-opens every subscription when
+// closed-connection-guard.mjs has ignored a lost send since the last one (set
+// to 0 to disable the watchdog).
 export const ASSET_WATCH_WATCHDOG_MINUTES = 5;
 
 // Feature flag: when true, mainProcess also refreshes desktop/hardware wallet

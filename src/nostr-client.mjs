@@ -123,8 +123,10 @@ export async function connectNostr(options = {}) {
   connectionPromise = (async () => {
     if (!pool) {
       // poolOptions are only applied when the shared pool is first created
-      // (e.g. `{ enablePing: true, enableReconnect: true }` for long-running
-      // processes that keep subscriptions open).
+      // (e.g. `{ enablePing: true }` for long-running processes that keep
+      // subscriptions open). Not `enableReconnect` with nostr-tools 2.23.8: a
+      // relay handshake that finishes after a connect timeout then ends a Node
+      // process (external/build_server/closed-connection-guard.mjs).
       pool = new SimplePool(poolOptions);
     }
 

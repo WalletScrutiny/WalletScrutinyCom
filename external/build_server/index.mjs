@@ -287,8 +287,8 @@ async function sleepUntilNextCycle() {
 }
 
 // Before the first relay connection: see closed-connection-guard.mjs. The lost
-// message is usually the Asset Registry subscription, so have the watchdog
-// send it again.
+// message may be an Asset Registry subscription, so have the watchdog send
+// them again.
 installClosedConnectionGuard({
   onIgnored: () => assetWatcher?.requestReopen('a send on a closed relay connection was ignored'),
 });

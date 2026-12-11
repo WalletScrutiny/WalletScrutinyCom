@@ -10,7 +10,8 @@ export function isSendOnClosedConnection(reason) {
 }
 
 /**
- * Keeps one known nostr-tools fault from ending the process.
+ * Keeps one known nostr-tools fault from ending the process. A safety net: the
+ * build server no longer uses `enableReconnect`, the one way known to raise it.
  *
  * With `enableReconnect`, nostr-tools 2.23.8 keeps a relay's subscriptions
  * while it reconnects. If a query then connects to that relay with a timeout

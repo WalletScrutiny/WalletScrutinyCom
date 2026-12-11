@@ -85,6 +85,13 @@ export function requireNostrPool() {
   return pool;
 }
 
+// Long-running process with a live subscription (asset-watch.mjs): pings detect
+// dead sockets. No enableReconnect: asset-watch.mjs re-opens its subscriptions
+// itself, and the library's reconnect ended the process once
+// (closed-connection-guard.mjs). test/asset-watch.test.mjs runs a relay drop
+// with these options.
+export const NOSTR_POOL_OPTIONS = { enablePing: true };
+
 export async function connectToNostr(nostrPrivateKey) {
   appLog.info('Connecting to Nostr relays...');
 
@@ -94,9 +101,7 @@ export async function connectToNostr(nostrPrivateKey) {
     relayUrls: eventRelayUrls,
     connectTimeoutMs: 2000,
     privateKey: nostrPrivateKey,
-    // Long-running process with a live subscription (asset-watch.mjs): detect
-    // dead sockets with pings and let nostr-tools reconnect and re-subscribe.
-    poolOptions: { enablePing: true, enableReconnect: true },
+    poolOptions: NOSTR_POOL_OPTIONS,
     onRelayConnect: (relay) => {
       appLog.info(`Connected to relay: ${relay.url}`);
     },

@@ -115,12 +115,14 @@ describe('closed-connection guard on real processes', () => {
     assert.doesNotMatch(result.stdout, /still alive/);
   });
 
-  // Real nostr-tools pool against a local fake relay: see the fixture. It
-  // describes nostr-tools 2.23.8; another version behaves differently in this
-  // sequence and fails here, which is the cue to re-check the guard.
-  test('a relay handshake that completes after the connect timeout no longer ends the process', () => {
-    const child = fileURLToPath(new URL('./fixtures/closed-connection-child.mjs', import.meta.url));
-    const result = runNode([child]);
+  // Real nostr-tools pool against a local fake relay, with the library's own
+  // reconnect switched on to raise the real error (the build server no longer
+  // uses it): see the fixture. It describes nostr-tools 2.23.8; another
+  // version behaves differently in this sequence and fails here, which is the
+  // cue to re-check the guard.
+  test('the real nostr-tools error is ignored and the subscription is sent again', () => {
+    const child = fileURLToPath(new URL('./fixtures/relay-drop-child.mjs', import.meta.url));
+    const result = runNode([child, '--library-reconnect']);
     const steps = Object.fromEntries(result.stdout.trim().split('\n').filter(Boolean).map((line) => {
       const { step, ...data } = JSON.parse(line);
       return [step, data];
@@ -130,7 +132,7 @@ describe('closed-connection guard on real processes', () => {
     assert.deepEqual(steps.subscribed, { requests: 1 });
     assert.deepEqual(steps['connect-timeout'], { timedOut: true });
     assert.deepEqual(steps['survived-late-open'], { ignored: 1 });
-    // Every relay looks connected, so only the reopen request can trigger this.
+    // The relay looks connected, so only the reopen request can trigger this.
     assert.deepEqual(steps.reconnected, { allConnected: true });
     assert.deepEqual(steps.reopened, { newRequests: 1, reopenCount: 1 });
     assert.deepEqual(steps['event-delivered'], { delivered: true });
