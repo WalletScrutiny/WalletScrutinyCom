@@ -6,6 +6,12 @@ import { AstAnalyser } from '@nodesecure/js-x-ray';
 import { SHOW_ONLY_FIRST_X_ALERTS } from '../config.mjs';
 import { getJavaScriptFiles } from '../jsFiles.mjs';
 
+// js-x-ray calls RegExp.escape (Node 24+) while checking for freejsobfuscator
+// output. On Node 22 that throws, and the file was skipped without a warning.
+if (typeof RegExp.escape !== 'function') {
+  RegExp.escape = (string) => String(string).replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+}
+
 const JS_TEST_DIR_NAMES = new Set([
   'test', 'tests', '__tests__', 'spec', 'specs', '__spec__', 'e2e', 'integration'
 ]);
