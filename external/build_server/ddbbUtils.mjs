@@ -141,6 +141,26 @@ export function findErroredAttemptForBuildScript(row) {
 }
 
 /**
+ * How many build scripts ended in error for the same build target, as in
+ * findErroredAttemptForBuildScript.
+ * @param {Object} row - { appId, platform, version, arch, type, assetKey? }
+ * @returns {number}
+ */
+export function countErroredScripts(row) {
+  const database = getDb();
+  return database.prepare(`
+    SELECT COUNT(DISTINCT buildScriptEventId) AS n
+    FROM verifications
+    WHERE appId = @appId
+      AND platform = @platform
+      AND ${SAME_TARGET}
+      AND arch = @arch
+      AND type = @type
+      AND endResult = 'error'
+  `).get(withAssetKey(row)).n;
+}
+
+/**
  * How often in a row a build script's run on the same build target ended
  * without a final result and is to be tried again: a package-server outage
  * (endResult 'outage', see outage-retry.mjs) or no verdict ('no_verdict', see

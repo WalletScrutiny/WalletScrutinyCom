@@ -76,6 +76,20 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.equal(out.timedOutProblems, 1);
     assert.deepEqual(out.timedOutAgain, ['error']);
 
+    // Only builds no other alert covered: not 1.0.0 (no verdict), 2.0.0
+    // (outage), 4.0.0 before its last script, nor iOS.
+    assert.deepEqual(out.chainedLast, ['no_verdict', 'no_verdict', 'error', 'error']);
+    assert.deepEqual(out.unpublished, ['error']);
+    assert.deepEqual(out.rerun, ['no_verdict', 'no_verdict', 'error']);
+    assert.equal(out.failedBuildAlerts.length, 4);
+    const [rerun, chainedLast, timedOut, unpublished] = out.failedBuildAlerts;
+    assert.equal(rerun.version, '1.0.0');
+    assert.equal(rerun.scripts, 1);
+    assert.match(rerun.reason, /^exited with code 1 after \d+ s and wrote no verdict$/);
+    assert.deepEqual(chainedLast, { version: '4.0.0', scripts: 2, reason: 'was stopped at the time limit' });
+    assert.deepEqual(timedOut, { version: '5.0.0', scripts: 1, reason: 'was stopped at the time limit' });
+    assert.deepEqual(unpublished, { version: '6.0.0', scripts: 1, reason: 'ran, but ABS could not publish its result' });
+
     assert.equal(out.alerts.length, 1);
     const [alert] = out.alerts;
     assert.deepEqual(

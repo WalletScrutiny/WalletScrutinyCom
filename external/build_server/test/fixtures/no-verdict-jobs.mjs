@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { addJobToQueue, queue } from '../../verifications.mjs';
-import { initDb } from '../../ddbbUtils.mjs';
+import { initDb, update as updateRow } from '../../ddbbUtils.mjs';
 import { BUILD_DIR_PREFIX, CAST_DIR } from '../../config/config.mjs';
 
 // Nothing may reach a real relay: the alert key is not set up either.
@@ -95,6 +95,22 @@ try {
   out.timedOutAgain = await runJob(slow);
   // An iOS job (it runs ABS's own driver) reports its failures itself.
   out.ios = await runJob(job('3.0.0', 'ios', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
+  // Every script of a build ended in error, and no other alert said so (#1044).
+  // The second and last script of 4.0.0 is stopped at the time limit.
+  out.chainedLast = await runJob(job('4.0.0', 'chained-last', 'exec sleep 30', { timeoutMs: 2000 }));
+  // A run ABS could not publish (the publish step marks the row as error).
+  out.unpublished = await runJob(job('6.0.0', 'unpublished', 'printf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml', {
+    publishResult: async (...args) => { updateRow(args[9], { endResult: 'error' }); }
+  }));
+  // 1.0.0 run again after its rows were deleted: its no-verdict alert went out
+  // before, so this time the all-scripts alert says it.
+  db.prepare('DELETE FROM verifications WHERE version = ?').run('1.0.0');
+  await runJob(noVerdict);
+  letSixHoursPass();
+  await runJob(noVerdict);
+  letSixHoursPass();
+  out.rerun = await runJob(noVerdict);
+  out.failedBuildAlerts = db.prepare('SELECT version, scripts, reason FROM failed_build_alerts ORDER BY version').all();
   out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();
   out.outageAlerts = db.prepare('SELECT version, tries FROM outage_alerts').all();
 } finally {

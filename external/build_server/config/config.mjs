@@ -102,6 +102,13 @@ export const REGRESSION_ALERT_PROFILE = {
 // 2026-12-08: Swiss Bitcoin Pay's 3.0.1 ftbfs after a not_reproducible base went
 // unalerted for 3 days because the app was not listed.
 export const REGRESSION_ALERT_APP_IDS = [];
+// Hours of rounds skipped in a row, because the project relay's answer was
+// incomplete (GitLab #1037), before ABS alerts it (#1044). Rounds run hourly,
+// so this is six skipped rounds: a relay restart or a slow page clears within
+// one or two, and a shorter limit would alert on those. Six hours is also how
+// long ABS already lets one build run (QUEUE_TIMEOUT_HOURS) or a retry wait
+// (OUTAGE_RETRY_HOURS).
+export const RELAY_INCOMPLETE_ALERT_HOURS = 6;
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).

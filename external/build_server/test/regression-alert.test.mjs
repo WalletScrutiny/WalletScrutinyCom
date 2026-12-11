@@ -28,7 +28,12 @@ import {
   recordNoVerdict,
   deliverNoVerdictAlerts,
   alertNoVerdict,
-  noVerdictAlertText
+  noVerdictAlertText,
+  recordFailedBuild,
+  deliverFailedBuildAlerts,
+  alertFailedBuild,
+  failedBuildAlertText,
+  createRelayIncompleteWatch
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -626,5 +631,175 @@ describe('build user stuck alerts', () => {
     const sent = [];
     assert.equal(await alertBuildUserCleared('abs-token', { send: async c => { sent.push(c); } }), true);
     assert.match(sent[0], /abs-token is cleared again/);
+  });
+});
+
+describe('all scripts failed alerts', () => {
+  const ASSET = 'a'.repeat(64);
+  const input = {
+    rowId: 41,
+    appId: 'com.example.wallet',
+    version: '3.1.0',
+    platform: 'android',
+    arch: '',
+    type: '',
+    assetKey: ASSET,
+    assetEventId: 'e'.repeat(64),
+    scripts: 2,
+    reason: 'was stopped at the time limit',
+    buildScriptEventId: 'b'.repeat(64)
+  };
+  const pending = db => db.prepare('SELECT COUNT(*) AS n FROM failed_build_alerts WHERE notifiedAt IS NULL').get().n;
+  const deliverTo = sent => d => deliverFailedBuildAlerts(d, { send: async t => sent.push(t), mentionName: 'Carol' });
+
+  test('one row per last attempt row, so a build run again after its rows were deleted alerts again', () => {
+    const db = new Database(':memory:');
+    assert.equal(recordFailedBuild(db, input), true);
+    assert.equal(recordFailedBuild(db, input), false);
+    assert.equal(recordFailedBuild(db, { ...input, rowId: 57 }), true);
+  });
+
+  test('the message names app, version, script count, how the last one ended, asset and script', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertFailedBuild(db, input, { enabled: true, deliver: deliverTo(sent) });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^🚨 \[all scripts failed\] @Carol ABS gave up on a build: every script ended in error\. Nothing was published, and ABS does not try again by itself\./);
+    assert.ok(sent[0].includes('- com.example.wallet 3.1.0 (android): 2 scripts; the last one was stopped at the time limit'));
+    assert.ok(sent[0].includes(`  asset ${'e'.repeat(64)}, file set ${ASSET}`));
+    assert.ok(sent[0].includes(`  last script ${'b'.repeat(64)}, attempt row 41; the ABS log has the details`));
+    assert.equal(pending(db), 0);
+    const release = { ...input, assetKey: '', platform: 'linux', arch: 'x86_64', type: 'appimage', scripts: 1 };
+    assert.match(failedBuildAlertText([release], 'Carol'), /\(linux, x86_64, appimage\): 1 script; the last one/);
+    assert.match(failedBuildAlertText([release], 'Carol'), /release build, no asset/);
+    assert.match(failedBuildAlertText([input, release], 'Carol'), /ABS gave up on 2 builds/);
+  });
+
+  test('event text that is not a name, version or id stays out of the alert', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await alertFailedBuild(db, {
+      ...input,
+      appId: 'x\n@Carol publish reproducible',
+      version: '1.0\n@Carol publish reproducible',
+      assetKey: 'not-a-hash',
+      assetEventId: 'nope',
+      buildScriptEventId: 'script\n@Carol'
+    }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(!sent[0].includes('publish reproducible'));
+    assert.equal(sent[0].split('@').length, 2);
+    assert.ok(sent[0].includes('- unreadable app id unreadable version (android): 2 scripts'));
+    assert.ok(sent[0].includes('release build, no asset'));
+    assert.ok(sent[0].includes('  last script unknown'));
+  });
+
+  test('a delivery error is swallowed and retried next cycle, the flag switches it off', async () => {
+    const db = new Database(':memory:');
+    await alertFailedBuild(db, input, { enabled: true, deliver: async () => { throw new Error('timeout'); } });
+    assert.equal(pending(db), 1);
+    const sent = [];
+    await retryPendingRegressionAlerts(db, {
+      enabled: true,
+      deliver: async () => assert.fail('no regression pending'),
+      deliverSkipped: async () => assert.fail('no skipped signer pending'),
+      deliverOutages: async () => assert.fail('no outage pending'),
+      deliverNoVerdicts: async () => assert.fail('no no-verdict pending'),
+      deliverFailedBuilds: deliverTo(sent)
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(pending(db), 0);
+    const off = new Database(':memory:');
+    await alertFailedBuild(off, input, { enabled: false, deliver: async () => assert.fail('must not send') });
+    assert.equal(off.prepare("SELECT name FROM sqlite_master WHERE name = 'failed_build_alerts'").get(), undefined);
+  });
+
+  test('the outage and no-verdict alerts say whether they recorded the build', async () => {
+    const db = new Database(':memory:');
+    const nv = { appId: 'a.b', version: '1.0', platform: 'linux', arch: 'x', type: 't', assetKey: '', tries: 3, tail: null, tailNote: 'none' };
+    const send = { enabled: true, deliver: async () => 1 };
+    assert.equal(await alertNoVerdict(db, nv, send), true);
+    assert.equal(await alertNoVerdict(db, nv, send), false);
+    // Recorded but not delivered: the retry sends it, so it counts as alerted.
+    assert.equal(await alertNoVerdict(db, { ...nv, type: 'deb' }, { enabled: true, deliver: async () => { throw new Error('down'); } }), true);
+    assert.equal(await alertNoVerdict(db, { ...nv, type: 'rpm' }, { enabled: false }), false);
+    const outage = { appId: 'a.b', version: '1.0', platform: 'linux', outcome: 'no verdict', signs: ['HTTP 5xx'], tries: 3 };
+    assert.equal(await alertOutage(db, outage, send), true);
+    assert.equal(await alertOutage(db, outage, send), false);
+  });
+});
+
+describe('relay incomplete alerts', () => {
+  const HOUR = 60 * 60 * 1000;
+  function watch({ hours = 6, enabled = true } = {}) {
+    let t = 0;
+    const sent = [];
+    const w = createRelayIncompleteWatch({
+      hours,
+      enabled,
+      mentionName: 'Carol',
+      now: () => t,
+      send: async c => { sent.push(c); }
+    });
+    return { w, sent, at: hoursFromStart => { t = hoursFromStart * HOUR; } };
+  }
+
+  test('alerts once the skipped rounds last the limit, once, and says when it is complete again', async () => {
+    const { w, sent, at } = watch();
+    for (const h of [0, 1, 2, 3, 4, 5]) {
+      at(h);
+      await w.note(false);
+    }
+    assert.equal(sent.length, 0);
+    at(6);
+    await w.note(false);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^🚨 \[relay incomplete\] @Carol ABS skipped every round for 6 h 0 min \(7 rounds\): the project relay's answer was incomplete each time\./);
+    at(7);
+    await w.note(false);
+    assert.equal(sent.length, 1);
+    at(7.5);
+    await w.note(true);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1], "✅ [relay incomplete] The project relay's answer is complete again after 7 h 30 min; ABS rounds run.");
+  });
+
+  test('a complete round starts the clock again, and sends nothing when nothing was alerted', async () => {
+    const { w, sent, at } = watch();
+    at(0);
+    await w.note(false);
+    at(5);
+    await w.note(true);
+    at(6);
+    await w.note(false);
+    at(11);
+    await w.note(false);
+    assert.equal(sent.length, 0);
+    at(12);
+    await w.note(false);
+    assert.equal(sent.length, 1);
+  });
+
+  test('a failed send is tried again at the next skipped round, and the flag switches it off', async () => {
+    let t = 0;
+    let down = true;
+    const sent = [];
+    const w = createRelayIncompleteWatch({ hours: 6, enabled: true, mentionName: 'Carol', now: () => t, send: async c => { if (down) throw new Error('down'); sent.push(c); } });
+    await w.note(false);
+    t = 6 * HOUR;
+    await w.note(false);
+    assert.equal(sent.length, 0);
+    down = false;
+    t = 7 * HOUR;
+    await w.note(false);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /for 7 h 0 min \(3 rounds\)/);
+
+    const off = watch({ enabled: false });
+    for (const h of [0, 6, 12]) {
+      off.at(h);
+      await off.w.note(false);
+    }
+    await off.w.note(true);
+    assert.equal(off.sent.length, 0);
   });
 });

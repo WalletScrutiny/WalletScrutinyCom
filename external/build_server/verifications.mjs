@@ -37,8 +37,8 @@ import { IOS_PLATFORM } from './ios/config.mjs';
 import { readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
-import { findErroredAttemptForBuildScript, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
-import { alertIfRegression, alertNoVerdict, alertOutage, alertSkippedSigner } from './regression-alert.mjs';
+import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
+import { alertFailedBuild, alertIfRegression, alertNoVerdict, alertOutage, alertSkippedSigner, relayIncompleteWatch } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import { outputTail, redactedOutput } from './output-tail.mjs';
 import {
@@ -414,6 +414,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
 
   const { assets, complete } = await getAllAssetsForTheseAppIds(appIds);
   appLog.debug(`# assets for appIds with build scripts: ${assets.length}`);
+  await relayIncompleteWatch.note(complete);
   if (!complete) {
     // A part of the registry says nothing about which assets are new; the next round asks again.
     appLog.warn('Asset registrations from the project relay are incomplete: skipping this round (GitLab #1037).');
@@ -814,12 +815,46 @@ export async function addJobToQueue({
   appLog.info(`[QUEUE_INFO] Added verification row to database before queueing job: rowId=${dbVerificationRowId}, verificationId=${verification.id}, buildScriptEventId=${buildShFileEvent?.id ?? ''}, assetKey=${assetKey ?? ''}`);
 
   appLog.info(`[QUEUE_INFO] Add job to queue: architecture: ${architecture}, type: ${type}, new wallet version: ${newWalletVersion} - ${scriptPathForLog} ***`);
-  const markVerificationAttemptAsError = () => {
+  // With no other script left, the build is given up: every script of it
+  // ended in error. Carol is alerted unless an alert for this run went out
+  // already. iOS jobs report their failures themselves (#1044). Never throws:
+  // it also runs in the job's last catch.
+  const alertIfLastScript = async reason => {
+    try {
+      if (prepareLaunch || hasNextScript()) {
+        return;
+      }
+      await alertFailedBuild(initDb(), {
+        rowId: dbVerificationRowId,
+        appId,
+        version: newWalletVersion,
+        platform,
+        arch: architecture ?? '',
+        type: type ?? '',
+        assetKey: assetKey ?? '',
+        assetEventId: asset?.id ?? null,
+        scripts: countErroredScripts(verificationAttemptRow),
+        reason,
+        buildScriptEventId: buildShFileEvent?.id ?? null
+      });
+    } catch (error) {
+      appLog.error(`[FAILED_BUILD_ALERT] rowId=${dbVerificationRowId}: not checked or not alerted: ${error?.message ?? error}`);
+    }
+  };
+  const markVerificationAttemptAsError = async (reason, { alerted = false } = {}) => {
     updateVerificationRow(dbVerificationRowId, { endResult: 'error' });
     appLog.info(`[QUEUE_INFO] Updated verification row after compilation problem: rowId=${dbVerificationRowId}, endResult=error`);
     if (onCompilationProblem) {
       onCompilationProblem();
     }
+    if (!alerted) {
+      await alertIfLastScript(reason);
+    }
+  };
+  // Set by the outage and no-verdict alerts: true when they recorded this run.
+  let alertedForRun = false;
+  const noteAlert = alert => async (...args) => {
+    alertedForRun = await alert(...args);
   };
 
   const job = queue.addJob(
@@ -829,7 +864,7 @@ export async function addJobToQueue({
       // A script that ran to its end leaves a cast, which holdBackOutage and
       // holdBackNoVerdict read. A script stopped at the time limit did not: it
       // stays an error, never retried or alerted as a run without a verdict.
-      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null };
+      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null, timedOut: Boolean(err?.timedOut), signal: err?.signal ?? null };
     }),
     {
       appId,
@@ -857,16 +892,18 @@ export async function addJobToQueue({
     }
     // An outage run is never published, whether it is tried again or given up.
     // Nor is any other run without a verdict; iOS reports those itself.
-    const heldBack = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId)
-      ?? (prepareLaunch ? null : await holdBackNoVerdict(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { assetEventId: asset?.id ?? null, hasNextScript }));
+    const outage = await holdBackOutage(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { alert: noteAlert(alertOutage) });
+    const heldBack = outage
+      ?? (prepareLaunch ? null : await holdBackNoVerdict(returnParamsFromCompilationJob, verificationAttemptRow, dbVerificationRowId, { assetEventId: asset?.id ?? null, hasNextScript, alert: noteAlert(alertNoVerdict) }));
     if (heldBack) {
       if (heldBack === 'gave-up') {
-        markVerificationAttemptAsError();
+        const reason = outage ? 'showed a package-server outage in every try' : failureReason(returnParamsFromCompilationJob);
+        await markVerificationAttemptAsError(reason, { alerted: alertedForRun });
       }
       return;
     }
     if (!returnParamsFromCompilationJob || returnParamsFromCompilationJob.failed) {
-      markVerificationAttemptAsError();
+      await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob));
       return;
     }
     appLog.info('Script execution job completed. Creating verification...', returnParamsFromCompilationJob);
@@ -890,12 +927,44 @@ export async function addJobToQueue({
       assetHashes?.length ? assetHashes : [verificationHash ?? fileHash].filter(Boolean),
       dbVerificationRowId
     );
-  })).catch(error => {
+    // Publishing marks the row as error itself when it has nothing to publish
+    // (no binary hash, an unreadable cast); no next script is queued then.
+    if (getVerificationRow(dbVerificationRowId)?.endResult === 'error') {
+      await alertIfLastScript('ran, but ABS could not publish its result');
+    }
+  })).catch(async error => {
     if (!markInterruptedIfStopping()) {
-      markVerificationAttemptAsError();
+      await markVerificationAttemptAsError('failed while ABS handled its result');
     }
     appLog.error(`[QUEUE_INFO] Queued compilation job failed before returning a result: rowId=${dbVerificationRowId}`, error);
   });
+}
+
+/**
+ * How a job that left no publishable result ended, as fixed text for the
+ * [all scripts failed] alert: `result` as the job returned it. Never build
+ * output: an error message can carry what the script printed.
+ */
+export function failureReason(result) {
+  if (!result) {
+    return 'did not start: its asset could not be used';
+  }
+  if (result.timedOut) {
+    return 'was stopped at the time limit';
+  }
+  if (/^SIG[A-Z0-9]{1,10}$/.test(result.signal ?? '')) {
+    return `was killed (${result.signal})`;
+  }
+  if (Number.isInteger(result.exitCode)) {
+    const ran = Number.isFinite(result.durationSeconds) ? ` after ${Math.round(result.durationSeconds)} s` : '';
+    return result.failed
+      ? `exited with code ${result.exitCode}${ran} and wrote no verdict`
+      : `ended${ran} without a verdict ABS knows`;
+  }
+  if (result.failed) {
+    return 'failed before its script ran (download, unpack or start)';
+  }
+  return 'ended without a verdict ABS knows';
 }
 
 /**
