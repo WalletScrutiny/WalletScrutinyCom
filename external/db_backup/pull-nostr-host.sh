@@ -23,6 +23,8 @@
 # taken (or in the repository's local event backup, backup/nostr-*-events, if
 # there is one), or if it is older than the relay and so cannot be judged
 # (MIN_CREATED_AT of checkBlossomSpam.mjs). The rest are orphans and are skipped.
+# Before it fetches files it estimates the room they need (they compress to about
+# WS_COMPRESSION_FACTOR of their size, 0.55 if not set) and stops if less is free.
 # No backup is ever deleted here. Exit status 1 if a step or a check failed.
 # Needs ssh, rsync, zstd and sha256sum here; python3 and rsync on the server.
 # See README.md, "The relay and the Blossom server".
@@ -43,6 +45,12 @@ STRFRY_USER="${WS_STRFRY_USER:-strfry}"
 # The files are fetched this many bytes at a time and compressed in between, so
 # the uncompressed files of one batch are all the extra room a run needs.
 BATCH_BYTES="${WS_BATCH_BYTES:-4294967296}"
+# What the stored files take of their size on the server, estimated: the room a
+# run needs is worked out from it before any file is fetched. Measured on the
+# server's files, 2026-12-11: APKs (two thirds of the bytes) are stored at 0.44,
+# casts and logs below 0.1, other archives do not shrink; together about 0.5.
+# The default is a bit above that, so the estimate errs towards too much room.
+COMPRESSION_FACTOR="${WS_COMPRESSION_FACTOR:-0.55}"
 
 all_blobs=0; no_blobs=0; verify_only=0
 args=()
@@ -51,7 +59,7 @@ while [ "$#" -gt 0 ]; do
     --all-blobs) all_blobs=1 ;;
     --no-blobs) no_blobs=1 ;;
     --verify) verify_only=1 ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 1 ;;
     *) args+=("$1") ;;
   esac
@@ -64,6 +72,9 @@ ssh_cmd=(ssh -o BatchMode=yes)
 [ -n "$key" ] && ssh_cmd+=(-i "$key" -o IdentitiesOnly=yes)
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
+if ! awk -v f="$COMPRESSION_FACTOR" 'BEGIN { exit !(f ~ /^([0-9]+\.?[0-9]*|\.[0-9]+)$/ && f + 0 <= 1) }'; then
+  fail "WS_COMPRESSION_FACTOR must be a number from 0 to 1 (0.55: stored files take 55 % of their size), not '$COMPRESSION_FACTOR'"
+fi
 for tool in ssh rsync zstd awk; do
   command -v "$tool" >/dev/null || fail "$tool is not installed here"
 done
@@ -390,8 +401,25 @@ awk -F'\t' -v OFS='\t' '$4 != "orphan-skipped" { print $1, $2 }' "$report" |
 free_here() { echo $(($(df -Pk "$dest" | awk 'NR == 2 { print $4 }') * 1024)); }
 if [ -s "$tmp/fetch.tsv" ]; then
   batches="$(tail -n 1 "$tmp/fetch.tsv" | cut -f1)"
-  need="$(awk -F'\t' '{ bytes += $3 } END { printf "%d\n", bytes }' "$tmp/fetch.tsv")"
-  echo "  to fetch: $(wc -l < "$tmp/fetch.tsv" | tr -d ' ') file(s), $(human "$need") before compression, in $batches batch(es); free here: $(human "$(free_here)")"
+  # What the run needs: the stored files, estimated, and at its peak the room the
+  # check before each batch asks for (twice the batch) on top of what is stored by then.
+  read -r need stored peak <<< "$(awk -F'\t' -v factor="$COMPRESSION_FACTOR" '
+    { bytes[$1] += $3; total += $3; last = $1 }
+    END {
+      for (batch = 1; batch <= last; batch++) {
+        if (stored + 2 * bytes[batch] > peak) peak = stored + 2 * bytes[batch]
+        stored += factor * bytes[batch]
+      }
+      printf "%.0f %.0f %.0f\n", total, stored, peak
+    }' "$tmp/fetch.tsv")"
+  free="$(free_here)"
+  percent="$(awk -v f="$COMPRESSION_FACTOR" 'BEGIN { printf "%.0f", f * 100 }')"
+  echo "  to fetch: $(wc -l < "$tmp/fetch.tsv" | tr -d ' ') file(s), $(human "$need") before compression, in $batches batch(es)"
+  echo "  disk needed: about $(human "$stored") for the stored files (estimated at $percent % of their size, WS_COMPRESSION_FACTOR=$COMPRESSION_FACTOR), $(human "$peak") at the peak of the run; free in $dest: $(human "$free")"
+  if [ "$peak" -ge "$free" ]; then
+    fail "not enough room in $dest: the run needs about $(human "$peak"), $(human "$free") are free. No Blossom file was fetched; the relay's events and the index are stored. Free some room or name another directory. If you know the files compress better than estimated, set WS_COMPRESSION_FACTOR lower"
+  fi
+  run_raw=0; run_stored=0
   batch=1
   while [ "$batch" -le "$batches" ]; do
     awk -F'\t' -v batch="$batch" '$1 == batch { print $2 }' "$tmp/fetch.tsv" > "$tmp/batch"
@@ -411,6 +439,7 @@ if [ -s "$tmp/fetch.tsv" ]; then
       -e "${ssh_cmd[*]}" "$remote:$BLOSSOM_DATA/blobs/" "$incoming/" || fetched=0
     pack_incoming || status=1
     echo "  batch $batch/$batches: $packed_count file(s), $(human "$packed_raw") stored as $(human "$packed_stored")"
+    run_raw=$((run_raw + packed_raw)); run_stored=$((run_stored + packed_stored))
     if [ "$fetched" = 0 ]; then
       echo "ERROR: rsync of the Blossom files from $remote failed; run again to continue" >&2
       status=1
@@ -418,6 +447,9 @@ if [ -s "$tmp/fetch.tsv" ]; then
     fi
     batch=$((batch + 1))
   done
+  if [ "$run_raw" -gt 0 ]; then
+    echo "  this run: $(human "$run_raw") stored as $(human "$run_stored"), $(awk -v s="$run_stored" -v r="$run_raw" 'BEGIN { printf "%.0f", s * 100 / r }') % of their size (estimated: $percent %)"
+  fi
 else
   echo "  every file is here already"
 fi

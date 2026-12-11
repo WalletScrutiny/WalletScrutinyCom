@@ -331,7 +331,20 @@ included. The files come 4 GB at a time (`WS_BATCH_BYTES`) into
 `blossom/.incoming/` and are compressed from there, so a run needs room for the
 compressed files plus twice one batch. A run that was cut off continues in the
 next one, which also compresses the files an earlier version of the script stored
-as they were. The exit status is 1 if a step failed, a file does not match its
+as they were.
+
+Before it fetches files the script estimates that room and prints it next to the
+free space of the local directory. If less is free, it stops there: no file is
+fetched, the events and the index of that run stay. The estimate takes the stored
+files at 0.55 of their size (`WS_COMPRESSION_FACTOR`, a number from 0 to 1). Measured
+on the server's files it was about 0.5: APKs 0.44, casts and logs below 0.1, other
+archives 1. For the 96 GB of 2026-12-11 that gives 53 GB stored and 59 GB at the
+peak of the run. The run prints what the files really took at its end; if that is
+far from the estimate, set the factor accordingly. A run that still runs out of
+room (the files of one batch shrink less than estimated) stops before that batch
+and continues in the next run.
+
+The exit status is 1 if a step failed, a file does not match its
 name (it is moved to `blossom/bad/` and fetched again next time), or the export
 has less than half the events of the snapshot before it.
 
