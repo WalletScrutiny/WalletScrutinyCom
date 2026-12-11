@@ -300,7 +300,8 @@ job, with an SSH login that can read `/root/blossom-server/data` and run `strfry
 ```
 
 Needs `ssh`, `rsync`, `zstd` and `sha256sum` on your machine, `python3` and
-`rsync` on the server. Both services keep running.
+`rsync` on the server. Both services keep running. The files are compressed for
+the transfer and stored as they are on the server.
 
 | Written below the local directory | What it is |
 | --- | --- |

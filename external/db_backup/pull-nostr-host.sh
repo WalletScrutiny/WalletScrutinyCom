@@ -343,8 +343,10 @@ echo "  to fetch: $(human "$need"), free here: $(human "$free")"
 [ "$need" -lt "$free" ] || fail "not enough room in $dest for the Blossom files"
 
 # blobs never change, so a file that is here with its size and time is left alone;
-# a transfer that was cut off continues from .partial/ in the next run
-if ! rsync -a --partial-dir=.partial --files-from="$tmp/wanted" --out-format='%n' \
+# a transfer that was cut off continues from .partial/ in the next run.
+# -z: most of the bytes are APKs, and those hold their code uncompressed, so they
+# travel at about half their size (measured on files of the server, 2026-12-11)
+if ! rsync -az --partial-dir=.partial --files-from="$tmp/wanted" --out-format='%n' \
     -e "${ssh_cmd[*]}" "$remote:$BLOSSOM_DATA/blobs/" "$blobs_dir/" > "$tmp/new"; then
   echo "ERROR: rsync of the Blossom files from $remote failed; run again to continue" >&2
   status=1
