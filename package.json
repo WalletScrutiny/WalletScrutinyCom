@@ -85,5 +85,8 @@
   },
   "allowScripts": {
     "es5-ext": false
+  },
+  "overrides": {
+    "css-what": "^8.1.0"
   }
 }
