@@ -183,11 +183,11 @@ export function createVerificationQueue({ gate = buildUserGate, concurrency = QU
   const logQueueInfo = () => {
     appLog.info(`[QUEUE_INFO] Waiting (${queue.size})  Running (${queue.pending}): ${JSON.stringify(queue.runningTasks)}`);
   };
-  queue.on('active', logQueueInfo);
-  queue.on('next', logQueueInfo);
-  queue.on('add', resume);
-  queue.on('error', error => {
-    appLog.error(error);
+  queue.addEventListener('active', logQueueInfo);
+  queue.addEventListener('next', logQueueInfo);
+  queue.addEventListener('add', resume);
+  queue.addEventListener('error', event => {
+    appLog.error(event.detail);
     // TODO: We can potentially send a Nostr notification to the user to inform them about the error
   });
   // A finished reset may let a held-back job start.
@@ -937,6 +937,10 @@ export async function addJobToQueue({
       await alertIfLastScript(published?.notPublished ?? 'ran, but ABS could not publish its result');
     }
   })).catch(async error => {
+    // A job dropped by stopStartingJobs() never ran: its row stays 'queued'.
+    if (error?.name === 'AbortError' && isShutdownRequested()) {
+      return;
+    }
     if (!markInterruptedIfStopping()) {
       await markVerificationAttemptAsError('failed while ABS handled its result');
     }
