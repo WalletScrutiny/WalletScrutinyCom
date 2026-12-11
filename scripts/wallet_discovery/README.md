@@ -153,6 +153,11 @@ See [SEARCH_STRATEGIES.md](SEARCH_STRATEGIES.md) for detailed information about:
 - `js-yaml` - YAML processing
 - `Semaphore` (in `../helper.mjs`) - Rate limiting
 
+`package.json` overrides `css-what` to `^8.1.0` to fix GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff.
+The released `cheerio-select` 2.1.0 still pins `css-what` `^6.1.0`; its master already uses 8.1.0.
+Remove the override once `cheerio-select` releases a version newer than 2.1.0.
+`css-what` 8 is ESM-only, so this needs Node 20.19 or newer.
+
 ## Rate Limiting
 
 - **Google Play**: 10 concurrent requests with 1s delays
