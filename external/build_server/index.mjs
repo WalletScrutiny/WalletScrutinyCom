@@ -26,6 +26,7 @@ import { verifyAssetsFromRegistry, processNewReleaseVerification, queue, stopSta
 import { closeDb, initDb, markStaleQueuedAttemptsAsInterrupted } from './ddbbUtils.mjs';
 import { publishAlertProfile, retryPendingRegressionAlerts } from './regression-alert.mjs';
 import { createAssetWatcher, createWakeDebounce } from './asset-watch.mjs';
+import { installClosedConnectionGuard } from './closed-connection-guard.mjs';
 import {
   shouldProcessAppId,
   HOURS_BETWEEN_EXECUTIONS,
@@ -284,6 +285,13 @@ async function sleepUntilNextCycle() {
     };
   });
 }
+
+// Before the first relay connection: see closed-connection-guard.mjs. The lost
+// message may be an Asset Registry subscription, so have the watchdog send
+// them again.
+installClosedConnectionGuard({
+  onIgnored: () => assetWatcher?.requestReopen('a send on a closed relay connection was ignored'),
+});
 
 try {
   await connectToNostr(wsBotNostrPrivateKey);
