@@ -77,7 +77,8 @@ export function createWakeDebounce({
  *   - The watchdog below covers what the library does not: relays that failed
  *     on the first connect (never retried by nostr-tools) or that were down
  *     when the subscription was opened (no subscription created on them). It
- *     re-opens the subscription whenever any configured relay is disconnected.
+ *     re-opens the subscription whenever any configured relay is disconnected,
+ *     or when requestReopen() was called since the last check.
  *
  * Dependencies are injectable for tests.
  */
@@ -101,6 +102,9 @@ export function createAssetWatcher({
   let watchdog = null;
   let stopped = false;
   let reopenCount = 0;
+  // Set by requestReopen(): the next watchdog check re-opens the subscription
+  // even when every relay looks connected.
+  let reopenRequest = null;
   // Re-subscribing from an inclusive `since` re-delivers the last event seen,
   // and several relays deliver the same event; neither must wake the loop twice.
   const seenIds = new Set();
@@ -164,13 +168,15 @@ export function createAssetWatcher({
     }
     const status = relayStatus();
     const down = status.filter(s => !s.connected).map(s => s.url);
-    if (down.length === 0 && subscription) {
+    if (down.length === 0 && subscription && !reopenRequest) {
       return;
     }
     reopenCount++;
-    const why = subscription
-      ? `relays disconnected: ${down.join(', ')}`
-      : 'no subscription';
+    let why = 'no subscription';
+    if (subscription) {
+      why = down.length > 0 ? `relays disconnected: ${down.join(', ')}` : reopenRequest;
+    }
+    reopenRequest = null;
     log.warn(`Asset watch: watchdog re-opening subscription (${why})`);
     open(`watchdog #${reopenCount}`);
   }
@@ -183,6 +189,14 @@ export function createAssetWatcher({
 
   return {
     check,
+    /**
+     * Makes the next watchdog check re-open the subscription whatever the relay
+     * status says. For faults the status cannot show, such as a subscription
+     * request the library failed to send on a relay that is connected again.
+     */
+    requestReopen(why = 'requested') {
+      reopenRequest = why;
+    },
     stop() {
       stopped = true;
       if (watchdog) {

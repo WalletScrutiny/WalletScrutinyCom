@@ -259,6 +259,31 @@ describe('createAssetWatcher', () => {
     watcher.stop();
   });
 
+  test('watchdog re-opens once on request although every relay is connected', () => {
+    const fs = fakeSubscribe();
+    const warnings = [];
+    const watcher = createAssetWatcher({
+      onNewAsset: () => {},
+      subscribe: fs.subscribe,
+      relayStatus: () => [{ url: 'wss://a/', connected: true }],
+      watchdogMs: 0,
+      log: { ...silentLog, warn: message => warnings.push(message) },
+    });
+
+    watcher.requestReopen('a send on a closed relay connection was ignored');
+    assert.equal(fs.calls.length, 1, 'the request waits for the watchdog check');
+
+    watcher.check();
+    assert.equal(fs.calls.length, 2);
+    assert.equal(fs.calls[0].closed, true);
+    assert.equal(watcher.reopenCount, 1);
+    assert.match(warnings.at(-1), /a send on a closed relay connection was ignored/);
+
+    watcher.check();
+    assert.equal(fs.calls.length, 2, 'one request, one re-open');
+    watcher.stop();
+  });
+
   test('requires an onNewAsset callback', () => {
     assert.throws(() => createAssetWatcher({}), /onNewAsset/);
   });
