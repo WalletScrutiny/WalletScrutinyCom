@@ -67,7 +67,7 @@ permalink: /automated-build-server/
 <section class="guide-section" id="writing-scripts">
   <h2>Writing scripts for the ABS</h2>
 
-  <p>To have your script picked up automatically, publish it as an attachment to a manual verification on Nostr and follow the rules in <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/docs/script_verifications.md" target="_blank" rel="noopener noreferrer"><strong>Scripts for Reproducible Verifications</strong></a> on GitLab.</p>
+  <p>To have your script picked up automatically, publish it as an attachment to a manual verification on Nostr and follow the rules in <a href="/build-scripts/"><strong>Build Scripts for Reproducible Verifications</strong></a>.</p>
 
   <p>Users can also download the same script from Nostr and run it locally to verify a binary themselves.</p>
 
