@@ -207,12 +207,19 @@ export function groupVerificationsByAppIdAndSortByVersion(verifications) {
 
 /**
  * Split one app's sorted verifications by the platform tag of their script, so
- * each desktop OS gets the newest script written for it. Legacy-tagged
- * verifications ("desktop", "hardware") form one group, used only when the app
- * has no OS-specific script; otherwise they would build the same release twice.
+ * each desktop OS gets the newest script written for it. Verifications tagged
+ * "desktop" or "hardware" name no OS. When the newest verification is one of
+ * them, its script is the newest for every build, so the app stays one group
+ * (Blockstream Green 3.7.0 is tagged "desktop", its Linux scripts are older).
+ * When an OS-specific one is newer, the older "desktop" ones are left out;
+ * otherwise they would build the same release twice.
  * Each group keeps the input order.
  */
 export function groupVerificationsByScriptPlatform(verifications) {
+  if (verifications.length > 0
+      && !DESKTOP_PLATFORMS.has(getFirstTagValue(verifications[0].verification, 'platform'))) {
+    return [verifications];
+  }
   const byPlatform = new Map();
   const legacy = [];
   for (const entry of verifications) {

@@ -327,6 +327,20 @@ describe('groupVerificationsByScriptPlatform', () => {
     assert.deepEqual(groups.map(g => g.map(e => e.verification.id)), [['new', 'old']]);
   });
 
+  test('keeps the app as one group when its newest verification is tagged "desktop"', () => {
+    // Blockstream Green: 3.7.0 was published as "desktop", 3.6.0 as "linux".
+    // The 3.6.0 script must not rebuild 3.7.0.
+    const grouped = groupVerificationsByAppIdAndSortByVersion([
+      makeVerification({ appId: 'blockstreamgreen', platform: 'linux', version: '3.6.0', created_at: 100, id: 'linux-3.6.0' }),
+      makeVerification({ appId: 'blockstreamgreen', platform: 'desktop', version: '3.7.0', created_at: 200, id: 'desktop-3.7.0' }),
+    ]).get('blockstreamgreen');
+
+    const groups = groupVerificationsByScriptPlatform(grouped);
+
+    assert.deepEqual(groups.map(g => g.map(e => e.verification.id)), [['desktop-3.7.0', 'linux-3.6.0']]);
+    assert.equal(findHighestVerificationInMajor(groups[0], '3.7.0').verification.id, 'desktop-3.7.0');
+  });
+
   test('returns no groups for no verifications', () => {
     assert.deepEqual(groupVerificationsByScriptPlatform([]), []);
   });
