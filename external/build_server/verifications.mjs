@@ -23,6 +23,7 @@ import {
   findArchAndTypeForFile,
   toLegacyPlatform,
   platformForBuildArch,
+  scriptCoversBuild,
   sanitizeFilesystemSegment,
   isBuildScriptFileEvent,
   isShutdownRequested
@@ -657,6 +658,10 @@ export async function processNewReleaseVerification(verification, newWalletVersi
 
       for (const combination of buildCombinations) {
         ({ architecture, type } = combination);
+        if (!scriptCoversBuild(platform, architecture)) {
+          appLog.info(`${appId} | ${newWalletVersion} | ${platform} | ${architecture} | ${type} | the script is for ${platform}, not this build. Skipping...`);
+          continue;
+        }
         const buildPlatform = platformForBuildArch(platform, architecture);
         const safeAppId = sanitizeFilesystemSegment(appId);
         const safeVersion = sanitizeFilesystemSegment(newWalletVersion);
