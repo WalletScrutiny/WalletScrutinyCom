@@ -194,6 +194,26 @@ export function getRetryTries(row) {
 }
 
 /**
+ * Whether a file set of an app was built to an end: some attempt for it ended
+ * in a result, 'error' or anything else that is not tried again. Queued,
+ * interrupted, outage and no-verdict runs are not an end: the set still waits.
+ * @param {Object} row - { appId, platform, assetKey }
+ * @returns {boolean}
+ */
+export function hasFinishedAttemptForAsset(row) {
+  const database = getDb();
+  return Boolean(database.prepare(`
+    SELECT 1
+    FROM verifications
+    WHERE appId = @appId
+      AND platform = @platform
+      AND assetKey = @assetKey
+      AND endResult NOT IN ('queued', 'interrupted', 'outage', 'no_verdict')
+    LIMIT 1
+  `).get(row));
+}
+
+/**
  * Mark attempts still flagged as 'queued' as 'interrupted'. Meant to run once at
  * process start: no job can be queued yet, so any 'queued' row belongs to a
  * previous process that died before recording a result. Such rows would

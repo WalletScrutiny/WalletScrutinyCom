@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
 
-import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackNoVerdict, holdBackOutage, queue, startCompilationJob, uploadBuildLock, uploadCastWithRetry } from '../verifications.mjs';
+import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackNoVerdict, holdBackOutage, queue, startCompilationJob, uploadBuildLock, uploadCastWithRetry, waitingFileSets } from '../verifications.mjs';
 import { initDb, closeDb, insert, getById, findQueuedOrErroredSimilarAttempt, findErroredAttemptForBuildScript } from '../ddbbUtils.mjs';
 import { DEBUG_APP_IDS } from '../config/config.mjs';
 import { assetBundleRegistrationKind, assetRegistrationKind } from '../nostr-constants.mjs';
@@ -1122,4 +1122,15 @@ test('uploadCastWithRetry: tries again after each wait, and a shutdown ends the 
   await assert.rejects(uploadCastWithRetry(file, { upload: stopsAfterFirst, waitsMs: [60_000, 300_000], stopping: () => stop }), e => e.tries === 1);
   assert.equal(calls, 1);
   assert.ok(Date.now() - started < 5000, 'did not wait for the minute');
+});
+
+test('waitingFileSets: registrations whose file set was not built to an end, iOS left out', () => {
+  const asset = (appId, platform, hash, pubkey = 'c'.repeat(64)) => ({ id: hash, pubkey, kind: 1063, tags: [['i', appId], ['platform', platform], ['version', '1.0'], ['x', hash]] });
+  const done = 'd'.repeat(64);
+  const waiting = waitingFileSets([
+    asset('a.app', 'android', 'a'.repeat(64)),
+    asset('a.app', 'android', done),
+    asset('i.app', 'ios', 'b'.repeat(64)),
+  ], { finished: ({ assetKey }) => assetKey === done });
+  assert.deepEqual(waiting, [{ appId: 'a.app', version: '1.0', pubkey: 'c'.repeat(64) }]);
 });
