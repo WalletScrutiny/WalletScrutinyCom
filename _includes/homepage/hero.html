@@ -50,13 +50,17 @@
   if (!link) return;
 
   link.addEventListener('click', function (event) {
-    const directory = document.getElementById('wallet-directory');
+    const title = document.querySelector('#wallet-directory .home-section__title');
     const directoryInput = document.querySelector('#homepageSearch .query-string');
-    if (!directory || !directoryInput) return;
+    if (!title || !directoryInput) return;
 
     event.preventDefault();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    directory.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    // the title, not the section, so its top padding does not leave a big gap
+    const top = title.getBoundingClientRect().top + window.scrollY - 16;
+    window.scrollTo({ top: top, behavior: reducedMotion ? 'auto' : 'smooth' });
+    // touch screens: no focus, the on-screen keyboard would cover half the page
+    if (window.matchMedia('(pointer: coarse)').matches) return;
     // without preventScroll the browser jumps to the field and skips the animation
     directoryInput.focus({ preventScroll: true });
   });
