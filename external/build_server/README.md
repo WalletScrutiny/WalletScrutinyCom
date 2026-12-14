@@ -284,6 +284,7 @@ When one app has `MANY_WAITING_ALERT_LIMIT` (20) or more file sets waiting to be
 - A set waits while it has no verification and none of its attempts ended: queued, interrupted, outage and no-verdict runs still wait; any other result, `error` included, does not.
 - Once per app (`many_waiting_alerts` table), so a restart does not send it again. A round that finds the app below the limit arms it again.
 - A failed send is tried again next round.
+- The alert names at most ten versions and ten keys per app, most sets first; the others are summed up as "25 more keys (31)".
 
 ### The time limit
 

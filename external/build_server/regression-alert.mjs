@@ -56,10 +56,10 @@
 //
 // When one app has MANY_WAITING_ALERT_LIMIT or more file sets waiting to be
 // built, over all its versions, Carol is told as [many waiting]: the sets per
-// version and the keys that registered them. Once per app until its waiting
-// sets drop below the limit, kept in `many_waiting_alerts` so a restart does
-// not send it again. An alert only: nothing is held back, skipped or
-// reordered.
+// version and the keys that registered them, at most ten of each. Once per
+// app until its waiting sets drop below the limit, kept in
+// `many_waiting_alerts` so a restart does not send it again. An alert only:
+// nothing is held back, skipped or reordered.
 //
 // At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
 // on the same relay, so the alerts show a name in Buzz.
@@ -980,11 +980,19 @@ export function ensureManyWaitingAlertsTable(db) {
   `);
 }
 
-// "1.0 (3), 1.1 (12)": counts by value, most first, ties in order.
-function countedList(values) {
+// How many versions and how many keys one [many waiting] alert names per app.
+const MANY_WAITING_LISTED = 10;
+
+// "1.1 (12), 1.0 (3)": counts by value, most first, ties in order. Only the
+// first MANY_WAITING_LISTED are named; the others become one last entry,
+// "25 more keys (31)", so the message stays short whatever is registered.
+function countedList(values, what) {
   const counts = new Map();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  const sorted = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  if (sorted.length <= MANY_WAITING_LISTED) return sorted;
+  const others = sorted.slice(MANY_WAITING_LISTED);
+  return [...sorted.slice(0, MANY_WAITING_LISTED), [`${others.length} more ${others.length === 1 ? what.slice(0, -1) : what}`, others.reduce((sum, [, n]) => sum + n, 0)]];
 }
 
 export function manyWaitingAlertText(rows, mentionName, limit = MANY_WAITING_ALERT_LIMIT) {
@@ -1034,8 +1042,8 @@ export async function alertManyWaiting(db, waiting, { limit = MANY_WAITING_ALERT
       record.run({
         appId,
         sets: sets.length,
-        versions: JSON.stringify(countedList(sets.map(w => (PLAIN_VERSION.test(w.version ?? '') ? w.version : 'unreadable version')))),
-        keys: JSON.stringify(countedList(sets.map(w => (HEX_HASH.test(w.pubkey ?? '') ? w.pubkey : 'unreadable key'))))
+        versions: JSON.stringify(countedList(sets.map(w => (PLAIN_VERSION.test(w.version ?? '') ? w.version : 'unreadable version')), 'versions')),
+        keys: JSON.stringify(countedList(sets.map(w => (HEX_HASH.test(w.pubkey ?? '') ? w.pubkey : 'unreadable key')), 'keys'))
       });
     }
     const pending = db.prepare('SELECT * FROM many_waiting_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, appId').all();
