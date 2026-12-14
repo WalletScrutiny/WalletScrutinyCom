@@ -163,30 +163,6 @@ permalink: /verifications/
   <p class="note">You only need a Nostr account and a client that supports following other users. If you are new to Nostr, see <a href="/nostr/">getting started with Nostr</a>.</p>
 </section>
 
-<section class="guide-section" id="explore">
-  <h2>Other ways to explore</h2>
-
-  <div class="contribute-grid verifications-explore-grid">
-    <a class="contribute-card" href="/assets/">
-      <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="tags" %}</span>
-      <h2 class="contribute-card__title">Browse the Asset Registry</h2>
-      <p class="contribute-card__desc">View wallet binaries that have been added to the network.</p>
-      <span class="contribute-card__cta">Browse assets {% include icon.html name="arrow-right" %}</span>
-    </a>
-    <a class="contribute-card" href="/verifiers/">
-      <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="user-secret" %}</span>
-      <h2 class="contribute-card__title">Top Build Verifiers</h2>
-      <p class="contribute-card__desc">See the most active community members who verify wallet builds.</p>
-      <span class="contribute-card__cta">View verifiers {% include icon.html name="arrow-right" %}</span>
-    </a>
-    <div class="contribute-card">
-      <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="magnifying-glass" %}</span>
-      <h2 class="contribute-card__title">Wallet Search</h2>
-      <p class="contribute-card__desc">Use the search bar in the navigation to find verifications for a specific Bitcoin wallet.</p>
-    </div>
-  </div>
-</section>
-
 <div class="infoBox guide-note" id="prerequisites">
   <p><strong>View only:</strong> no extra tools are required.</p>
   <p><strong>Contribute:</strong> you need a Nostr browser extension to register assets or publish verifications. See <a href="/nostr/">getting started with Nostr</a>.</p>
