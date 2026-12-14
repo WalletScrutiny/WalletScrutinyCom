@@ -8,6 +8,8 @@ import { fileURLToPath } from 'url';
 import {
   toLegacyPlatform,
   platformForBuildArch,
+  scriptCoversBuild,
+  groupVerificationsByScriptPlatform,
   compareVersions,
   getVersionMajor,
   findHighestVerificationInMajor,
@@ -285,6 +287,67 @@ describe('groupVerificationsByAppIdAndSortByVersion', () => {
 
     assert.equal(grouped.get('a')[0].verification.id, 'newer');
     assert.equal(grouped.get('a')[1].verification.id, 'older');
+  });
+});
+
+// ---- groupVerificationsByScriptPlatform / scriptCoversBuild ------------
+
+describe('groupVerificationsByScriptPlatform', () => {
+  const wrap = (v) => ({ verification: v, version: getFirstTagValue(v, 'version') });
+
+  test('gives each desktop OS its own group, newest first', () => {
+    // Specter 2.5.0 (GitLab #1054): the newest script was the Windows one,
+    // and it was used for the Linux build too.
+    const grouped = groupVerificationsByAppIdAndSortByVersion([
+      makeVerification({ appId: 'specter', platform: 'linux', version: '2.4.0', created_at: 100, id: 'linux' }),
+      makeVerification({ appId: 'specter', platform: 'windows', version: '2.4.0', created_at: 200, id: 'windows' }),
+      makeVerification({ appId: 'specter', platform: 'linux', version: '2.3.0', created_at: 300, id: 'old-linux' }),
+    ]).get('specter');
+
+    const groups = groupVerificationsByScriptPlatform(grouped);
+
+    assert.deepEqual(groups.map(g => g.map(e => e.verification.id)), [['windows'], ['linux', 'old-linux']]);
+  });
+
+  test('drops legacy-tagged scripts when the app has an OS-specific one', () => {
+    const groups = groupVerificationsByScriptPlatform([
+      wrap(makeVerification({ appId: 'specter', platform: 'linux', version: '2.4.0', id: 'linux' })),
+      wrap(makeVerification({ appId: 'specter', platform: 'desktop', version: '2.3.0', id: 'desktop' })),
+    ]);
+
+    assert.deepEqual(groups.map(g => g.map(e => e.verification.id)), [['linux']]);
+  });
+
+  test('keeps legacy-tagged scripts as one group when nothing else exists', () => {
+    const groups = groupVerificationsByScriptPlatform([
+      wrap(makeVerification({ appId: 'passport', platform: 'hardware', version: '2.0.0', id: 'new' })),
+      wrap(makeVerification({ appId: 'passport', platform: 'hardware', version: '1.0.0', id: 'old' })),
+    ]);
+
+    assert.deepEqual(groups.map(g => g.map(e => e.verification.id)), [['new', 'old']]);
+  });
+
+  test('returns no groups for no verifications', () => {
+    assert.deepEqual(groupVerificationsByScriptPlatform([]), []);
+  });
+});
+
+describe('scriptCoversBuild', () => {
+  test('a desktop OS script builds only its own OS', () => {
+    assert.equal(scriptCoversBuild('windows', 'x86_64-linux-gnu'), false);
+    assert.equal(scriptCoversBuild('windows', 'x86_64-windows'), true);
+    assert.equal(scriptCoversBuild('linux', 'x86_64-linux-gnu'), true);
+    assert.equal(scriptCoversBuild('linux', 'arm64-macos'), false);
+  });
+
+  test('an architecture that names no OS goes to the script', () => {
+    assert.equal(scriptCoversBuild('windows', 'x86_64'), true);
+    assert.equal(scriptCoversBuild('linux', undefined), true);
+  });
+
+  test('legacy tags cover every build', () => {
+    assert.equal(scriptCoversBuild('desktop', 'x86_64-linux-gnu'), true);
+    assert.equal(scriptCoversBuild('hardware', 'x86_64-windows'), true);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   findHighestVerificationInMajor,
   getFirstTagValue,
   groupVerificationsByAppIdAndSortByVersion,
+  groupVerificationsByScriptPlatform,
   getFileAttachmentIDsForVerificationEvent,
   loadSecret,
   DEBUG,
@@ -137,30 +138,34 @@ async function mainProcess(wsBotNostrPrivateKey) {
       }
 
       const latestWalletVersion = walletInfo.latestVersion;
-      const highestInMajor = findHighestVerificationInMajor(verifications, latestWalletVersion);
-      const verificationForScript = highestInMajor ?? fallbackVerification;
-      const verifiedVersionInMajor = highestInMajor?.version ?? null;
 
-      const hasNewerVersion = verifiedVersionInMajor === null
-        ? true
-        : compareVersions(verifiedVersionInMajor, latestWalletVersion) > 0;
+      // One script per desktop OS: a Windows script must not get the Linux build.
+      for (const platformVerifications of groupVerificationsByScriptPlatform(verifications)) {
+        const scriptPlatform = getFirstTagValue(platformVerifications[0].verification, 'platform');
+        const highestInMajor = findHighestVerificationInMajor(platformVerifications, latestWalletVersion);
+        const verificationForScript = highestInMajor ?? platformVerifications[0];
+        const verifiedVersionInMajor = highestInMajor?.version ?? null;
 
-      if (hasNewerVersion) {
-        const verifiedLabel = verifiedVersionInMajor ?? 'none in this major line';
-        appLog.info(
-          `Wallet ${appId} has a newer version: ${verifiedLabel} (latest verification in major line) ==> ${latestWalletVersion} (latest version in wallet repo)`
-        );
-        await processNewReleaseVerification(
-          verificationForScript.verification,
-          latestWalletVersion,
-          appInfo,
-          wsBotVerifications
-        );
-      } else {
-        appLog.info(
-          `There is no newer version of ${appId}: ${verifiedVersionInMajor} (latest verification in major line) ==> ${latestWalletVersion} (latest version in wallet repo). Skipping...`
-        );
-        continue;
+        const hasNewerVersion = verifiedVersionInMajor === null
+          ? true
+          : compareVersions(verifiedVersionInMajor, latestWalletVersion) > 0;
+
+        if (hasNewerVersion) {
+          const verifiedLabel = verifiedVersionInMajor ?? 'none in this major line';
+          appLog.info(
+            `Wallet ${appId} (${scriptPlatform}) has a newer version: ${verifiedLabel} (latest verification in major line) ==> ${latestWalletVersion} (latest version in wallet repo)`
+          );
+          await processNewReleaseVerification(
+            verificationForScript.verification,
+            latestWalletVersion,
+            appInfo,
+            wsBotVerifications
+          );
+        } else {
+          appLog.info(
+            `There is no newer version of ${appId} (${scriptPlatform}): ${verifiedVersionInMajor} (latest verification in major line) ==> ${latestWalletVersion} (latest version in wallet repo). Skipping...`
+          );
+        }
       }
     }
 

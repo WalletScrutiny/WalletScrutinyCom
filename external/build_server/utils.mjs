@@ -60,9 +60,8 @@ export function toLegacyPlatform(platform) {
 }
 
 /**
- * Platform of a release build. A release build reuses the script of the
- * newest verification, whatever OS that one was for, so the platform has to
- * come from the architecture being built ("x86_64-linux", "x86_64-windows").
+ * Platform of a release build, from the architecture being built
+ * ("x86_64-linux", "x86_64-windows") rather than from the script's own tag.
  * Non-desktop platforms and architectures that name no OS pass through.
  */
 export function platformForBuildArch(platform, architecture) {
@@ -74,6 +73,15 @@ export function platformForBuildArch(platform, architecture) {
   if (arch.includes('windows') || /\bwin(32|64)?\b/.test(arch)) return 'windows';
   if (arch.includes('macos') || arch.includes('darwin') || arch.includes('apple')) return 'macos';
   return platform;
+}
+
+/**
+ * Whether a script tagged `platform` can build `architecture`. A script for
+ * one desktop OS only builds that OS (a Windows script refuses
+ * x86_64-linux-gnu). Legacy tags ("desktop", "hardware") make no such promise.
+ */
+export function scriptCoversBuild(platform, architecture) {
+  return !DESKTOP_PLATFORMS.has(platform) || platformForBuildArch(platform, architecture) === platform;
 }
 
 /**
@@ -195,6 +203,33 @@ export function groupVerificationsByAppIdAndSortByVersion(verifications) {
   }
 
   return verificationsByAppId;
+}
+
+/**
+ * Split one app's sorted verifications by the platform tag of their script, so
+ * each desktop OS gets the newest script written for it. Legacy-tagged
+ * verifications ("desktop", "hardware") form one group, used only when the app
+ * has no OS-specific script; otherwise they would build the same release twice.
+ * Each group keeps the input order.
+ */
+export function groupVerificationsByScriptPlatform(verifications) {
+  const byPlatform = new Map();
+  const legacy = [];
+  for (const entry of verifications) {
+    const platform = getFirstTagValue(entry.verification, 'platform');
+    if (!DESKTOP_PLATFORMS.has(platform)) {
+      legacy.push(entry);
+      continue;
+    }
+    if (!byPlatform.has(platform)) {
+      byPlatform.set(platform, []);
+    }
+    byPlatform.get(platform).push(entry);
+  }
+  if (byPlatform.size === 0) {
+    return legacy.length > 0 ? [legacy] : [];
+  }
+  return [...byPlatform.values()];
 }
 
 /**
