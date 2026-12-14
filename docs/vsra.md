@@ -28,8 +28,11 @@ The first line of an alert names its kind.
 | `[all scripts failed]` | Every script for the build ended in `error`: time limit, killed, failed before it started, or a result ABS could not publish. | The ABS log for the row named in the alert. Is it the script or ABS? | Script: script fix. ABS: GitLab issue for Luis Miguel. |
 | `[relay incomplete]` | ABS skipped its rounds for 6 hours because the relay's answer was incomplete. No build started. | Is the relay answering? A follow-up alert comes when it recovers. | Tell Luis Miguel. No script work. |
 | `[build user stuck]` | A build user's reset failed three times. No build of either build user starts. | The failed step named in the alert. | Luis Miguel fixes it on the server. A follow-up alert comes when it clears. |
+| `[ios]` (starts with 📱) | An iOS build ended: with a result, or as "iOS build without a result" with the step it stopped at. | Without a result: the step and the Mac run named in the post. The reason is in the ABS log. | Result: no action. Without a result: it is not tried again until its row is deleted or a newer script is published, see [`ios/README.md`](../external/build_server/ios/README.md), "Day to day". |
 
 To build something once more after a fix, delete its `error` row as in the ABS README, "Retry a build the ABS already attempted". A new script version is picked up without deleting anything.
+
+ABS uses Carol's verifications and scripts only for the apps listed for her key in `SCOPED_VERIFIER_APP_IDS` (`external/build_server/config/config.mjs`). For any other app her first publish needs an MR that adds the app to that list. Until it is merged and deployed, ABS ignores the publish and its script.
 
 ## Publish notice
 
@@ -45,8 +48,10 @@ For example:
 
 ```
 Bitkit 3.2.0 (android, GitHub APK and Play splits): reproducible
-- Verification: https://walletscrutiny.com/android/to.bitkit/#verificationId=<event id>
+- Verification, GitHub APK: https://walletscrutiny.com/android/to.bitkit/#verificationId=3cac0d70f8f2c7aa3d21bea5d79760e1e5aad3bfbb2849552b45372533b62d08
+- Verification, Play splits: https://walletscrutiny.com/android/to.bitkit/#verificationId=5ed05d0a67025eaacb91e5f8b4a468cbea0bcb5fd4528a148bd06d72f6f64419
 - Script: bitkit-v0.7.0_build.sh, v0.7.0, sha256 10f1ae60…
+- Script events: f659577e0cd283284324610b6e57830dcb6793508848b5d7aaa8cfae364d8932 (GitHub APK), 32e7201d0f6dbdc00fca088af5ce479789f2238332e3a23b127c4388ce5417d9 (Play splits)
 - Change: reads BREEZ_API_KEY from the official APK's BuildConfig; three comparison functions shortened.
 ```
 
