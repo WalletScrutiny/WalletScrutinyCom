@@ -255,11 +255,20 @@
   font-size: $font-md;
   font-weight: $title-font-weight;
   line-height: 1.25;
+
+  // one card per row (.home-features): a step bigger
+  @media (max-width: 900px) {
+    font-size: $font-lg;
+  }
 }
 
 .home-feature__text {
   font-size: $font-xs;
   line-height: 1.45;
+
+  @media (max-width: 900px) {
+    font-size: $font-sm;
+  }
 }
 
 .home-feature__more {
@@ -267,6 +276,10 @@
   font-size: $font-xs;
   font-weight: $title-font-weight;
   line-height: 1.3;
+
+  @media (max-width: 900px) {
+    font-size: $font-sm;
+  }
 }
 
 .home-feature__arrow {
@@ -590,6 +603,41 @@
       box-shadow:
         0 0 0 1px var(--accent-text),
         0 16px 36px -20px var(--shadow-3);
+    }
+
+    // one card per row: the card has the whole width, so the phone sizes
+    // from _custom.scss (10px details) are far smaller than needed
+    @media (max-width: 400px) {
+      padding: 24px 16px 16px;
+
+      .tile-head {
+        .app_logo {
+          width: 120px;
+        }
+        h3 {
+          font-size: $font-xl;
+        }
+        .platform {
+          font-size: $font-sm;
+        }
+      }
+      .wallet-details {
+        font-size: $font-sm;
+        font-weight: $paragraph-font-weight;
+        gap: 8px;
+        padding-top: 16px;
+      }
+      .wallet-platform-row__head {
+        font-size: $font-sm;
+        i {
+          font-size: $font-md;
+        }
+      }
+      .stamp::before {
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+      }
     }
   }
 
