@@ -1,0 +1,65 @@
+# VSRA: build alerts, fixes and publishing
+
+VSRA (Verification Script Regressions Automation) is how a failing or regressing build on the Automated Build Server (ABS) reaches someone who fixes it. ABS posts an alert to the Buzz Reproducible-Builds channel, tagging Carol. Carol finds the cause, fixes or writes the script, and publishes the result. This page says what each alert means, what gets posted on every publish, and how script changes are recorded.
+
+How ABS decides to alert is in [`external/build_server/README.md`](../external/build_server/README.md), "Regression alerts to Buzz" and the sections after it.
+
+## Who does what
+
+- ABS: builds, publishes the verdicts it can, alerts on the rest.
+- Carol: answers each alert in its thread with the cause and the next step.
+- Danny: gives the go before Carol changes a script or publishes.
+- Bob: reviews every script change before it is used.
+- Carol: publishes with her own verifier key, then posts the publish notice.
+- Luis Miguel: anything on the server itself (ABS code, config, deploys).
+
+Which fixes Carol may publish without Danny's go is still open (#1024, VSRA phase 2).
+
+## Alert triage
+
+The first line of an alert names its kind.
+
+| Alert | What happened | Check first | Usual outcome |
+|---|---|---|---|
+| `[regression]` | A newer version got a worse verdict than the one its script was verified on: `ftbfs` or `not_reproducible` after `reproducible`, or `ftbfs` after `not_reproducible`. | The diff of the new run against the base version. Did upstream change, or did the script fall behind? | Script behind: new script version. Upstream change: keep the verdict and say why in the notes. |
+| `[skipped signer]` | An APK is signed by a key no script was verified on, so ABS ran nothing. | Who signs it: developer, F-Droid, Play, or someone else. Does a script cover that channel? | Run a script that fits that channel on the APK, or write one, and publish. Once one APK on that signer is verified, ABS takes over. |
+| `[outage]` | Three runs in a row hit a package server outage. Nothing was published. | Is the server back? Is it really an outage, or a URL that is gone for good? | Back: delete the `error` row so ABS builds it again. Gone for good: script fix. |
+| `[no verdict]` | The script ran to its end three times without writing a verdict. Nothing was published. | The output tail in the alert. Does the script refuse this version on purpose? | On purpose: no action, say so in the thread. Otherwise: script fix. |
+| `[all scripts failed]` | Every script for the build ended in `error`: time limit, killed, failed before it started, or a result ABS could not publish. | The ABS log for the row named in the alert. Is it the script or ABS? | Script: script fix. ABS: GitLab issue for Luis Miguel. |
+| `[relay incomplete]` | ABS skipped its rounds for 6 hours because the relay's answer was incomplete. No build started. | Is the relay answering? A follow-up alert comes when it recovers. | Tell Luis Miguel. No script work. |
+| `[build user stuck]` | A build user's reset failed three times. No build of either build user starts. | The failed step named in the alert. | Luis Miguel fixes it on the server. A follow-up alert comes when it clears. |
+
+To build something once more after a fix, delete its `error` row as in the ABS README, "Retry a build the ABS already attempted". A new script version is picked up without deleting anything.
+
+## Publish notice
+
+Every publish and every script upload gets one post in the Reproducible-Builds channel, by whoever published. It has:
+
+- App and version, and the file or file set it covers.
+- The verdict.
+- Links to the verification events and the script's file attachment event.
+- Script name, version and sha256.
+- A short change summary: what changed in the script and why, in a few lines.
+
+For example:
+
+```
+Bitkit 3.2.0 (android, GitHub APK and Play splits): reproducible
+- Verification: https://walletscrutiny.com/android/to.bitkit/#verificationId=<event id>
+- Script: bitkit-v0.7.0_build.sh, v0.7.0, sha256 10f1ae60…
+- Change: reads BREEZ_API_KEY from the official APK's BuildConfig; three comparison functions shortened.
+```
+
+A script uploaded without a publish gets the same post, with "not published yet" as the verdict.
+
+## Script changelog
+
+Every script change gets a changelog entry, newest on top, in `script-notes/<platform>/<appId>/changelog.md` in Danny's ws-notes. Carol posts the entry with the script; Danny saves it, as ws-notes is not on Carol's machine. Each entry has:
+
+- A heading with the script version and date: `## v0.7.0 — 2026-12-09`.
+- The file name, size in bytes and sha256.
+- Who changed it, and whose go it was.
+- What changed and why, one bullet per change.
+- Which runs showed it works, or "not run yet".
+
+The change summary in the publish notice is the short form of this entry.
