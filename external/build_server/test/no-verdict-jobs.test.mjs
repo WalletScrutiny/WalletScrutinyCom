@@ -94,6 +94,28 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.deepEqual(out.forcedAlerts, [1, 1, 1, 1, 2, 2, 3, 3]);
     assert.deepEqual(out.forced, ['error', 'error', 'error', 'ftbfs', 'error', 'error', 'error', 'error']);
 
+    // #1053, point 3: another architecture is not muted by the first one's alert.
+    assert.deepEqual(out.otherArch, ['error', 'error']);
+    assert.deepEqual(out.otherArchAlerts.map(r => r.arch), ['aarch64', 'x86_64']);
+    // #1053, point 3: the real publish step hands on its no-hash reason.
+    assert.deepEqual(out.realNoHash, ['error']);
+    assert.deepEqual(out.realNoHashAlert, { reason: 'wrote ftbfs but no binary hash, so ABS could not publish it' });
+
+    // #1053, point 1: three uploads, then the result is kept, not rebuilt.
+    assert.deepEqual(out.uploadFirst, ['upload_pending']);
+    assert.deepEqual(out.uploadPending, { tries: 3, alertedAt: null });
+    assert.deepEqual(out.uploadAgain, ['upload_pending'], 'the next round does not build it again');
+    assert.deepEqual(out.uploadStillDown, { row: ['upload_pending'], tries: 4, sent: 0 });
+    assert.equal(out.uploadAlerts.length, 1, 'alerted once after 6 hours, not every round');
+    assert.match(out.uploadAlerts[0], /^🚨 \[upload failed\] @Carol ABS could not upload the recording of a finished build to Blossom/);
+    assert.match(out.uploadAlerts[0], /test\.noverdict\.\d+ 8\.0\.0 \(linux, x86_64, appimage\): wrote reproducible; 5 failed uploads in 7 h 0 min/);
+    assert.deepEqual(out.uploadUp, { rows: ['reproducible'], pending: 0, uploads: 1, sent: ['published 8.0.0 alerted=true'] });
+    assert.deepEqual(out.lost, {
+      rows: ['error'],
+      alert: { reason: 'wrote reproducible, but its recording upload failed and the result it left can no longer be published' },
+      pending: 0
+    });
+
     assert.equal(out.alerts.length, 1);
     const [alert] = out.alerts;
     assert.deepEqual(

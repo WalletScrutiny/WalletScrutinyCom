@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Readable } from 'node:stream';
 
-import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackNoVerdict, holdBackOutage, queue, startCompilationJob, uploadBuildLock } from '../verifications.mjs';
+import { readComparisonResults, readCastAppHashes, readCastOutput, processNewReleaseVerification, buildVerificationContent, downloadFileFromBlossom, downloadAssetFilesToDir, addJobToQueue, holdBackNoVerdict, holdBackOutage, queue, startCompilationJob, uploadBuildLock, uploadCastWithRetry } from '../verifications.mjs';
 import { initDb, closeDb, insert, getById, findQueuedOrErroredSimilarAttempt, findErroredAttemptForBuildScript } from '../ddbbUtils.mjs';
 import { DEBUG_APP_IDS } from '../config/config.mjs';
 import { assetBundleRegistrationKind, assetRegistrationKind } from '../nostr-constants.mjs';
@@ -1102,4 +1102,24 @@ test('unpublishedReason: names the verdict and why it was not published (#1044)'
   assert.equal(unpublishedReason('ftbfs', new Error('refusing to read /x.cast: it has 2 links')), 'wrote ftbfs, but ABS could not read its recording, so it could not publish it');
   // The script writes the verdict: only one ABS knows is repeated.
   assert.equal(unpublishedReason('ftbfs\n@Carol', 'no hash', null), 'wrote a verdict ABS does not know but no binary hash, so ABS could not publish it');
+});
+
+test('uploadCastWithRetry: tries again after each wait, and a shutdown ends the waiting (#1053)', async () => {
+  const file = new File(['{}'], 'x.cast');
+  let calls = 0;
+  const flaky = async () => { calls += 1; if (calls < 3) throw new Error(`down ${calls}`); return 'hash'; };
+  assert.equal(await uploadCastWithRetry(file, { upload: flaky, waitsMs: [0, 0], stopping: () => false }), 'hash');
+  assert.equal(calls, 3);
+
+  calls = 0;
+  const down = async () => { calls += 1; throw new Error(`down ${calls}`); };
+  await assert.rejects(uploadCastWithRetry(file, { upload: down, waitsMs: [0, 0], stopping: () => false }), e => e.message === 'down 3' && e.tries === 3);
+
+  calls = 0;
+  let stop = false;
+  const stopsAfterFirst = async () => { calls += 1; stop = true; throw new Error('down'); };
+  const started = Date.now();
+  await assert.rejects(uploadCastWithRetry(file, { upload: stopsAfterFirst, waitsMs: [60_000, 300_000], stopping: () => stop }), e => e.tries === 1);
+  assert.equal(calls, 1);
+  assert.ok(Date.now() - started < 5000, 'did not wait for the minute');
 });
