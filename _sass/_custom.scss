@@ -859,13 +859,19 @@
     text-decoration: none;
     font-size: $font-md;
     font-weight: 800;
+    // verdict backgrounds are dark in both themes (_data/verdicts/*.yml)
+    color: #fff;
+    > span::after,
+    .diy-info-circle::before {
+      color: #fff;
+    }
     &:hover {
       .diy-info-circle {
         &::before {
           opacity: 1;
           box-shadow: 0 0 0 0;
-          color: var(--body);
-          background: var(--text);
+          color: #222;
+          background: #fff;
         }
       }
     }

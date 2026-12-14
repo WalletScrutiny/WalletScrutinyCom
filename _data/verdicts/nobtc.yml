@@ -2,7 +2,7 @@ short: No BTC
 title: A wallet but not for Bitcoin
 status: A wallet, but not for Bitcoin.
 pass: It is a wallet for Bitcoin
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-indifferent, #3d506d)'
 redflag: false
 message: The product is not for BTC.
 question: Is it for bitcoins?

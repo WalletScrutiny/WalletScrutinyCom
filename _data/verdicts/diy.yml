@@ -1,7 +1,7 @@
 short: DIY
 title: Do-It-Yourself Project
 status: A do-it-yourself project, not meant for non-technical users.
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-indifferent, #3d506d)'
 redflag: false
 message: This project is not meant for non-technical end users.
 question: Is the product meant to be ready for use "out of the box"?

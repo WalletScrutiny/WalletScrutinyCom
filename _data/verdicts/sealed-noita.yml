@@ -2,7 +2,7 @@ short: Blind signing
 title: Transactions are signed blindly
 status: Once unsealed, the device does not let you verify what is being signed.
 pass: The device allows verification of what gets signed
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-indifferent, #3d506d)'
 redflag: false
 message:  Once unsealed, this device doesn't let the user verify what is being signed.
 question: Can the user verify and approve transactions on the device?

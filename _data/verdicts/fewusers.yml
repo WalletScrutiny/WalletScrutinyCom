@@ -2,7 +2,7 @@ short: Few Users
 title: Few users
 status: Too few users to be reviewed in detail yet.
 pass: Many users
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-indifferent, #3d506d)'
 redflag: false
 message: This product has too few users for now to be reviewed in detail.
 question: Do many people use this product?

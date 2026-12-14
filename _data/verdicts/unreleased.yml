@@ -2,7 +2,7 @@ short: Un-Released!
 title: Un-Released
 status: Not released yet.
 pass: The product was released and available
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-indifferent, #3d506d)'
 redflag: false
 message: This product is not released yet.
 question: Is this product available yet?
