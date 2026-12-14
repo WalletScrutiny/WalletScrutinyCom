@@ -23,7 +23,7 @@ import {
   requestShutdown,
   isShutdownRequested
 } from './utils.mjs';
-import { verifyAssetsFromRegistry, processNewReleaseVerification, queue, stopStartingJobs, resultsHandled } from './verifications.mjs';
+import { verifyAssetsFromRegistry, processNewReleaseVerification, queue, stopStartingJobs, resultsHandled, retryPendingUploads } from './verifications.mjs';
 import { closeDb, initDb, markStaleQueuedAttemptsAsInterrupted } from './ddbbUtils.mjs';
 import { publishAlertProfile, relayIncompleteWatch, retryPendingRegressionAlerts } from './regression-alert.mjs';
 import { createAssetWatcher, createWakeDebounce } from './asset-watch.mjs';
@@ -53,6 +53,8 @@ async function mainProcess(wsBotNostrPrivateKey) {
     const appInfo = await fetchAppInfo();
 
     await connectToNostr(wsBotNostrPrivateKey);
+    // Finished results whose recording upload failed: published without a rebuild (#1053).
+    await retryPendingUploads(initDb());
     const { verifications: allVerificationsRaw, complete } = await getAllVerifications([WS_BOT_NOSTR_PUBKEY_HEX, ...APPROVED_VERIFIERS_PUBKEY_HEX]);
     if (!complete) {
       await relayIncompleteWatch.note(false);

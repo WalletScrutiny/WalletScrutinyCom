@@ -86,7 +86,8 @@ export function insert(row) {
 }
 
 /**
- * Find a queued or errored verification attempt with the same build inputs.
+ * Find a queued, errored or upload-pending verification attempt with the same
+ * build inputs. An upload-pending result is published without a rebuild (#1053).
  * Release builds (no assetKey) are also matched when they finished with a
  * verdict: their target is the version itself, so nothing new can turn up and
  * rebuilding it every cycle would only republish the same result. Only
@@ -106,7 +107,7 @@ export function findQueuedOrErroredSimilarAttempt(row) {
       AND type = @type
       AND verificationId = @verificationId
       AND buildScriptEventId = @buildScriptEventId
-      AND (endResult IN ('queued', 'error')
+      AND (endResult IN ('queued', 'error', 'upload_pending')
         OR (@assetKey = '' AND endResult NOT IN ('interrupted', 'outage', 'no_verdict')))
     ORDER BY id DESC
     LIMIT 1

@@ -771,17 +771,21 @@ describe('all scripts failed alerts', () => {
 
 describe('relay incomplete alerts', () => {
   const HOUR = 60 * 60 * 1000;
-  function watch({ hours = 6, enabled = true } = {}) {
+  function watch({ hours = 6, enabled = true, db = new Database(':memory:') } = {}) {
     let t = 0;
     const sent = [];
-    const w = createRelayIncompleteWatch({
+    const start = () => createRelayIncompleteWatch({
       hours,
       enabled,
       mentionName: 'Carol',
       now: () => t,
-      send: async c => { sent.push(c); }
+      send: async c => { sent.push(c); },
+      db: () => db
     });
-    return { w, sent, at: hoursFromStart => { t = hoursFromStart * HOUR; } };
+    const self = { w: start(), sent, db, at: hoursFromStart => { t = hoursFromStart * HOUR; } };
+    // What an ABS restart does: a new watch on the same database.
+    self.restart = () => { self.w = start(); };
+    return self;
   }
 
   test('alerts once the skipped rounds last the limit, once, and says when it is complete again', async () => {
@@ -820,11 +824,57 @@ describe('relay incomplete alerts', () => {
     assert.equal(sent.length, 1);
   });
 
+  test('a restart keeps the clock and the round count (#1053)', async () => {
+    const abs = watch();
+    for (const h of [0, 1, 2, 3]) {
+      abs.at(h);
+      await abs.w.note(false);
+    }
+    abs.restart();
+    abs.at(5);
+    await abs.w.note(false);
+    assert.equal(abs.sent.length, 0);
+    abs.at(6);
+    await abs.w.note(false);
+    assert.equal(abs.sent.length, 1, 'alerted 6 hours after the first skipped round, not 6 after the restart');
+    assert.match(abs.sent[0], /for 6 h 0 min \(6 rounds\)/);
+  });
+
+  test('the complete-again message still goes out after a restart (#1053)', async () => {
+    const abs = watch();
+    for (const h of [0, 6]) {
+      abs.at(h);
+      await abs.w.note(false);
+    }
+    assert.equal(abs.sent.length, 1);
+    abs.restart();
+    abs.at(6.5);
+    await abs.w.note(false);
+    assert.equal(abs.sent.length, 1, 'not alerted twice');
+    abs.restart();
+    abs.at(8);
+    await abs.w.note(true);
+    assert.equal(abs.sent[1], "✅ [relay incomplete] The project relay's answer is complete again after 8 h 0 min; ABS rounds run.");
+    abs.restart();
+    await abs.w.note(true);
+    assert.equal(abs.sent.length, 2, 'said once');
+  });
+
+  test('a database that cannot be used: the watch goes on in memory', async () => {
+    let t = 0;
+    const sent = [];
+    const w = createRelayIncompleteWatch({ hours: 6, enabled: true, mentionName: 'Carol', now: () => t, send: async c => { sent.push(c); }, db: () => { throw new Error('disk gone'); } });
+    await w.note(false);
+    t = 6 * HOUR;
+    await w.note(false);
+    assert.equal(sent.length, 1);
+  });
+
   test('a failed send is tried again at the next skipped round, and the flag switches it off', async () => {
     let t = 0;
     let down = true;
     const sent = [];
-    const w = createRelayIncompleteWatch({ hours: 6, enabled: true, mentionName: 'Carol', now: () => t, send: async c => { if (down) throw new Error('down'); sent.push(c); } });
+    const w = createRelayIncompleteWatch({ hours: 6, enabled: true, mentionName: 'Carol', now: () => t, send: async c => { if (down) throw new Error('down'); sent.push(c); }, db: () => new Database(':memory:') });
     await w.note(false);
     t = 6 * HOUR;
     await w.note(false);

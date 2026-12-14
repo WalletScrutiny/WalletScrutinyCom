@@ -109,6 +109,16 @@ export const REGRESSION_ALERT_APP_IDS = [];
 // long ABS already lets one build run (QUEUE_TIMEOUT_HOURS) or a retry wait
 // (OUTAGE_RETRY_HOURS).
 export const RELAY_INCOMPLETE_ALERT_HOURS = 6;
+// A recording (cast) upload to Blossom that fails is tried again at once,
+// after these waits (#1053): a short Blossom hiccup passes within minutes.
+// After the last one the finished result is kept as 'upload_pending' and every
+// round tries its upload and publish again, without a rebuild. Short, as a
+// shutdown waits for results being published (it does stop the waits).
+export const CAST_UPLOAD_RETRY_WAITS_SECONDS = [60, 300];
+// Hours a recording upload may keep failing before ABS alerts [upload failed]
+// (#1053). The same six hours as RELAY_INCOMPLETE_ALERT_HOURS: a Blossom
+// restart or short outage clears well within it.
+export const CAST_UPLOAD_ALERT_HOURS = 6;
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).

@@ -44,8 +44,15 @@
 // When the project relay's answer stays incomplete, ABS skips every round
 // (GitLab #1037) and no build starts. createRelayIncompleteWatch alerts that
 // as [relay incomplete] once it lasts RELAY_INCOMPLETE_ALERT_HOURS, and sends
-// a follow-up when a round is complete again. Not stored: a restart starts
-// the clock again.
+// a follow-up when a round is complete again. Its start, round count and
+// whether it alerted are kept in `relay_incomplete_watch`, so a restart
+// neither starts the clock again nor loses the follow-up (#1053).
+//
+// A finished result whose recording (cast) upload to Blossom keeps failing is
+// kept in `pending_uploads` and published once an upload works (see
+// retryPendingUploads in verifications.mjs). Once it has failed for
+// CAST_UPLOAD_ALERT_HOURS it is alerted as [upload failed], once per result,
+// with a follow-up when it is published (#1053).
 //
 // At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
 // on the same relay, so the alerts show a name in Buzz.
@@ -58,6 +65,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { compareVersions, getFirstTagValue, loadSecret } from './utils.mjs';
 import { appLog } from './logger.mjs';
+import { initDb } from './ddbbUtils.mjs';
 import {
   FEATURE_REGRESSION_ALERTS,
   REGRESSION_ALERT_RELAY_URL,
@@ -67,7 +75,8 @@ import {
   REGRESSION_ALERT_TIMEOUT_SECONDS,
   REGRESSION_ALERT_APP_IDS,
   SKIPPED_SIGNER_ALERT_APP_IDS,
-  RELAY_INCOMPLETE_ALERT_HOURS
+  RELAY_INCOMPLETE_ALERT_HOURS,
+  CAST_UPLOAD_ALERT_HOURS
 } from './config/config.mjs';
 
 // Verdicts that count as a regression, by status of the base verification.
@@ -339,8 +348,8 @@ const sameTargetAs = (a, b) => `
   AND ((${a}.assetKey = '' AND ${b}.assetKey = '' AND ${b}.version = ${a}.version)
     OR (${a}.assetKey <> '' AND ${b}.assetKey = ${a}.assetKey))`;
 
-// End results of a run that did not publish anything.
-const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict')`;
+// End results of a run that did not publish anything (yet).
+const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict', 'upload_pending')`;
 
 /**
  * The attempt row of an earlier [all scripts failed] alert for the build of
@@ -823,25 +832,186 @@ function formatHours(ms) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+export function ensurePendingUploadsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pending_uploads (
+      rowId INTEGER PRIMARY KEY,
+      appId TEXT NOT NULL,
+      version TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      arch TEXT NOT NULL,
+      type TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      assetKey TEXT NOT NULL,
+      assetEventId TEXT,
+      buildScriptEventId TEXT,
+      publishArgs TEXT NOT NULL,
+      tries INTEGER NOT NULL,
+      firstFailedAt INTEGER NOT NULL,
+      alertedAt INTEGER
+    );
+  `);
+}
+
+/**
+ * Record a finished result whose recording upload failed, or count one more
+ * failed try for it. `rowId` is its verifications row; `publishArgs` what
+ * publishing it again needs, as JSON. `tries` is how many uploads failed now.
+ */
+export function recordPendingUpload(db, row, { now = Date.now } = {}) {
+  ensurePendingUploadsTable(db);
+  db.prepare(`
+    INSERT INTO pending_uploads
+      (rowId, appId, version, platform, arch, type, verdict, assetKey, assetEventId, buildScriptEventId, publishArgs, tries, firstFailedAt)
+    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @verdict, @assetKey, @assetEventId, @buildScriptEventId, @publishArgs, @tries, @now)
+    ON CONFLICT(rowId) DO UPDATE SET tries = tries + excluded.tries
+  `).run({
+    ...row,
+    // Only what is safe to show in Buzz goes into the alert text.
+    appId: plainName(row.appId) || 'unreadable app id',
+    version: PLAIN_VERSION.test(row.version ?? '') ? row.version : 'unreadable version',
+    platform: plainName(row.platform),
+    arch: plainName(row.arch),
+    type: plainName(row.type),
+    assetKey: HEX_HASH.test(row.assetKey ?? '') ? row.assetKey : '',
+    assetEventId: HEX_HASH.test(row.assetEventId ?? '') ? row.assetEventId : null,
+    buildScriptEventId: HEX_HASH.test(row.buildScriptEventId ?? '') ? row.buildScriptEventId : null,
+    now: now()
+  });
+}
+
+/**
+ * Name the asset of a pending upload for its alert. The publish step that
+ * records it does not know the asset: its arguments are shared with iOS.
+ */
+export function notePendingUploadAsset(db, rowId, assetEventId) {
+  if (!HEX_HASH.test(assetEventId ?? '')) return;
+  ensurePendingUploadsTable(db);
+  db.prepare('UPDATE pending_uploads SET assetEventId = ? WHERE rowId = ?').run(assetEventId, rowId);
+}
+
+export function uploadFailedAlertText(rows, mentionName, { now = Date.now } = {}) {
+  const lines = [
+    `🚨 [upload failed] @${mentionName} ABS could not upload the recording of ${rows.length === 1 ? 'a finished build' : `${rows.length} finished builds`} to Blossom, so ${rows.length === 1 ? 'its result is' : 'their results are'} not published. ABS keeps the result and tries again every round; nothing is rebuilt.`
+  ];
+  for (const r of rows) {
+    const target = [r.platform, r.arch, r.type].filter(Boolean).join(', ');
+    lines.push('');
+    lines.push(`- ${r.appId} ${r.version} (${target}): wrote ${r.verdict}; ${r.tries} failed uploads in ${formatHours(now() - r.firstFailedAt)}`);
+    lines.push(r.assetKey
+      ? `  asset ${r.assetEventId ?? 'unknown'}, file set ${r.assetKey}`
+      : '  release build, no asset');
+    lines.push(`  script ${r.buildScriptEventId ?? 'unknown'}, attempt row ${r.rowId}; the ABS log has the upload errors`);
+  }
+  return lines.join('\n');
+}
+
+export function uploadPublishedText(row, { now = Date.now } = {}) {
+  const target = [row.platform, row.arch, row.type].filter(Boolean).join(', ');
+  return `✅ [upload failed] ${row.appId} ${row.version} (${target}): the recording is uploaded and ${row.verdict} is published, ${formatHours(now() - row.firstFailedAt)} after the first failed upload.`;
+}
+
+/**
+ * Send one [upload failed] message listing every pending upload that has
+ * failed for `hours` and was not alerted yet, and mark them alerted when the
+ * relay accepts it. Returns the number of rows sent; never throws.
+ */
+export async function alertPendingUploads(db, { hours = CAST_UPLOAD_ALERT_HOURS, enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name, now = Date.now } = {}) {
+  if (!enabled) return 0;
+  try {
+    ensurePendingUploadsTable(db);
+    const due = db.prepare('SELECT * FROM pending_uploads WHERE alertedAt IS NULL AND firstFailedAt <= ? ORDER BY firstFailedAt, rowId')
+      .all(now() - hours * 60 * 60 * 1000);
+    if (!due.length) return 0;
+    await send(uploadFailedAlertText(due, mentionName, { now }));
+    const mark = db.prepare('UPDATE pending_uploads SET alertedAt = ? WHERE rowId = ?');
+    for (const r of due) mark.run(now(), r.rowId);
+    appLog.info(`[UPLOAD_FAILED_ALERT] sent ${due.length} pending upload(s) to Buzz`);
+    return due.length;
+  } catch (error) {
+    appLog.error(`[UPLOAD_FAILED_ALERT] alert not sent, tried again next round: ${error?.message ?? error}`);
+    return 0;
+  }
+}
+
+/**
+ * The follow-up to an [upload failed] alert, once that result is published.
+ * Sent only for a row that was alerted. Never throws.
+ */
+export async function alertUploadPublished(row, { enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, now = Date.now } = {}) {
+  if (!enabled || row.alertedAt === null || row.alertedAt === undefined) return;
+  try {
+    await send(uploadPublishedText(row, { now }));
+    appLog.info(`[UPLOAD_FAILED_ALERT] ${row.appId} ${row.version}: published message sent to Buzz`);
+  } catch (error) {
+    appLog.error(`[UPLOAD_FAILED_ALERT] ${row.appId} ${row.version}: published message not sent: ${error?.message ?? error}`);
+  }
+}
+
+export function ensureRelayIncompleteWatchTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS relay_incomplete_watch (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      since INTEGER,
+      skipped INTEGER NOT NULL,
+      alerted INTEGER NOT NULL
+    );
+  `);
+}
+
 /**
  * Watches whether ABS rounds are skipped because the project relay's answer
  * was incomplete. Call note(complete) once per round that asked the relay.
  * Sends [relay incomplete] once the skipped rounds have lasted `hours`, and a
  * follow-up at the next complete round. A failed send is tried again at the
- * next skipped round. note() never throws.
+ * next skipped round. The state is kept in `db` (a function returning the
+ * database), so it outlasts a restart; when the database cannot be used the
+ * watch goes on in memory. note() never throws.
  */
-export function createRelayIncompleteWatch({ hours = RELAY_INCOMPLETE_ALERT_HOURS, enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name, now = Date.now } = {}) {
+export function createRelayIncompleteWatch({ hours = RELAY_INCOMPLETE_ALERT_HOURS, enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name, now = Date.now, db = initDb } = {}) {
   let since = null;
   let skipped = 0;
   let alerted = false;
+  let loaded = false;
+  const load = () => {
+    if (loaded) return;
+    loaded = true;
+    try {
+      const database = db();
+      ensureRelayIncompleteWatchTable(database);
+      const row = database.prepare('SELECT since, skipped, alerted FROM relay_incomplete_watch WHERE id = 1').get();
+      if (row) {
+        since = row.since;
+        skipped = row.skipped;
+        alerted = row.alerted === 1;
+      }
+    } catch (error) {
+      appLog.error(`[RELAY_INCOMPLETE_ALERT] stored state not read, counting from now: ${error?.message ?? error}`);
+    }
+  };
+  const save = () => {
+    try {
+      const database = db();
+      ensureRelayIncompleteWatchTable(database);
+      database.prepare(`
+        INSERT INTO relay_incomplete_watch (id, since, skipped, alerted) VALUES (1, @since, @skipped, @alerted)
+        ON CONFLICT(id) DO UPDATE SET since = excluded.since, skipped = excluded.skipped, alerted = excluded.alerted
+      `).run({ since, skipped, alerted: alerted ? 1 : 0 });
+    } catch (error) {
+      appLog.error(`[RELAY_INCOMPLETE_ALERT] state not stored, a restart counts from its start: ${error?.message ?? error}`);
+    }
+  };
   return {
     async note(complete) {
+      load();
       if (complete) {
+        if (since === null && !alerted) return;
         const lasted = since === null ? 0 : now() - since;
         const wasAlerted = alerted;
         since = null;
         skipped = 0;
         alerted = false;
+        save();
         if (wasAlerted && enabled) {
           try {
             await send(`✅ [relay incomplete] The project relay's answer is complete again after ${formatHours(lasted)}; ABS rounds run.`);
@@ -855,7 +1025,10 @@ export function createRelayIncompleteWatch({ hours = RELAY_INCOMPLETE_ALERT_HOUR
       since ??= now();
       skipped += 1;
       const lasted = now() - since;
-      if (alerted || !enabled || lasted < hours * 60 * 60 * 1000) return;
+      if (alerted || !enabled || lasted < hours * 60 * 60 * 1000) {
+        save();
+        return;
+      }
       try {
         await send([
           `🚨 [relay incomplete] @${mentionName} ABS skipped every round for ${formatHours(lasted)} (${skipped} rounds): the project relay's answer was incomplete each time.`,
@@ -867,6 +1040,7 @@ export function createRelayIncompleteWatch({ hours = RELAY_INCOMPLETE_ALERT_HOUR
       } catch (error) {
         appLog.error(`[RELAY_INCOMPLETE_ALERT] alert not sent, tried again at the next skipped round: ${error?.message ?? error}`);
       }
+      save();
     }
   };
 }

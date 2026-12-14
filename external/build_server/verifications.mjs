@@ -34,13 +34,13 @@ import { appLog, verificationsLog } from './logger.mjs';
 import { buildVerificationContent } from '../../src/build-server-report.mjs';
 
 export { buildVerificationContent };
-import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, FEATURE_NO_VERDICT_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES } from './config/config.mjs';
+import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, FEATURE_NO_VERDICT_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES, CAST_UPLOAD_RETRY_WAITS_SECONDS } from './config/config.mjs';
 import { IOS_PLATFORM } from './ios/config.mjs';
 import { MAX_BUILD_FILE_BYTES, readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
 import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
-import { alertFailedBuild, alertIfRegression, alertNoVerdict, alertOutage, alertSkippedSigner, relayIncompleteWatch } from './regression-alert.mjs';
+import { alertFailedBuild, alertIfRegression, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import { outputTail, redactedOutput } from './output-tail.mjs';
 import {
@@ -937,9 +937,13 @@ export async function addJobToQueue({
     );
     // Publishing marks the row as error itself when it has nothing to publish
     // (no binary hash, an unreadable cast) and says why in `notPublished`; no
-    // next script is queued then.
+    // next script is queued then. A result whose recording upload failed is
+    // 'upload_pending' instead: kept, and published by retryPendingUploads.
     if (getVerificationRow(dbVerificationRowId)?.endResult === 'error') {
       await alertIfLastScript(published?.notPublished ?? 'ran, but ABS could not publish its result');
+    }
+    if (published?.uploadPending && asset?.id) {
+      notePendingUploadAsset(initDb(), dbVerificationRowId, asset.id);
     }
   })).catch(async error => {
     // A job dropped by stopStartingJobs() never ran: its row stays 'queued'.
@@ -1543,7 +1547,43 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
   });
 }
 
-export async function createVerificationAfterCompilation(returnParamsFromCompilationJob, verification, newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes, dbVerificationRowId = null) {
+/**
+ * Waits between the tries of one recording upload; none in the tests.
+ */
+function castUploadWaitsMs() {
+  return process.env.BUILD_SERVER_TEST === '1' ? [0, 0] : CAST_UPLOAD_RETRY_WAITS_SECONDS.map(seconds => seconds * 1000);
+}
+
+/**
+ * Upload `castFile` to Blossom, trying again after each of `waitsMs` (#1053).
+ * A shutdown ends the waiting: no try is made after it. Resolves to the
+ * file's hash, or throws the last error with `tries` set to the failed tries.
+ */
+export async function uploadCastWithRetry(castFile, { upload = uploadBlobToBlossomServer, waitsMs = castUploadWaitsMs(), stopping = isShutdownRequested } = {}) {
+  let lastError = null;
+  let tries = 0;
+  for (let i = 0; i <= waitsMs.length; i++) {
+    if (i > 0) {
+      const until = Date.now() + waitsMs[i - 1];
+      while (!stopping() && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(1000, until - Date.now())));
+      }
+      if (stopping()) {
+        break;
+      }
+    }
+    try {
+      return await upload(castFile);
+    } catch (error) {
+      lastError = error;
+      tries += 1;
+      appLog.warn(`[CAST_UPLOAD] ${castFile.name}: upload ${tries} of ${waitsMs.length + 1} failed: ${error?.message ?? error}`);
+    }
+  }
+  throw Object.assign(lastError ?? new Error('upload not tried: shutting down'), { tries });
+}
+
+export async function createVerificationAfterCompilation(returnParamsFromCompilationJob, verification, newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes, dbVerificationRowId = null, { uploadWaitsMs = castUploadWaitsMs(), upload = uploadBlobToBlossomServer, keptVerdict = null, createEvent = createVerification } = {}) {
   const {castFileName, finalScriptExecutionCommand, buildDirForThisVerification} = returnParamsFromCompilationJob;
 
   requireNostrPool();
@@ -1556,6 +1596,13 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
   }
 
   const { verdict, scriptVersion, notes } = comparisonResults;
+  // A kept result (#1053) waits in a build folder that later builds of the
+  // same build user can write to. It is published only with the verdict the
+  // build left; with another one nothing is published.
+  if (keptVerdict !== null && verdict !== keptVerdict) {
+    appLog.error(`Not publishing the kept result of ${appId} ${newWalletVersion}: its build folder now says ${PUBLISHABLE_VERDICTS.includes(verdict) ? verdict : 'another verdict'}, the build left ${keptVerdict}`);
+    return { changed: true };
+  }
   // Release builds have no registered binary; publish what the script
   // compared against instead.
   if (!hashes?.length) {
@@ -1596,11 +1643,31 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
   const castFile = new File([castFileContent], path.basename(castFileName), { type: 'application/x-asciicast' });
   let castFileHash = null;
   try {
-    castFileHash = await uploadBlobToBlossomServer(castFile);
+    castFileHash = await uploadCastWithRetry(castFile, { upload, waitsMs: uploadWaitsMs });
   } catch (error) {
     appLog.error(`************* Error uploading cast file to Blossom: ${error} *************\n`);
     verificationsLog.info(`--- ${appId} ${newWalletVersion} | Error uploading cast file to Blossom: ${architecture ? architecture : ''} ${type ? type : ''} ${JSON.stringify(error)}`);
-    return;
+    if (dbVerificationRowId === null) {
+      return;
+    }
+    // The result is finished and stays usable: keep it, not rebuild it (#1053).
+    const row = getVerificationRow(dbVerificationRowId);
+    recordPendingUpload(initDb(), {
+      rowId: dbVerificationRowId,
+      appId,
+      version: newWalletVersion,
+      platform,
+      arch: architecture ?? '',
+      type: type ?? '',
+      verdict,
+      assetKey: row?.assetKey ?? '',
+      buildScriptEventId: row?.buildScriptEventId || null,
+      publishArgs: JSON.stringify({ result: returnParamsFromCompilationJob, verification, version: newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes }),
+      tries: Math.max(1, error?.tries ?? 1)
+    });
+    updateVerificationRow(dbVerificationRowId, { endResult: 'upload_pending' });
+    appLog.info(`[QUEUE_INFO] Recording upload failed; result kept until an upload works: rowId=${dbVerificationRowId}, endResult=upload_pending`);
+    return { uploadPending: true };
   }
 
   const buildLockFile = await uploadBuildLock(buildDirForThisVerification);
@@ -1650,13 +1717,14 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
     type
   };
 
+  let verificationEventId = null;
   try {
     if (dbVerificationRowId !== null) {
       updateVerificationRow(dbVerificationRowId, { endResult: verdict });
       appLog.info(`[QUEUE_INFO] Updated verification row before creating Nostr event: rowId=${dbVerificationRowId}, endResult=${verdict}`);
     }
 
-    const verificationEventId = await createVerification(formData);
+    verificationEventId = await createEvent(formData);
 
     verificationsLog.info(`+++ ${appId} ${newWalletVersion} | Verification created: ${architecture ? architecture : ''} ${type ? type : ''} ${verdict} ${hashes.join(',')} - verificationEventId: ${verificationEventId}`);
 
@@ -1677,5 +1745,114 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
   } catch (error) {
     appLog.error(`Error creating verification for ${appId}:`, error);
     verificationsLog.info(`--- ${appId} ${newWalletVersion} | Error creating verification: ${architecture ? architecture : ''} ${type ? type : ''} ${verdict} ${hashes.join(',')}`);
+    // No relay took the verification. retryPendingUploads keeps a kept result
+    // then; an error after the event went out is not a failed publish.
+    if (verificationEventId === null) {
+      return { publishFailed: true };
+    }
   }
+}
+
+/**
+ * Publish the results whose recording upload failed before (#1053): one
+ * upload try each, from the result ABS kept, so nothing is rebuilt. A result
+ * whose verification no relay takes stays kept as well. One whose verdict in
+ * the build folder is no longer the one the build left is not published and
+ * is built again. A result
+ * that cannot be published any more (its build folder or recording is gone,
+ * its row was removed or changed) leaves the list; one whose row is still
+ * 'upload_pending' but can no longer be used becomes 'error' and is alerted
+ * as [all scripts failed]. Then alerts the uploads that keep failing. Called
+ * once per round, with the Nostr pool connected. Never throws.
+ */
+export async function retryPendingUploads(db = initDb(), {
+  publish = createVerificationAfterCompilation,
+  alertFailed = alertFailedBuild,
+  alertPending = alertPendingUploads,
+  alertPublished = alertUploadPublished,
+  stopping = isShutdownRequested,
+  now = Date.now
+} = {}) {
+  let pending = [];
+  try {
+    ensurePendingUploadsTable(db);
+    pending = db.prepare('SELECT * FROM pending_uploads ORDER BY rowId').all();
+  } catch (error) {
+    appLog.error(`[CAST_UPLOAD] pending uploads not read: ${error?.message ?? error}`);
+    return;
+  }
+  const drop = rowId => db.prepare('DELETE FROM pending_uploads WHERE rowId = ?').run(rowId);
+  for (const p of pending) {
+    if (stopping()) {
+      return;
+    }
+    try {
+      const row = getVerificationRow(p.rowId);
+      if (row?.endResult !== 'upload_pending') {
+        drop(p.rowId);
+        appLog.info(`[CAST_UPLOAD] rowId=${p.rowId}: no longer waiting for its upload (row ${row ? `is ${row.endResult}` : 'removed'}); dropped`);
+        continue;
+      }
+      // A newer run of the same build (a force rebuild) reuses its build folder.
+      const newer = initDb().prepare(`
+        SELECT 1 FROM verifications
+        WHERE id > @id AND appId = @appId AND platform = @platform AND arch = @arch AND type = @type
+          AND ((@assetKey = '' AND assetKey = '' AND version = @version) OR (@assetKey <> '' AND assetKey = @assetKey))
+      `).get({ id: row.id, appId: row.appId, platform: row.platform, arch: row.arch, type: row.type, assetKey: row.assetKey, version: row.version });
+      if (newer) {
+        drop(p.rowId);
+        updateVerificationRow(p.rowId, { endResult: 'interrupted' });
+        appLog.info(`[CAST_UPLOAD] rowId=${p.rowId}: a newer run of the same build took its folder; dropped`);
+        continue;
+      }
+      const a = JSON.parse(p.publishArgs);
+      const outcome = await publish(a.result, a.verification, a.version, a.appId, a.platform, a.architecture, a.type, a.fileEventIdsForSHFiles, a.hashes, p.rowId, { uploadWaitsMs: [], keptVerdict: p.verdict });
+      if (outcome?.uploadPending) {
+        appLog.info(`[CAST_UPLOAD] rowId=${p.rowId}: upload failed again; tried again next round`);
+        continue;
+      }
+      // The recording is uploaded, but no relay took the verification: the
+      // result stays kept, and nothing says it is published.
+      if (outcome?.publishFailed) {
+        updateVerificationRow(p.rowId, { endResult: 'upload_pending' });
+        appLog.warn(`[CAST_UPLOAD] rowId=${p.rowId}: recording uploaded, but no relay took the ${p.verdict} verification; tried again next round`);
+        continue;
+      }
+      // The result file changed while it waited: nothing is published, and
+      // the next round builds it again.
+      if (outcome?.changed) {
+        drop(p.rowId);
+        updateVerificationRow(p.rowId, { endResult: 'interrupted' });
+        appLog.error(`[CAST_UPLOAD] rowId=${p.rowId}: its kept result changed while it waited; not published, built again next round`);
+        continue;
+      }
+      drop(p.rowId);
+      const endResult = getVerificationRow(p.rowId)?.endResult;
+      if (endResult === p.verdict) {
+        appLog.info(`[CAST_UPLOAD] rowId=${p.rowId}: recording uploaded and ${p.verdict} published`);
+        await alertPublished(p, { now });
+        continue;
+      }
+      if (endResult !== 'error') {
+        updateVerificationRow(p.rowId, { endResult: 'error' });
+      }
+      appLog.error(`[CAST_UPLOAD] rowId=${p.rowId}: its kept result can no longer be published; row is error now`);
+      await alertFailed(db, {
+        rowId: p.rowId,
+        appId: p.appId,
+        version: p.version,
+        platform: p.platform,
+        arch: p.arch,
+        type: p.type,
+        assetKey: p.assetKey,
+        assetEventId: p.assetEventId,
+        scripts: countErroredScripts(row),
+        reason: outcome?.notPublished ?? `wrote ${p.verdict}, but its recording upload failed and the result it left can no longer be published`,
+        buildScriptEventId: p.buildScriptEventId
+      });
+    } catch (error) {
+      appLog.error(`[CAST_UPLOAD] rowId=${p.rowId}: not retried: ${error?.message ?? error}`);
+    }
+  }
+  await alertPending(db, { now });
 }

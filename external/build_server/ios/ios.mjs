@@ -135,7 +135,8 @@ export function iosResultText({ appId, version, verdict, notes, published, menti
   }
   lines.push('', {
     'handed over': 'Handed to the WS Bot for publishing on Nostr.',
-    failed: 'Publishing on Nostr failed; the build server\'s log says why.'
+    failed: 'Publishing on Nostr failed; the build server\'s log says why.',
+    'upload pending': 'The recording upload to Blossom failed; ABS tries it again every round and publishes it then.'
   }[published] ?? 'Not published on Nostr.');
   return lines.join('\n');
 }
@@ -186,7 +187,8 @@ export async function recordIosResult(result, verification, version, appId, plat
     // verdict right before it publishes, so a row it left alone means it
     // stopped before that.
     await createVerification(result, verification, version, appId, platform, architecture, type, fileEventIds, hashes, rowId);
-    published = !hasRow || getRow(rowId)?.endResult === verdict ? 'handed over' : 'failed';
+    const endResult = hasRow ? getRow(rowId)?.endResult : verdict;
+    published = endResult === verdict ? 'handed over' : endResult === 'upload_pending' ? 'upload pending' : 'failed';
   } else if (hasRow) {
     updateRow(rowId, { endResult: verdict ?? 'error' });
   }
