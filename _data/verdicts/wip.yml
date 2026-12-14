@@ -1,7 +1,7 @@
 short: Work In Progress
 title: Review is Work in Progress
 status: Our review is still in progress.
-color: 'var(--indifferent, #3d506d)'
+color: 'var(--badge-wip, #5c6670)'
 redflag: false
 message: We still have to analyze this product.
 question: Did we get to a conclusion on the verdict of this product yet?

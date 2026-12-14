@@ -13,6 +13,10 @@
   --accent-50: rgba(28, 171, 164, .08);
   --rust: #af2900;
   --indifferent: #3d506d;
+  // verdict badge backgrounds, all >= 4.5:1 against white text
+  --badge-indifferent: #3d506d;
+  --badge-wip: #5c6670;
+  --badge-source-available: #0f766e;
   --shadow-3: rgba(0, 0, 0, 0.3);
   --shadow-2: rgba(0, 0, 0, 0.2);
   --shadow-1: rgba(0, 0, 0, 0.05);
@@ -63,6 +67,9 @@
   --accent-50: rgba(28, 170, 137, .08);
   --rust: #b32a00;
   --indifferent: #5b82bf;
+  --badge-indifferent: #4a6699;
+  --badge-wip: #66707a;
+  --badge-source-available: #0f766e;
   --shadow-3: rgba(255, 255, 255, 0.2);
   --shadow-2: rgba(255, 255, 255, 0.1);
   --shadow-1: rgba(255, 255, 255, 0.05);
