@@ -5,7 +5,7 @@
 
 import { verificationKind } from './nostr-constants.mjs';
 import { reproducedRows, groupByMonth } from './reproduced-wallets-model.mjs';
-import { dependencyRows, FEED_VERDICTS } from './reproduced-dependencies-model.mjs';
+import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
 import { loadTip } from './source-analysis-export.mjs';
 import { walletOf, walletItem } from './used-by-wallets.mjs';
@@ -152,22 +152,32 @@ function usedByNote(row, tip) {
   return el('span', {}, text, trigger);
 }
 
-// The words of the Rebuilds tab on wallet pages (BADGE_WORDS of dependencies-rebuilds.mjs)
+// Each status with what it means, for the info tip next to it
 const VERDICT_WORDS = {
-  reproduced: 'Reproduced',
-  almost: 'Almost reproduced',
-  'not-reproducible': 'Not reproducible',
-  'unknown-command': 'Differs from our build',
+  reproduced: ['Reproduced', 'Our build from source gave the same file the registry serves, byte for byte.'],
+  almost: ['Almost reproduced', 'Only documentation or development-only package.json fields differ.'],
+  'not-reproducible': ['Not reproducible', "Built with the publisher's own release steps, and the file still differs."],
+  'unknown-command': ['Not reproduced yet (build steps unknown)', "Our build finished but differs. We guessed the build steps, so the difference may be ours, not the package's."],
+  'unknown-no-output': ['Build did not finish', 'A step failed (finding the source, installing, building), so there was no file to compare.'],
+  'unknown-unsupported': ['Cannot rebuild yet', "We can't build it this way yet: it is built from a workspace root, or the registry no longer has that version."],
 };
 
-/** How many versions have each verdict, all time, and their total. */
-function verdictTable(verdicts) {
-  const counts = FEED_VERDICTS.map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0]);
+/** How many versions have each verdict, all time, and their total; a status no version has is left out. */
+function verdictTable(verdicts, tip) {
+  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0]);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
-  const row = (cell, label, count) => el('tr', {}, el(cell, {}, label), el(cell, { className: 'reproduced__count' }, count));
+  const label = ([words, meaning]) => {
+    if (!tip) {
+      return words;
+    }
+    const trigger = tip.tipTrigger(el('span', { html: wsIcon('circle-info') }), () => [el('p', {}, meaning)], { className: 'dp-products-info' });
+    trigger.setAttribute('aria-label', `What "${words}" means`);
+    return el('span', {}, `${words} `, trigger);
+  };
+  const row = (cell, name, count) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, count));
   return el('table', { className: 'reproduced__verdicts' },
     el('thead', {}, row('th', 'Status', 'Versions')),
-    el('tbody', {}, ...counts.map(([label, n]) => row('td', label, n.toLocaleString('en-US')))),
+    el('tbody', {}, ...counts.filter(([, n]) => n > 0).map(([words, n]) => row('td', label(words), n.toLocaleString('en-US')))),
     el('tfoot', {}, row('th', 'Total', total.toLocaleString('en-US'))));
 }
 
@@ -182,7 +192,7 @@ export function renderDependencies(root, result, tip = null) {
     empty: 'No dependency has been rebuilt yet.',
     lead: `${plural(summary.reproduced, 'version', 'versions')} of ${plural(summary.packages, 'package', 'packages')} rebuilt from source and identical to the registry's file. `
       + `In the last 30 days: ${plural(summary.recent, 'version', 'versions')}.`,
-    extra: verdictTable(summary.verdicts),
+    extra: verdictTable(summary.verdicts, tip),
     toRow: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
       note: usedByNote(row, tip),

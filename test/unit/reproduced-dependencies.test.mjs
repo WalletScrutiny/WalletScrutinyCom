@@ -18,7 +18,7 @@ describe('dependencyRows', () => {
       row('e', '1.0.0', 'skipped'),
     ]), NOW);
     assert.deepEqual(r.rows.map(x => x.name), ['c', 'b', 'a']);
-    assert.deepEqual(r.summary, { reproduced: 3, packages: 3, recent: 3, verdicts: { reproduced: 3, almost: 0, 'not-reproducible': 0, 'unknown-command': 0 } });
+    assert.deepEqual(r.summary, { reproduced: 3, packages: 3, recent: 3, verdicts: { reproduced: 3, almost: 0, 'not-reproducible': 0, 'unknown-command': 0, 'unknown-no-output': 0, 'unknown-unsupported': 0 } });
   });
 
   test('a version whose rebuild differs is counted under its verdict, never listed', () => {
@@ -29,7 +29,7 @@ describe('dependencyRows', () => {
       row('d', '1.0.0', 'failed', '2026-11-20', { verdict: 'unknown-command' }),
     ]), NOW);
     assert.deepEqual(r.rows.map(x => x.name), ['a']);
-    assert.deepEqual(r.summary.verdicts, { reproduced: 1, almost: 1, 'not-reproducible': 1, 'unknown-command': 1 });
+    assert.deepEqual(r.summary.verdicts, { reproduced: 1, almost: 1, 'not-reproducible': 1, 'unknown-command': 1, 'unknown-no-output': 0, 'unknown-unsupported': 0 });
   });
 
   test('versions of one package count once as a package; old rows are not "recent"', () => {
@@ -83,24 +83,24 @@ describe('the Dependencies tab', () => {
     assert.match(root.textContent, /No dependency has been rebuilt yet/);
   });
 
-  test('a small table counts the versions per status, all time, with a total', async () => {
+  test('a small table counts the versions per status, all time, with a total; a status no version has is left out', async () => {
     const { renderDependencies } = await import('../../src/reproduced-wallets.mjs');
     page();
     const root = document.getElementById('reproducedDependencies');
-    renderDependencies(root, dependencyRows(feed([
+    renderDependencies(root, dependencyRows({ ...feed([
       row('a', '1', 'reproduced', '2025-01-02'),
       row('b', '1', 'reproduced'),
       row('c', '1', 'failed', '2026-11-20', { verdict: 'almost' }),
       ...Array.from({ length: 1200 }, (_, i) => row(`d${i}`, '1', 'failed', '2026-11-20', { verdict: 'unknown-command' })),
-    ]), NOW));
+    ]), notCompared: { 'unknown-no-output': 30, 'unknown-unsupported': 'x' } }, NOW));
     const cells = [...root.querySelectorAll('table.reproduced__verdicts tr')].map(tr => [...tr.querySelectorAll('th, td')].map(c => c.textContent));
     assert.deepEqual(cells, [
       ['Status', 'Versions'],
       ['Reproduced', '2'],
       ['Almost reproduced', '1'],
-      ['Not reproducible', '0'],
-      ['Differs from our build', '1,200'],
-      ['Total', '1,203'],
+      ['Not reproduced yet (build steps unknown)', '1,200'],
+      ['Build did not finish', '30'],
+      ['Total', '1,233'],
     ]);
   });
 
@@ -120,7 +120,7 @@ describe('the Dependencies tab', () => {
     renderDependencies(root, rows);
     assert.equal(root.querySelectorAll('button').length, 0, 'no tip, no icon');
     renderDependencies(root, rows, tip);
-    const triggers = root.querySelectorAll('button.dp-products-info');
+    const triggers = root.querySelectorAll('.reproduced__list button.dp-products-info');
     assert.equal(triggers.length, 1, 'a row without walletIds has no icon');
     assert.match(root.textContent, /used by 3 wallets.*used by 2 wallets/);
     triggers[0].click();

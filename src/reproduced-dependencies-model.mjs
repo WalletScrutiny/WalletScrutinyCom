@@ -5,6 +5,8 @@
 
 /** The verdicts rebuilds.json carries (FEED_VERDICTS of external/dep_rebuilder/site-export.mjs). */
 export const FEED_VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command'];
+/** The verdicts rebuilds.json only counts, in notCompared (NOT_COMPARED_VERDICTS of site-export.mjs): tried, nothing to compare. */
+export const NOT_COMPARED_VERDICTS = ['unknown-no-output', 'unknown-unsupported'];
 
 const DAY = 24 * 3600;
 const REGISTRY_PAGES = {
@@ -30,13 +32,19 @@ export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
     return null;
   }
   const rows = [];
-  const verdicts = Object.fromEntries(FEED_VERDICTS.map(v => [v, 0]));
+  const verdicts = Object.fromEntries([...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [v, 0]));
+  for (const v of NOT_COMPARED_VERDICTS) {
+    const n = feed.notCompared?.[v];
+    if (Number.isInteger(n) && n > 0) {
+      verdicts[v] = n;
+    }
+  }
   for (const row of feed.rows) {
     if (typeof row?.name !== 'string' || typeof row.version !== 'string') {
       continue;
     }
     const verdict = row.result === 'reproduced' ? 'reproduced' : row.verdict;
-    if (Object.hasOwn(verdicts, verdict)) {
+    if (FEED_VERDICTS.includes(verdict)) {
       verdicts[verdict]++;
     }
     if (row.result === 'reproduced') {

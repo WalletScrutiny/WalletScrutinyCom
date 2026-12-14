@@ -8,8 +8,8 @@ import { collectCandidates } from '../candidates.mjs';
 import { sandboxArgs } from '../sandbox.mjs';
 import { serveLoop } from '../worker.mjs';
 import { usedBytes } from '../sandbox.mjs';
-import { feedRows, writeFeed, publishFeed, FEED_VERDICTS } from '../site-export.mjs';
-import { FEED_VERDICTS as PAGE_VERDICTS } from '../../../src/reproduced-dependencies-model.mjs';
+import { feedRows, writeFeed, publishFeed, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from '../site-export.mjs';
+import { FEED_VERDICTS as PAGE_VERDICTS, NOT_COMPARED_VERDICTS as PAGE_NOT_COMPARED } from '../../../src/reproduced-dependencies-model.mjs';
 import zlib from 'zlib';
 import { tgzFiles } from '../../source_analysis/rebuildNpm.mjs';
 
@@ -212,6 +212,7 @@ test('the website feed has the compared versions with their verdict and a one-li
   const feed = JSON.parse(fs.readFileSync(path.join(dir, 'rebuilds.json'), 'utf8'));
   assert.deepEqual([feed.schema, feed.claimant, feed.rows.length], [1, 'ws', 2]);
   assert.deepEqual(feed.rows.map(r => r.result), ['reproduced', 'reproduced']);
+  assert.deepEqual(feed.notCompared, { 'unknown-no-output': 1, 'unknown-unsupported': 1 }, 'what got nowhere is only counted');
 });
 
 test('a build that was compared and differs is in the feed under its verdict, result still failed', () => {
@@ -253,4 +254,5 @@ test('serve: publishes what was built, after the interval and when idle, and a f
 
 test('/reproduced/ counts the verdicts the feed carries', () => {
   assert.deepEqual(PAGE_VERDICTS, FEED_VERDICTS);
+  assert.deepEqual(PAGE_NOT_COMPARED, NOT_COMPARED_VERDICTS);
 });
