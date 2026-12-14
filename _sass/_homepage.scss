@@ -255,11 +255,20 @@
   font-size: $font-md;
   font-weight: $title-font-weight;
   line-height: 1.25;
+
+  // one card per row (.home-features): a step bigger
+  @media (max-width: 900px) {
+    font-size: $font-lg;
+  }
 }
 
 .home-feature__text {
   font-size: $font-xs;
   line-height: 1.45;
+
+  @media (max-width: 900px) {
+    font-size: $font-sm;
+  }
 }
 
 .home-feature__more {
@@ -267,6 +276,10 @@
   font-size: $font-xs;
   font-weight: $title-font-weight;
   line-height: 1.3;
+
+  @media (max-width: 900px) {
+    font-size: $font-sm;
+  }
 }
 
 .home-feature__arrow {
