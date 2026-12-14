@@ -23,11 +23,15 @@ repository: https://github.com/frostsnap/frostsnap
 bugbounty: https://github.com/frostsnap/frostsnap/blob/master/SECURITY.md
 meta: ok
 verdict: sourceavailable
-date: 2026-10-30
+date: 2026-12-14
 signer: 
 twitter: FrostsnapTech
 social: 
-builds: 
+builds:
+- arch: frontier
+  types:
+    bin:
+    - firmware.bin
 features:
 - foss
 - taproot
