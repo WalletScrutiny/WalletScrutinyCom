@@ -4,7 +4,7 @@
 // they can reach, and prints, as JSON, what the database holds after each.
 import fs from 'fs';
 import path from 'path';
-import { addJobToQueue, queue, retryPendingUploads, unpublishedReason } from '../../verifications.mjs';
+import { addJobToQueue, createVerificationAfterCompilation, queue, retryPendingUploads, unpublishedReason } from '../../verifications.mjs';
 import { initDb, update as updateRow } from '../../ddbbUtils.mjs';
 import { alertPendingUploads } from '../../regression-alert.mjs';
 import { connectNostr } from '../../../../src/nostr-client.mjs';
@@ -181,12 +181,39 @@ try {
   await retryPendingUploads(db, { alertPending, alertPublished });
   out.uploadAlerts = [...sent];
   blossomUp = true;
+  // The upload works now, but no relay takes the verification (the pool has
+  // none): the result stays kept, and nothing says it is published.
   await retryPendingUploads(db, { alertPending, alertPublished });
+  out.uploadRelayDown = {
+    rows: db.prepare("SELECT endResult FROM verifications WHERE version = '8.0.0' ORDER BY id").all().map(row => row.endResult),
+    pending: db.prepare('SELECT COUNT(*) AS n FROM pending_uploads').get().n,
+    sent: sent.slice(out.uploadAlerts.length)
+  };
+  // The real publish step again, with a relay that takes the verification.
+  const events = [];
+  const relayUp = (...args) => createVerificationAfterCompilation(...args.slice(0, 10), { ...args[10], createEvent: async form => { events.push(`${form.version} ${form.status}`); return 'e'.repeat(64); } });
+  await retryPendingUploads(db, { publish: relayUp, alertPending, alertPublished });
   out.uploadUp = {
     rows: db.prepare("SELECT endResult FROM verifications WHERE version = '8.0.0' ORDER BY id").all().map(row => row.endResult),
     pending: db.prepare('SELECT COUNT(*) AS n FROM pending_uploads').get().n,
     uploads: blossomUploads.length,
+    events: [...events],
     sent: sent.slice(out.uploadAlerts.length)
+  };
+  // A result file that changed while the result waited (the build folder stays
+  // writable for later builds of the same build user) is not published: the
+  // build is tried again.
+  blossomUp = false;
+  await runJob(job('11.0.0', 'changed', 'printf "verdict: not_reproducible\\nhashes:\\n  - ' + HASH + '\\n" > COMPARISON_RESULTS.yaml'));
+  for (const entry of fs.readdirSync(BUILD_DIR_PREFIX)) {
+    if (entry.startsWith(APP_ID) && entry.includes('11.0.0')) fs.writeFileSync(path.join(BUILD_DIR_PREFIX, entry, 'COMPARISON_RESULTS.yaml'), `verdict: reproducible\nhashes:\n  - ${HASH}\n`);
+  }
+  blossomUp = true;
+  await retryPendingUploads(db, { publish: relayUp, alertPending, alertPublished });
+  out.changed = {
+    rows: db.prepare("SELECT endResult FROM verifications WHERE version = '11.0.0' ORDER BY id").all().map(row => row.endResult),
+    pending: db.prepare('SELECT COUNT(*) AS n FROM pending_uploads').get().n,
+    events: events.filter(e => e.startsWith('11.0.0'))
   };
   // A kept result whose build folder is gone can no longer be published: it
   // becomes an error and is alerted as [all scripts failed].
