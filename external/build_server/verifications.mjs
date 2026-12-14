@@ -39,8 +39,8 @@ import { IOS_PLATFORM } from './ios/config.mjs';
 import { MAX_BUILD_FILE_BYTES, readBuildFileSync } from './build-files.mjs';
 import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
-import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
-import { alertFailedBuild, alertIfRegression, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
+import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, hasFinishedAttemptForAsset, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
+import { alertFailedBuild, alertIfRegression, alertManyWaiting, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import { outputTail, redactedOutput } from './output-tail.mjs';
 import {
@@ -408,6 +408,25 @@ async function zipContainsBaseApk(zipFilePath) {
   });
 }
 
+/**
+ * The file sets among `assets` (registrations without a verification) that
+ * still wait to be built: none of their attempts ended yet. iOS ones are
+ * built elsewhere and not counted. One entry per set: { appId, version, pubkey }.
+ */
+export function waitingFileSets(assets, { finished = hasFinishedAttemptForAsset } = {}) {
+  const waiting = [];
+  for (const asset of assets) {
+    const appId = getFirstTagValue(asset, 'i');
+    const platform = getFirstTagValue(asset, 'platform');
+    const assetKey = getAssetAttemptKey(asset);
+    if (platform === IOS_PLATFORM || !assetKey || finished({ appId, platform, assetKey })) {
+      continue;
+    }
+    waiting.push({ appId, version: getFirstTagValue(asset, 'version'), pubkey: asset.pubkey });
+  }
+  return waiting;
+}
+
 export async function verifyAssetsFromRegistry(verifications, appInfo) {
   appLog.debug(`# verifications: ${verifications.size}`);
   const verificationsWithBuildShFiles = await filterVerificationsWithBuildScripts(verifications);
@@ -427,6 +446,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
 
   const assetsWithoutVerification = filterAssetsWithoutVerification(assets, verifications);
   appLog.debug(`# assetsWithoutVerification: ${assetsWithoutVerification.length}`);
+  await alertManyWaiting(initDb(), waitingFileSets(assetsWithoutVerification));
   startApkSignerCycle();
 
   for (const asset of assetsWithoutVerification) {

@@ -54,6 +54,13 @@
 // CAST_UPLOAD_ALERT_HOURS it is alerted as [upload failed], once per result,
 // with a follow-up when it is published (#1053).
 //
+// When one app has MANY_WAITING_ALERT_LIMIT or more file sets waiting to be
+// built, over all its versions, Carol is told as [many waiting]: the sets per
+// version and the keys that registered them, at most ten of each. Once per
+// app until its waiting sets drop below the limit, kept in
+// `many_waiting_alerts` so a restart does not send it again. An alert only:
+// nothing is held back, skipped or reordered.
+//
 // At start ABS also publishes the account's profile (REGRESSION_ALERT_PROFILE)
 // on the same relay, so the alerts show a name in Buzz.
 //
@@ -76,7 +83,8 @@ import {
   REGRESSION_ALERT_APP_IDS,
   SKIPPED_SIGNER_ALERT_APP_IDS,
   RELAY_INCOMPLETE_ALERT_HOURS,
-  CAST_UPLOAD_ALERT_HOURS
+  CAST_UPLOAD_ALERT_HOURS,
+  MANY_WAITING_ALERT_LIMIT
 } from './config/config.mjs';
 
 // Verdicts that count as a regression, by status of the base verification.
@@ -957,6 +965,98 @@ export function ensureRelayIncompleteWatchTable(db) {
       alerted INTEGER NOT NULL
     );
   `);
+}
+
+export function ensureManyWaitingAlertsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS many_waiting_alerts (
+      appId TEXT PRIMARY KEY,
+      sets INTEGER NOT NULL,
+      versions TEXT NOT NULL,
+      keys TEXT NOT NULL,
+      createdAt TEXT DEFAULT (datetime('now')),
+      notifiedAt TEXT
+    );
+  `);
+}
+
+// How many versions and how many keys one [many waiting] alert names per app.
+const MANY_WAITING_LISTED = 10;
+
+// "1.1 (12), 1.0 (3)": counts by value, most first, ties in order. Only the
+// first MANY_WAITING_LISTED are named; the others become one last entry,
+// "25 more keys (31)", so the message stays short whatever is registered.
+function countedList(values, what) {
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  const sorted = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  if (sorted.length <= MANY_WAITING_LISTED) return sorted;
+  const others = sorted.slice(MANY_WAITING_LISTED);
+  return [...sorted.slice(0, MANY_WAITING_LISTED), [`${others.length} more ${others.length === 1 ? what.slice(0, -1) : what}`, others.reduce((sum, [, n]) => sum + n, 0)]];
+}
+
+export function manyWaitingAlertText(rows, mentionName, limit = MANY_WAITING_ALERT_LIMIT) {
+  const lines = [
+    `🚨 [many waiting] @${mentionName} ${rows.length === 1 ? 'One app has' : `${rows.length} apps have`} ${limit} or more file sets waiting to be built. An alert only: ABS builds them as usual.`
+  ];
+  for (const r of rows) {
+    lines.push('');
+    lines.push(`- ${r.appId}: ${r.sets} file sets waiting`);
+    lines.push(`  by version: ${JSON.parse(r.versions).map(([v, n]) => `${v} (${n})`).join(', ')}`);
+    lines.push(`  registered by: ${JSON.parse(r.keys).map(([k, n]) => `${k} (${n})`).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Alert the apps with `limit` or more file sets waiting to be built. `waiting`
+ * holds one entry per waiting file set: { appId, version, pubkey } (pubkey:
+ * the key that registered it). An app is alerted once, until a round finds it
+ * below the limit; a failed send is tried again next round. Call it with what
+ * every round finds waiting, so an app below the limit is armed again.
+ * Resolves to the number of apps sent; never throws.
+ */
+export async function alertManyWaiting(db, waiting, { limit = MANY_WAITING_ALERT_LIMIT, enabled = FEATURE_REGRESSION_ALERTS, send = sendWithConfiguredKey, mentionName = REGRESSION_ALERT_MENTION.name } = {}) {
+  if (!enabled) return 0;
+  try {
+    ensureManyWaitingAlertsTable(db);
+    const byApp = new Map();
+    for (const w of waiting) {
+      const appId = plainName(w.appId);
+      if (!appId) continue;
+      if (!byApp.has(appId)) byApp.set(appId, []);
+      byApp.get(appId).push(w);
+    }
+    for (const { appId } of db.prepare('SELECT appId FROM many_waiting_alerts').all()) {
+      if ((byApp.get(appId)?.length ?? 0) < limit) {
+        db.prepare('DELETE FROM many_waiting_alerts WHERE appId = ?').run(appId);
+        appLog.info(`[MANY_WAITING_ALERT] ${appId}: below ${limit} waiting file sets again; alerted again when it reaches it`);
+      }
+    }
+    const record = db.prepare(`
+      INSERT OR IGNORE INTO many_waiting_alerts (appId, sets, versions, keys)
+      VALUES (@appId, @sets, @versions, @keys)
+    `);
+    for (const [appId, sets] of byApp) {
+      if (sets.length < limit) continue;
+      record.run({
+        appId,
+        sets: sets.length,
+        versions: JSON.stringify(countedList(sets.map(w => (PLAIN_VERSION.test(w.version ?? '') ? w.version : 'unreadable version')), 'versions')),
+        keys: JSON.stringify(countedList(sets.map(w => (HEX_HASH.test(w.pubkey ?? '') ? w.pubkey : 'unreadable key')), 'keys'))
+      });
+    }
+    const pending = db.prepare('SELECT * FROM many_waiting_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, appId').all();
+    if (!pending.length) return 0;
+    await send(manyWaitingAlertText(pending, mentionName, limit));
+    const mark = db.prepare(`UPDATE many_waiting_alerts SET notifiedAt = datetime('now') WHERE appId = ?`);
+    for (const r of pending) mark.run(r.appId);
+    appLog.info(`[MANY_WAITING_ALERT] sent ${pending.length} app(s) to Buzz`);
+    return pending.length;
+  } catch (error) {
+    appLog.error(`[MANY_WAITING_ALERT] not sent, tried again next round: ${error?.message ?? error}`);
+    return 0;
+  }
 }
 
 /**

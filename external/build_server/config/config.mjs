@@ -119,6 +119,11 @@ export const CAST_UPLOAD_RETRY_WAITS_SECONDS = [60, 300];
 // (#1053). The same six hours as RELAY_INCOMPLETE_ALERT_HOURS: a Blossom
 // restart or short outage clears well within it.
 export const CAST_UPLOAD_ALERT_HOURS = 6;
+// One app with this many file sets waiting to be built, counted over all its
+// versions, is alerted as [many waiting]. An alert only: nothing is held
+// back, skipped or reordered. A normal release can reach 14 (Bitcoin Knots,
+// two versions on 7 to 8 platforms each in one day), so 20.
+export const MANY_WAITING_ALERT_LIMIT = 20;
 // Apps whose skipped signers are alerted (empty = every app). Every app: a
 // skipped APK gets no verdict at all, and one alert per app and signer is
 // little noise (Dan's review of !2062, 2026-11-26).

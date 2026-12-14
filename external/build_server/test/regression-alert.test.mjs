@@ -34,7 +34,8 @@ import {
   alertFailedBuild,
   failedBuildAlertText,
   createRelayIncompleteWatch,
-  failingSinceAlert
+  failingSinceAlert,
+  alertManyWaiting
 } from '../regression-alert.mjs';
 import { SKIPPED_SIGNER_ALERT_APP_IDS } from '../config/config.mjs';
 
@@ -892,5 +893,105 @@ describe('relay incomplete alerts', () => {
     }
     await off.w.note(true);
     assert.equal(off.sent.length, 0);
+  });
+});
+
+describe('many waiting alerts', () => {
+  const K1 = 'a1'.repeat(32);
+  const K2 = 'b2'.repeat(32);
+  // `n` waiting file sets of one app: the first `fromK2` registered by K2.
+  const sets = (appId, version, n, { fromK2 = 0 } = {}) => Array.from({ length: n }, (_, i) => ({ appId, version, pubkey: i < fromK2 ? K2 : K1 }));
+  const run = (db, waiting, sent, { down = false, enabled = true } = {}) => alertManyWaiting(db, waiting, {
+    limit: 5,
+    enabled,
+    mentionName: 'Carol',
+    send: async text => { if (down) throw new Error('down'); sent.push(text); }
+  });
+
+  test('an app at the limit is alerted once, with its sets per version and the keys that registered them', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    assert.equal(await run(db, [...sets('a.app', '1.0', 4), ...sets('b.app', '2.0', 9)], sent), 1);
+    assert.equal(await run(db, [...sets('a.app', '1.0', 4), ...sets('b.app', '2.0', 9)], sent), 0, 'not again next round');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0], [
+      '🚨 [many waiting] @Carol One app has 5 or more file sets waiting to be built. An alert only: ABS builds them as usual.',
+      '',
+      '- b.app: 9 file sets waiting',
+      '  by version: 2.0 (9)',
+      `  registered by: ${K1} (9)`
+    ].join('\n'));
+  });
+
+  test('counted over all versions; versions and keys most first', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await run(db, [...sets('c.app', '1.0', 2), ...sets('c.app', '1.1', 3, { fromK2: 3 })], sent);
+    assert.match(sent[0], /- c\.app: 5 file sets waiting\n {2}by version: 1\.1 \(3\), 1\.0 \(2\)\n {2}registered by: b2b2\w+ \(3\), a1a1\w+ \(2\)$/);
+  });
+
+  test('a restart does not send it again; dropping below the limit arms it again', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await run(db, sets('d.app', '1.0', 6), sent);
+    // A restart: the same database, nothing in memory.
+    await run(db, sets('d.app', '1.0', 7), sent);
+    assert.equal(sent.length, 1);
+    await run(db, sets('d.app', '1.0', 4), sent);
+    await run(db, [], sent);
+    assert.equal(sent.length, 1, 'no message when it drops');
+    await run(db, sets('d.app', '1.1', 5), sent);
+    assert.equal(sent.length, 2, 'alerted again once it reaches the limit again');
+  });
+
+  test('a failed send is tried again next round; the flag switches it off', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    assert.equal(await run(db, sets('e.app', '1.0', 5), sent, { down: true }), 0);
+    assert.equal(await run(db, sets('e.app', '1.0', 5), sent), 1);
+    assert.equal(sent.length, 1);
+    const off = [];
+    assert.equal(await run(new Database(':memory:'), sets('e.app', '1.0', 50), off, { enabled: false }), 0);
+    assert.equal(off.length, 0);
+  });
+
+  test('at most ten versions and ten keys are named; the message stays short', async () => {
+    const key = i => i.toString(16).padStart(64, '0');
+    const db = new Database(':memory:');
+    const sent = [];
+    // 13 keys and 13 versions: the first has three sets, the others one each.
+    const some = [0, 0, ...Array.from({ length: 13 }, (_, i) => i)].map(i => ({ appId: 'h.app', version: `1.${'abcdefghijklm'[i]}`, pubkey: key(i) }));
+    await run(db, some, sent);
+    assert.match(sent[0], /- h\.app: 15 file sets waiting\n/);
+    assert.match(sent[0], /by version: 1\.a \(3\), 1\.b \(1\), .*1\.j \(1\), 3 more versions \(3\)\n/);
+    assert.match(sent[0], new RegExp(`registered by: ${key(0)} \\(3\\), .*${key(9)} \\(1\\), 3 more keys \\(3\\)$`));
+    assert.ok(!sent[0].includes(key(10)) && !sent[0].includes('1.k '));
+    // Eleven of each: the one left over is counted too.
+    const eleven = Array.from({ length: 11 }, (_, i) => ({ appId: 'j.app', version: `2.${'abcdefghijk'[i]}`, pubkey: key(i) }));
+    await run(new Database(':memory:'), eleven, sent);
+    assert.match(sent[1], /2\.j \(1\), 1 more version \(1\)\n.*, 1 more key \(1\)$/);
+    sent.pop();
+    // Thousands of sets, each with its own version and key: still one short message.
+    const many = Array.from({ length: 5000 }, (_, i) => ({ appId: 'k.app', version: `9.${i}`, pubkey: key(i) }));
+    assert.equal(await run(db, [...some, ...many], sent), 1);
+    assert.match(sent[1], /- k\.app: 5000 file sets waiting\n/);
+    assert.match(sent[1], /, 4990 more versions \(4990\)\n/);
+    assert.match(sent[1], /, 4990 more keys \(4990\)$/);
+    assert.ok(Buffer.byteLength(sent[1]) < 2000, `message of ${Buffer.byteLength(sent[1])} bytes`);
+  });
+
+  test('only plain names, versions and keys reach the message', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    await run(db, [
+      ...sets('f.app', '1.0\n@Bob', 3),
+      { appId: 'f.app', version: '1.0', pubkey: 'not a key @Bob' },
+      { appId: 'f.app', version: '1.0', pubkey: K1 },
+      ...sets('g.app @Bob', '1.0', 9)
+    ], sent);
+    assert.equal(sent.length, 1);
+    assert.ok(!sent[0].includes('@Bob'));
+    assert.match(sent[0], /unreadable version \(3\)/);
+    assert.match(sent[0], /unreadable key \(1\)/);
   });
 });

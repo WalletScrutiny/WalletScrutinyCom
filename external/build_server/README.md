@@ -225,7 +225,7 @@ So an F-Droid re-signed APK goes to a script verified on an F-Droid build, howev
 
 ### Regression alerts to Buzz
 
-With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published verdict that regresses from the verification whose script was used, for a newer version, posts a message: `ftbfs` or `not_reproducible` after a `reproducible` one, and `ftbfs` after a `not_reproducible` one (the build stopped working, most often the script falling behind; `not_reproducible` again is not alerted, as those differences are usually upstream's). It goes to the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way, and so does a build given up after package-server outages or after runs without a verdict, any other build whose every script ended in `error`, rounds skipped for hours on an incomplete relay answer, and a finished result whose recording upload keeps failing (next sections). The first line says which kind it is, `[regression]`, `[skipped signer]`, `[outage]`, `[no verdict]`, `[all scripts failed]`, `[relay incomplete]` or `[upload failed]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
+With `FEATURE_REGRESSION_ALERTS` on (config; set to false to stop the alerts), a published verdict that regresses from the verification whose script was used, for a newer version, posts a message: `ftbfs` or `not_reproducible` after a `reproducible` one, and `ftbfs` after a `not_reproducible` one (the build stopped working, most often the script falling behind; `not_reproducible` again is not alerted, as those differences are usually upstream's). It goes to the Buzz Reproducible-Builds channel on `buzz.walletscrutiny.com`, tagging Carol (`REGRESSION_ALERT_*` in config). An Android asset skipped because every script was verified only on other signers posts a second kind of alert in the same way, and so does a build given up after package-server outages or after runs without a verdict, any other build whose every script ended in `error`, rounds skipped for hours on an incomplete relay answer, a finished result whose recording upload keeps failing, and an app with many file sets waiting (next sections). The first line says which kind it is, `[regression]`, `[skipped signer]`, `[outage]`, `[no verdict]`, `[all scripts failed]`, `[relay incomplete]`, `[upload failed]` or `[many waiting]`. Carol triages it, fixes or writes the script, and publishes the verdict with her own verifier key.
 
 - Regressions are alerted only for apps in `REGRESSION_ALERT_APP_IDS`, skipped signers only for apps in `SKIPPED_SIGNER_ALERT_APP_IDS`; an empty list means every app, the default of both.
 - A build user whose reset fails `BUILD_USER_STUCK_ALERT_AFTER` times in a row (3) is alerted once as `[build user stuck]`, with a follow-up once it is cleared again: until then no build of either build user starts. Each reset step is killed after `BUILD_USER_RESET_STEP_TIMEOUT_MINUTES` (10), so a hung step counts as a failed reset.
@@ -276,6 +276,15 @@ When a build finishes, ABS uploads its recording (cast) to Blossom before it pub
 - Once its uploads have failed for `CAST_UPLOAD_ALERT_HOURS` (6), Carol gets one `[upload failed]` alert, and a follow-up when the result is published.
 - A kept result that can no longer be published, because its build folder or recording is gone, becomes `error` and is alerted as `[all scripts failed]`.
 - Deleting the `upload_pending` row drops the kept result; the next round builds it again.
+
+### Many file sets of one app waiting
+
+When one app has `MANY_WAITING_ALERT_LIMIT` (20) or more file sets waiting to be built, counted over all its versions, Carol gets one `[many waiting]` alert. It names the app, the number of sets per version and the keys that registered them. It is an alert only: nothing is held back, skipped or reordered.
+
+- A set waits while it has no verification and none of its attempts ended: queued, interrupted, outage and no-verdict runs still wait; any other result, `error` included, does not.
+- Once per app (`many_waiting_alerts` table), so a restart does not send it again. A round that finds the app below the limit arms it again.
+- A failed send is tried again next round.
+- The alert names at most ten versions and ten keys per app, most sets first; the others are summed up as "25 more keys (31)".
 
 ### The time limit
 

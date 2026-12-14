@@ -24,6 +24,7 @@ import {
   listByApp,
   getById,
   deleteById,
+  hasFinishedAttemptForAsset,
 } from '../ddbbUtils.mjs';
 
 function baseRow(overrides = {}) {
@@ -432,5 +433,21 @@ describe('initDb migration', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('hasFinishedAttemptForAsset', () => {
+  test('a file set waits until one of its attempts ended in something not tried again', () => {
+    const key = { appId: 'com.example', platform: 'linux', assetKey: 'f'.repeat(64) };
+    assert.equal(hasFinishedAttemptForAsset(key), false, 'never attempted');
+    for (const endResult of ['queued', 'interrupted', 'outage', 'no_verdict']) {
+      insert(baseRow({ assetKey: key.assetKey, endResult }));
+    }
+    assert.equal(hasFinishedAttemptForAsset(key), false, 'still to be built or tried again');
+    insert(baseRow({ assetKey: key.assetKey, endResult: 'error' }));
+    assert.equal(hasFinishedAttemptForAsset(key), true);
+    assert.equal(hasFinishedAttemptForAsset({ ...key, platform: 'android' }), false, 'another platform');
+    insert(baseRow({ assetKey: 'd'.repeat(64), endResult: 'reproducible' }));
+    assert.equal(hasFinishedAttemptForAsset({ ...key, assetKey: 'd'.repeat(64) }), true);
   });
 });
