@@ -47,6 +47,21 @@ export function startOfTodayUtc() {
 /**
  * Delay between kind=1 publishes (ms). Set WS_NOTIFICATIONS_PUBLISH_DELAY_MS=0 to disable.
  */
+/**
+ * The since cursor to store after a run. It moves to the newest verification
+ * seen, but stops just before the oldest one whose notification reached no
+ * relay, so the next run fetches that one again (Nostr `since` is inclusive
+ * of since + 1). Verifications notified in between are fetched again too and
+ * skipped as already notified, so nothing is posted twice.
+ * @param {number} since cursor at the start of the run
+ * @param {number} maxCreatedAt newest created_at fetched
+ * @param {number} [oldestUnpublished] oldest created_at no relay took; Infinity if none
+ * @returns {number}
+ */
+export function cursorAfterRun(since, maxCreatedAt, oldestUnpublished = Infinity) {
+  return Math.max(since, Math.min(maxCreatedAt, oldestUnpublished - 1));
+}
+
 export function parsePublishDelayMs() {
   const raw = process.env.WS_NOTIFICATIONS_PUBLISH_DELAY_MS ?? '3000';
   const parsed = Number(raw);

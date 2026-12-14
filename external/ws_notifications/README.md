@@ -7,7 +7,7 @@ Publishes Nostr **kind=1** notes when new WalletScrutiny **verification** events
 1. Reads the `since` cursor from a local SQLite database (initialized to the start of the current UTC day on first run).
 2. Fetches published verification events from Nostr relays (kind 30301, filtered to `client=WalletScrutiny.com` in code).
 3. For each new event not yet recorded in the database, checks that the wallet page exists on walletscrutiny.com (HTTP HEAD), then publishes a kind=1 note with app, version, platform, status, and a link to the verification. Events whose wallet page is missing are skipped and logged as errors.
-4. Records notified event IDs in SQLite and advances the `since` cursor to the latest `created_at` seen.
+4. Records notified event IDs in SQLite and advances the `since` cursor to the latest `created_at` seen. A notification no relay accepted is not recorded, and the cursor stops just before that verification, so the next run tries it again; verifications already notified are skipped, so nothing is posted twice.
 
 Draft verifications (kind 30801) are not notified.
 

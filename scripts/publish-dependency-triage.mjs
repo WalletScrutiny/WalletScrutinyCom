@@ -21,6 +21,7 @@
 import { SimplePool, finalizeEvent, nip19, getPublicKey } from 'nostr-tools';
 import { triageTemplate, TRIAGE_STATUSES, TRIAGE_JUSTIFICATIONS } from '../src/dependency-triage.mjs';
 import { eventRelayUrls, mainRelayUrl } from '../src/nostr-constants.mjs';
+import { relayAccepted } from '../external/source_analysis/relayAccepted.mjs';
 
 const RELAYS = [...new Set([mainRelayUrl, ...eventRelayUrls])];
 
@@ -64,12 +65,13 @@ export async function publishStatement(fields, { secretKey, relays = RELAYS, dry
   }
   const pool = new SimplePool();
   try {
-    const results = await Promise.allSettled(pool.publish(relays, event).map((p, i) => Promise.race([
-      p.then(() => relays[i]),
+    const results = await Promise.allSettled(pool.publish(relays, event).map(p => Promise.race([
+      p,
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
     ])));
-    const accepted = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-    const rejected = results.map((r, i) => (r.status === 'rejected' ? `${relays[i]}: ${r.reason?.message || r.reason}` : null)).filter(Boolean);
+    // before nostr-tools 2.25 a relay it cannot reach settles fulfilled, as "connection failure: …"
+    const accepted = relays.filter((_, i) => relayAccepted([results[i]]));
+    const rejected = results.map((r, i) => (relayAccepted([r]) ? null : `${relays[i]}: ${r.status === 'fulfilled' ? r.value : (r.reason?.message || r.reason)}`)).filter(Boolean);
     for (const r of rejected) log.warn(`  rejected ${r}`);
     log.log(`${event.id} (${nip19.npubEncode(getPublicKey(secretKey))}) accepted by ${accepted.length} of ${relays.length} relay(s): ${accepted.join(' ')}`);
     if (!accepted.length) throw new Error('no relay accepted the statement');

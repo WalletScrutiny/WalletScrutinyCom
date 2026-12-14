@@ -2,6 +2,7 @@ import { DEBUG, DRY_RUN } from './config/env.mjs';
 import { appLog } from './logger.mjs';
 import {
   checkVerificationPageExists,
+  cursorAfterRun,
   loadSecret,
   parsePublishDelayMs,
   parseVerificationEvent,
@@ -14,6 +15,7 @@ import {
   connectToNostr,
   disconnectFromNostr,
   fetchNewVerifications,
+  NoRelayAcceptedError,
   publishNotification,
 } from './nostr.mjs';
 
@@ -76,6 +78,8 @@ async function main() {
     };
 
     let maxCreatedAt = since;
+    // created_at of the oldest verification whose notification no relay took
+    let oldestUnpublished = Infinity;
 
     for (const event of events) {
       if (event.created_at > maxCreatedAt) {
@@ -124,12 +128,22 @@ async function main() {
       } catch (error) {
         appLog.error(`Failed to notify for verification ${event.id}:`, error);
         summary.errors++;
+        if (error instanceof NoRelayAcceptedError) {
+          oldestUnpublished = Math.min(oldestUnpublished, event.created_at);
+        }
       }
     }
 
-    if (!DRY_RUN && events.length > 0 && maxCreatedAt > since) {
-      updateSince(maxCreatedAt);
-      appLog.info(`Updated since cursor to ${maxCreatedAt} (${new Date(maxCreatedAt * 1000).toISOString()})`);
+    const nextSince = cursorAfterRun(since, maxCreatedAt, oldestUnpublished);
+    if (oldestUnpublished !== Infinity) {
+      appLog.error(
+        `A notification reached no relay; the since cursor stops at ${nextSince} ` +
+        'so the next run tries it again'
+      );
+    }
+    if (!DRY_RUN && events.length > 0 && nextSince > since) {
+      updateSince(nextSince);
+      appLog.info(`Updated since cursor to ${nextSince} (${new Date(nextSince * 1000).toISOString()})`);
     } else if (DRY_RUN && events.length > 0 && maxCreatedAt > since) {
       appLog.info(
         `[dry-run] Would update since cursor to ${maxCreatedAt} ` +

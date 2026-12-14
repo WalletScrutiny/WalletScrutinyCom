@@ -141,3 +141,26 @@ test('a result names the event its recipe came as, in the database and in the fe
   assert.equal(rows[0].recipeEvent, 'e'.repeat(64));
   assert.ok(!('recipeEvent' in rows[1]), 'a recipe from recipes/ has no event');
 });
+
+test('publishing: only a relay that took the recipe is ok; one it cannot reach is not (#1052)', async () => {
+  const { publishRecipe } = await import('../recipe-events.mjs');
+  const { startFakeRelay, unreachableRelayUrl } = await import('../../source_analysis/test/fixtures/fake-relay.mjs');
+  const secret = Buffer.from(key).toString('hex');
+  const up = await startFakeRelay();
+  const refusing = await startFakeRelay({ accept: false });
+  try {
+    const one = await publishRecipe(doc(), secret, { relays: [up.url] });
+    assert.deepEqual(one.relays, [{ url: up.url, ok: true }]);
+    assert.equal(up.events[0].id, one.event.id);
+
+    const down = await unreachableRelayUrl();
+    const mixed = await publishRecipe(doc(), secret, { relays: [down, up.url] });
+    assert.equal(mixed.relays[0].ok, false);
+    assert.match(mixed.relays[0].reason, /^connection failure/);
+    assert.deepEqual(mixed.relays[1], { url: up.url, ok: true });
+
+    const none = await publishRecipe(doc(), secret, { relays: [await unreachableRelayUrl(), await unreachableRelayUrl(), refusing.url] });
+    assert.deepEqual(none.relays.map(r => r.ok), [false, false, false], 'all down: `publish` exits 2');
+    assert.match(none.relays[2].reason, /blocked/);
+  } finally { await up.close(); await refusing.close(); }
+});
