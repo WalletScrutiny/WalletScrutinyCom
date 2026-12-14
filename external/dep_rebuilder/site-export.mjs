@@ -15,8 +15,10 @@ export const FEED_SCHEMA = 1;
 // reproduced, almost (only docs or dev-only fields differ), not-reproducible (the publisher's build,
 // as a recipe, differs) and unknown-command (our generic build differs: the command was a guess).
 // A failed step or no build for it yet ("we don't know how yet") stays in the database, as the
-// list of what to work on.
+// list of what to work on; the feed only counts those (NOT_COMPARED_VERDICTS).
 export const FEED_VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command'];
+// Tried, but nothing to compare: a step failed (no-output), or not something we can build (unsupported).
+export const NOT_COMPARED_VERDICTS = ['unknown-no-output', 'unknown-unsupported'];
 
 /** Every version whose rebuild was compared, ordered by package, as the rows of rebuilds.json. */
 export function feedRows(db) {
@@ -29,13 +31,23 @@ export function feedRows(db) {
     .map(r => Object.fromEntries(Object.entries({ ...r, walletIds: r.walletIds && JSON.parse(r.walletIds) }).filter(([, v]) => v != null && v !== '')));
 }
 
+/** How many versions were tried and got no file to compare, per verdict: counts only, no names. */
+export function notComparedCounts(db) {
+  const counts = Object.fromEntries(NOT_COMPARED_VERDICTS.map(v => [v, 0]));
+  for (const { verdict, n } of db.prepare(`SELECT ${VERDICT_SQL} AS verdict, COUNT(*) AS n FROM rebuilds r
+      WHERE r.result IN ('failed', 'unsupported') GROUP BY verdict`).all()) {
+    if (Object.hasOwn(counts, verdict)) counts[verdict] = n;
+  }
+  return counts;
+}
+
 /** Writes <dir>/rebuilds.json atomically; returns the number of rows. */
 export function writeFeed(db, dir, now = new Date()) {
   const rows = feedRows(db);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'rebuilds.json');
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ schema: FEED_SCHEMA, claimant: 'ws', generated: now.toISOString(), rows }));
+  fs.writeFileSync(tmp, JSON.stringify({ schema: FEED_SCHEMA, claimant: 'ws', generated: now.toISOString(), notCompared: notComparedCounts(db), rows }));
   fs.renameSync(tmp, file);
   return rows.length;
 }
