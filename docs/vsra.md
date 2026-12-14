@@ -9,7 +9,7 @@ How ABS decides to alert is in [`external/build_server/README.md`](../external/b
 - ABS: builds, publishes the verdicts it can, alerts on the rest.
 - Carol: answers each alert in its thread with the cause and the next step.
 - Danny: gives the go before Carol changes a script or publishes.
-- Bob: reviews every script change before it is used.
+- Bob: reviews a script change only when Danny asks for it.
 - Carol: publishes with her own verifier key, then posts the publish notice.
 - Luis Miguel: anything on the server itself (ABS code, config, deploys).
 
