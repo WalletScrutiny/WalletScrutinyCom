@@ -9,6 +9,7 @@
 import fs from 'fs';
 import { parseRecipe } from './recipes.mjs';
 import { storedRecipeEvents, saveRecipeEvents } from './db.mjs';
+import { relayAccepted } from '../source_analysis/relayAccepted.mjs';
 
 export const RECIPE_KIND = 1337;          // code snippet, a kind the WalletScrutiny relay stores
 export const RECIPE_TOPIC = 'ws-dep-recipe';
@@ -153,6 +154,11 @@ export async function publishRecipe(text, secret, { relays = RECIPE_RELAYS, now 
   const pool = new SimplePool();
   try {
     const results = await Promise.allSettled(pool.publish(relays, event));
-    return { event, relays: relays.map((url, i) => ({ url, ok: results[i].status === 'fulfilled', ...(results[i].status === 'fulfilled' ? {} : { reason: String(results[i].reason?.message || results[i].reason || 'rejected').slice(0, 100) }) })) };
+    // before nostr-tools 2.25 a relay it cannot reach settles fulfilled, as "connection failure: …"
+    return { event, relays: relays.map((url, i) => {
+      const r = results[i];
+      if (relayAccepted([r])) return { url, ok: true };
+      return { url, ok: false, reason: String(r.status === 'fulfilled' ? r.value : (r.reason?.message || r.reason || 'rejected')).slice(0, 100) };
+    }) };
   } finally { pool.close(relays); }
 }

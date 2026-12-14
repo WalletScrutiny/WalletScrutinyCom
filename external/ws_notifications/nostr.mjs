@@ -17,6 +17,7 @@ const WS_CLIENT_TAG = 'WalletScrutiny.com';
 
 let pool = null;
 let secretKey = null;
+let relayUrls = eventRelayUrls;
 
 function toSecretKey(privateKey) {
   if (privateKey.startsWith('nsec')) {
@@ -30,7 +31,7 @@ function toSecretKey(privateKey) {
 }
 
 async function fetchEvents(filter) {
-  const events = await pool.querySync(eventRelayUrls, filter, { maxWait: 3000 });
+  const events = await pool.querySync(relayUrls, filter, { maxWait: 3000 });
   const eventMap = new Map(events.map((event) => [event.id, event]));
   return new Set(eventMap.values());
 }
@@ -48,8 +49,13 @@ async function fetchEventsWithTimeout(filter) {
   ]);
 }
 
-export async function connectToNostr(nostrPrivateKey) {
+/**
+ * @param {string} [nostrPrivateKey]
+ * @param {{ relays?: string[] }} [options] relays to read from and publish to; tests pass local ones
+ */
+export async function connectToNostr(nostrPrivateKey, { relays = eventRelayUrls } = {}) {
   appLog.info('Connecting to Nostr relays...');
+  relayUrls = relays;
 
   if (nostrPrivateKey) {
     secretKey = toSecretKey(nostrPrivateKey);
@@ -58,7 +64,7 @@ export async function connectToNostr(nostrPrivateKey) {
   }
 
   pool = new SimplePool();
-  await Promise.allSettled(eventRelayUrls.map(async (url) => {
+  await Promise.allSettled(relayUrls.map(async (url) => {
     try {
       await pool.ensureRelay(url, { connectionTimeout: 2000 });
       appLog.info(`Connected to relay: ${url}`);
@@ -76,6 +82,20 @@ export async function disconnectFromNostr() {
     pool = null;
   }
 }
+
+/**
+ * Whether any relay took the event, from the settled `pool.publish` promises.
+ * nostr-tools before 2.25 resolves, not rejects, the publish to a relay it
+ * cannot connect to ("connection failure: …"), so a fulfilled publish alone
+ * is no proof the note went out (#1052); 2.25.1 rejects it. Same as external/source_analysis/relayAccepted.mjs;
+ * a copy because this folder is deployed alone and may not import from outside.
+ */
+export function relayAccepted(results) {
+  return results.some((r) => r.status === 'fulfilled' && !String(r.value).startsWith('connection failure'));
+}
+
+/** Thrown by publishNotification when no relay took the note; the run tries it again next time. */
+export class NoRelayAcceptedError extends Error {}
 
 function isWalletScrutinyVerification(event) {
   return getFirstTagValue(event, 'client') === WS_CLIENT_TAG;
@@ -165,7 +185,11 @@ export async function publishNotification(verificationEvent) {
     tags,
     created_at: Math.floor(Date.now() / 1000),
   }, secretKey);
-  await Promise.allSettled(pool.publish(eventRelayUrls, signed));
+  const results = await Promise.allSettled(pool.publish(relayUrls, signed));
+  if (!relayAccepted(results)) {
+    const reasons = results.map((r, i) => `${relayUrls[i]}: ${r.status === 'fulfilled' ? r.value : (r.reason?.message || r.reason)}`);
+    throw new NoRelayAcceptedError(`No relay accepted the notification for verification ${verificationEvent.id} (${reasons.join('; ')})`);
+  }
   appLog.info(`Published kind=1 notification for verification ${verificationEvent.id}`);
   return signed.id;
 }
