@@ -955,6 +955,31 @@ describe('many waiting alerts', () => {
     assert.equal(off.length, 0);
   });
 
+  test('at most ten versions and ten keys are named; the message stays short', async () => {
+    const key = i => i.toString(16).padStart(64, '0');
+    const db = new Database(':memory:');
+    const sent = [];
+    // 13 keys and 13 versions: the first has three sets, the others one each.
+    const some = [0, 0, ...Array.from({ length: 13 }, (_, i) => i)].map(i => ({ appId: 'h.app', version: `1.${'abcdefghijklm'[i]}`, pubkey: key(i) }));
+    await run(db, some, sent);
+    assert.match(sent[0], /- h\.app: 15 file sets waiting\n/);
+    assert.match(sent[0], /by version: 1\.a \(3\), 1\.b \(1\), .*1\.j \(1\), 3 more versions \(3\)\n/);
+    assert.match(sent[0], new RegExp(`registered by: ${key(0)} \\(3\\), .*${key(9)} \\(1\\), 3 more keys \\(3\\)$`));
+    assert.ok(!sent[0].includes(key(10)) && !sent[0].includes('1.k '));
+    // Eleven of each: the one left over is counted too.
+    const eleven = Array.from({ length: 11 }, (_, i) => ({ appId: 'j.app', version: `2.${'abcdefghijk'[i]}`, pubkey: key(i) }));
+    await run(new Database(':memory:'), eleven, sent);
+    assert.match(sent[1], /2\.j \(1\), 1 more version \(1\)\n.*, 1 more key \(1\)$/);
+    sent.pop();
+    // Thousands of sets, each with its own version and key: still one short message.
+    const many = Array.from({ length: 5000 }, (_, i) => ({ appId: 'k.app', version: `9.${i}`, pubkey: key(i) }));
+    assert.equal(await run(db, [...some, ...many], sent), 1);
+    assert.match(sent[1], /- k\.app: 5000 file sets waiting\n/);
+    assert.match(sent[1], /, 4990 more versions \(4990\)\n/);
+    assert.match(sent[1], /, 4990 more keys \(4990\)$/);
+    assert.ok(Buffer.byteLength(sent[1]) < 2000, `message of ${Buffer.byteLength(sent[1])} bytes`);
+  });
+
   test('only plain names, versions and keys reach the message', async () => {
     const db = new Database(':memory:');
     const sent = [];
