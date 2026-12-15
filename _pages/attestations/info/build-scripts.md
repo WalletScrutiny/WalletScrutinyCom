@@ -17,7 +17,7 @@ permalink: /build-scripts/
 
   <p>Anyone can publish a script, and anyone can download it and run it. The ABS runs scripts on our own server, so it only reuses those of <strong>approved verifiers</strong>, for the same wallet and platform, and tries the three newest. It publishes each result as WalletScrutiny Bot, crediting the script's author.</p>
 
-  <p>To write scripts or become an approved verifier, come to the <a href="https://discord.gg/yCNdcSJw9k" target="_blank" rel="noopener noreferrer">WalletScrutiny Discord</a>. We help with the first ones.</p>
+  <p>Not an approved verifier? Send us your script on the <a href="https://discord.gg/yCNdcSJw9k" target="_blank" rel="noopener noreferrer">WalletScrutiny Discord</a>: we test it and create the verification.</p>
 </section>
 
 <section class="guide-section" id="requirements">
@@ -63,7 +63,7 @@ notes: |
   </ul>
 
   <h3>Publishing it</h3>
-  <p>Create a <a href="/new_verification/">new verification</a> for the binary you ran it on, choose "Upload new scripts" and attach the file. You need a <a href="/nostr/">Nostr browser extension</a>.</p>
+  <p><a href="#community-scripts">Send us the script</a>. Approved verifiers create a <a href="/new_verification/">new verification</a> for the binary they ran it on, choose "Upload new scripts" and attach the file. That needs a <a href="/nostr/">Nostr browser extension</a>.</p>
 </section>
 
 <section class="guide-section" id="developers">
@@ -127,8 +127,8 @@ notes: |
       <p>Run the script on your own Mac. Download the current App Store version (for example with <a href="https://github.com/majd/ipatool" target="_blank" rel="noopener noreferrer">ipatool</a>) and compare the two with <code>compare.py --app-store</code> from Gem Wallet's pull request, the comparer the ABS uses.</p>
     </li>
     <li>
-      <h3>Publish the verification</h3>
-      <p>Once it reproduces, publish a verification with platform <code>ios</code>, the App Store bundle ID as app ID and the script attached. As hash, use the SHA-256 of the main executable inside the App Store copy (not of the IPA, which carries the Apple account it was downloaded with).</p>
+      <h3>Send it to us</h3>
+      <p>Once it reproduces, <a href="#community-scripts">send us the script</a>. Approved verifiers publish a verification with platform <code>ios</code>, the App Store bundle ID as app ID and the script attached. As hash, they use the SHA-256 of the main executable inside the App Store copy (not of the IPA, which carries the Apple account it was downloaded with).</p>
     </li>
   </ol>
   <p>The technical details are in the <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/external/build_server/ios/README.md" target="_blank" rel="noopener noreferrer">iOS README</a> on GitLab.</p>
