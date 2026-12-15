@@ -27,7 +27,7 @@ permalink: /automated-build-server/
     </li>
     <li>
       <h3>Find work</h3>
-      <p>It looks for assets in the Asset Registry that do not yet have a matching verification, and (when enabled) for new desktop or hardware releases.</p>
+      <p>It looks for assets in the Asset Registry that do not yet have a matching verification, and for new desktop or hardware wallet releases.</p>
     </li>
     <li>
       <h3>Select a script</h3>
@@ -50,26 +50,12 @@ permalink: /automated-build-server/
   <p>Jobs for different wallets can run in parallel, but only one job per wallet runs at a time to avoid resource conflicts.</p>
 </section>
 
-<section class="guide-section" id="triggers">
-  <h2>What triggers an automatic run?</h2>
-
-  <p>Today the ABS focuses on one case:</p>
-
-  <ul>
-    <li><strong>New asset in the Asset Registry</strong> — When a user registers a binary (for example via the <a href="https://zapstore.dev/apps/naddr1qvzqqqr7pvpzpytvkhls05a4rnhh76mt0a28nvgqrdqpcr5z2k8wrg39qnra2p7fqqtxxmmd9emkzmrvv468xcmjw46xjmne9eshquqr8p5tv" target="_blank" rel="noopener noreferrer">WalletScrutiny Android app</a> or the <a href="/new_asset/">register new asset</a> page), the ABS tries to reproduce it if a suitable <code>build.sh</code> already exists on Nostr.</li>
-  </ul>
-
-  <p>In the future, the ABS will be able to detect newly newly published versions for desktop and hardware wallets and run the script for each architecture and binary type defined in the wallet file.</p>
-
-  <p>The ABS only reuses scripts from verifications with a <strong>reproducible</strong> verdict. It currently runs on Linux and skips macOS targets.</p>
-</section>
-
 <section class="guide-section" id="writing-scripts">
   <h2>Writing scripts for the ABS</h2>
 
-  <p>To have your script picked up automatically, publish it as an attachment to a manual verification on Nostr and follow the rules in <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/docs/script_verifications.md" target="_blank" rel="noopener noreferrer"><strong>Scripts for Reproducible Verifications</strong></a> on GitLab.</p>
+  <p>To have your script picked up automatically, publish it as an attachment to a manual verification on Nostr and follow the rules in <a href="/build-scripts/"><strong>Build Scripts for Reproducible Verifications</strong></a>.</p>
 
-  <p>Users can also download the same script from Nostr and run it locally to verify a binary themselves.</p>
+  <p>Users can also download the same script from Nostr and run it locally to verify a binary themselves: open a verification on the wallet's page, download the attached <code>build.sh</code>, and run it on a Linux machine with <code>podman</code> or <code>docker</code>, using the arguments listed under <a href="/build-scripts/#how-it-is-called">How it is called</a>.</p>
 
   <p>If you are writing your first script, we recommend reaching out on the <a href="https://discord.gg/yCNdcSJw9k" target="_blank" rel="noopener noreferrer">WalletScrutiny Discord</a> so the community can help you through the process.</p>
 
@@ -84,7 +70,7 @@ permalink: /automated-build-server/
 <section class="guide-section" id="recognizing-abs">
   <h2>Recognizing ABS verifications</h2>
 
-  <p>Automatic verifications are published by the <strong>WalletScrutiny Bot</strong>. Their description starts with <em>"Automatic verification by WalletScrutiny Build Server"</em> and they reference the human verification whose <code>build.sh</code> script was reused. The terminal recording of the run is attached as an asciicast file.</p>
+  <p>Automatic verifications are published by the <strong>WalletScrutiny Bot</strong>. Their description starts with <em>"Automatic verification by WalletScrutiny Build Server"</em> and they reference the human verification whose <code>build.sh</code> script was reused. The log of the build job is attached to each verification, so you can watch it at any time.</p>
 
   <p>To view verifications for a wallet, search for it using the wallet search in the navigation bar. Its verifications appear on the wallet's review page.</p>
 </section>

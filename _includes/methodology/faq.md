@@ -12,7 +12,7 @@ script with a verification on Nostr, and our
 [Automated Build Server](/automated-build-server/) rebuilds every new version
 with it and compares the result with the App Store's copy. What developers and
 verifiers need to do is described in
-[Verifying iPhone apps](/verifications/#iphone).
+[Build Scripts: iPhone apps](/build-scripts/#iphone).
 
 Else, our methodology is the same as for Android wallets.
 
