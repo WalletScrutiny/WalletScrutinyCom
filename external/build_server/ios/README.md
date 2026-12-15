@@ -74,7 +74,7 @@ ABS only uses scripts from verifications of approved verifiers (`APPROVED_VERIFI
   - platform `ios`
   - app id: the App Store bundle id (ABS watches the App Store for exactly this id)
   - hash: the `executable_sha256` of the store copy the script was tried on. ABS then leaves that version alone and builds the next ones.
-  - the script attached
+  - the script attached as a script ("Upload new scripts" in the form). ABS does not read a script that is attached as an output file.
 
   A verifier listed in `SCOPED_VERIFIER_APP_IDS` needs the bundle id added there first, or ABS ignores the verification.
 
