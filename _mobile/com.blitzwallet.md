@@ -1,6 +1,6 @@
 ---
 title: 'Blitz: Simple Bitcoin Wallet'
-date: 2026-11-23
+date: 2026-12-15
 authors:
 - danny
 website: https://blitzwalletapp.com/
@@ -11,7 +11,6 @@ features:
 - camera
 - fingerprint
 - foss
-- liquid
 - ln
 - multiAccount
 - spark
@@ -27,7 +26,7 @@ android:
   alternativeStores:
   - zapstore
   meta: ok
-  verdict: custodial
+  verdict: sourceavailable
   developerName: Blitz Wallet
   repository: https://github.com/BlitzWallet/BlitzWallet
 
@@ -39,13 +38,55 @@ android:
 
 It supports on-chain Bitcoin and Lightning transactions.
 
+## Update 2026-12-15
+
+**Verdict changes from `custodial` to source-available.** Version 0.7.17 performs a unilateral exit inside the app and advertises it plainly. Our [rule for operator-dependent balances](/methodology/#custodial) asks for a clearly advertised, plausible exit, and this one is both. We did not test it, as we do not test wallets.
+
+**The exit covers only the Bitcoin balance of the main account.** Blitz Wallet also holds money in places the exit does not reach, and the app does not mark any of them as custodial:
+
+- the dollar balance (USDB, a Spark token; the exit moves only sats),
+- savings ("Dollar goals"), held as USDB in a separate seed-derived wallet,
+- gifts and pools, held as sats in separate seed-derived wallets,
+- extra accounts: the exit uses only the main account's seed ([`home.js:52`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/components/admin/homeComponents/settingsContent/leaves/unilateralExit/home.js#L52)).
+
+No exit is advertised for these balances, so under the same rule they are custodial. Only the main account's Bitcoin balance has an exit. We base the verdict on the main account's Bitcoin balance, because that is the wallet's main function.
+
+Everything below is pinned to tag [`Android-v0.7.17`](https://github.com/BlitzWallet/BlitzWallet/tree/d62250cd63dedf6cec598411d099bd6052f77efb) (`d62250c`). The APK on Blitz Wallet's GitHub release reports version 0.7.17, and its bundle contains the exit screens.
+
+### The exit
+
+- It is always listed under Settings > Technical > "Wallet Recovery" ([`settingsIndex.js:75-92`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/screens/inAccount/settingsIndex.js#L75-L92)).
+- It is also offered from the error screen shown when the wallet cannot log in ([`loadingScreen.js:349`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/screens/inAccount/loadingScreen.js#L349)).
+- The screen says: "Move your balance on-chain without the Spark operators."
+- It uses the exit of the Breez SDK (0.28.4): quote, build, then check ([`walletRuntime.js:343-374`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/functions/spark/walletRuntime.js#L343-L374)). Breez documents that this exit needs nothing from the operators once the leaf data is on the device.
+- Transactions are broadcast through mempool.space, with blockstream.info as fallback ([`exitChain.js:3-4`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/functions/unilateralExit/exitChain.js#L3-L4)). No Blitz Wallet server is involved.
+
+### Limits we found
+
+- Fees must come from another wallet, sent to an address derived from the seed ([`exitFeeKey.js:9`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/functions/unilateralExit/exitFeeKey.js#L9)).
+- There are three fee presets. If the fee lookup fails, the exit cannot start ([`fee.js:117`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/components/admin/homeComponents/settingsContent/leaves/unilateralExit/fee.js#L117)).
+- Leaves worth less than their fee are skipped, and the app says they are too small.
+- The app says an exit takes "a few days to a month", and the user has to reopen it along the way.
+- Sending is blocked during an exit, and it cannot be cancelled once the fees arrive.
+- The exit data stays on the phone unless the user taps "Save exit data". A seed restored on another phone after the operators are gone cannot exit without that file.
+
+### What is now out of date on this page
+
+- The updates of 2026-11-23, 2026-09-21 and 2026-08-20 describe the old exit: a file for Blink's tool, a 16,348-sat floor and an exporter without a per-leaf check. That code is gone in 0.7.17.
+- The analysis of 2025-11-03 cites Spark SDK `^0.8.5` and `spark-recover`. Both are obsolete.
+- We removed the `liquid` feature. Liquid receive at this tag only returns an error ([`addressGeneration.js:378`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/functions/receiveBitcoin/addressGeneration.js#L378)), and the app holds no Liquid balance.
+
 ## Update 2026-11-23
+
+*Outdated since our 2026-12-15 update: this describes the exit of earlier versions, which 0.7.17 replaced.*
 
 **Verdict remains `custodial` for now.** We no longer ask for a documented recovery. We do not test unilateral exits: if a provider claims its product can perform one, we take the claim and report the issues we find. That retires point 4 of "Why the verdict stays `custodial`" and item 1 of "What would change our verdict" below.
 
 The verdict does not change yet because Blitz Wallet does not claim such an exit for the released app. Version 0.7.16, the newest on Google Play, still only writes a file for a third party's tool, and Blitz Wallet's own description of it was "There is no unilateral exit directly in Blitz". The pre-releases of version 0.7.17 announce a ["self-serve wallet recovery (unilateral exit)"](https://github.com/BlitzWallet/BlitzWallet/releases/tag/Android-v0.7.17-pre1) inside the app. Once a regular release contains it, the Spark balance no longer counts as custodial and we will review the app again.
 
 ## Update 2026-09-21
+
+*Outdated since our 2026-12-15 update: this describes the exit of earlier versions, which 0.7.17 replaced.*
 
 **Verdict remains `custodial`.** Blitz Wallet users [said on X](https://x.com/twiteis/status/2101449313465344014) that "the unilateral exit is already implemented", so we re-checked. It was implemented in the sense our 2026-08-20 update already describes: the app collects and exports the data an exit needs, and a third party's tool performs the exit. Nothing has changed since then. One statement of ours was broader than the code supports; it is corrected below.
 
@@ -94,6 +135,8 @@ Items 1 and 2 of "What would change our verdict" are unchanged. Item 3 now conce
 Housekeeping: Blitz Wallet removed Liquid and Rootstock from the app's user interface on `main` ([`c7ffda52e`](https://github.com/BlitzWallet/BlitzWallet/commit/c7ffda52e5d2bfe0c49f9fe141c50e94b1818f29), 2026-09-09). That is not in 0.7.15, so the `liquid` feature tag stays until the next release ships.
 
 ## Update to Verdict 2026-08-20
+
+*Outdated since our 2026-12-15 update: this describes the exit of earlier versions, which 0.7.17 replaced.*
 
 **Verdict remains `custodial`, but for different reasons than we gave before. Part of our previous analysis is now wrong, and we correct it below.**
 
@@ -309,6 +352,8 @@ Items 1 to 3 together would, in our assessment, meet the standard above for a us
 
 ## Previous Analysis (2025-11-03)
 
+*Outdated since our 2026-12-15 update: the SDK version and `spark-recover` cited here are no longer what the app uses.*
+
 ## Updated Verdict
 
 **Verdict updated to `custodial` (see rationale below) — pending Luis/team review of this MR.**
@@ -353,7 +398,6 @@ We installed the app and created a BTC wallet with send/receive functions. We fo
 
 {% include featureEvidence.html feature="ln" quote="Blitz Wallet is a React Native application that allows users to interact with the Bitcoin Lighting Network in a self-custodial way." source="[GitHub README](https://github.com/BlitzWallet/BlitzWallet/blob/546fcfc84167136316adab2ed3feda20d4718134/README.md)" %}
 
-{% include featureEvidence.html feature="liquid" quote="Using a Liquid QR Code" source="[GitHub README](https://github.com/BlitzWallet/BlitzWallet/blob/546fcfc84167136316adab2ed3feda20d4718134/README.md)" %}
 
 {% include featureEvidence.html feature="fingerprint" quote="Opt-in Biometric login" source="[GitHub README](https://github.com/BlitzWallet/BlitzWallet/blob/546fcfc84167136316adab2ed3feda20d4718134/README.md)" %}
 
