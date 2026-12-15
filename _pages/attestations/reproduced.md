@@ -55,6 +55,8 @@ permalink: /reproduced/
   .reproduced__avatar .profile-circle { display: block; width: 22px; height: 22px; margin: 0; }
   .reproduced__avatar:last-of-type { margin-right: .3em; }
   .reproduced__version { font-variant-numeric: tabular-nums; opacity: .8; }
+  /* clear gaps between name, version and tag, wider than the plain spaces in the text */
+  .reproduced__version, .reproduced__platform { margin-left: .5em; }
   .reproduced__more { margin-top: 1em; }
   @media (max-width: 600px) {
     .reproduced__row { grid-template-columns: 1fr; }
