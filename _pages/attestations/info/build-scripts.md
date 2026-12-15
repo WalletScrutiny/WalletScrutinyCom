@@ -128,7 +128,7 @@ notes: |
     </li>
     <li>
       <h3>Send it to us</h3>
-      <p>Once it reproduces, <a href="#community-scripts">send us the script</a>. Approved verifiers publish a verification with platform <code>ios</code>, the App Store bundle ID as app ID and the script attached. As hash, they use the SHA-256 of the main executable inside the App Store copy (not of the IPA, which carries the Apple account it was downloaded with).</p>
+      <p>Once it reproduces, <a href="#community-scripts">send us the script</a>. Approved verifiers publish a verification with platform <code>iphone</code> (iPhone in the form), the App Store bundle ID as app ID and the script attached. As hash, they use the SHA-256 of the main executable inside the App Store copy (not of the IPA, which carries the Apple account it was downloaded with).</p>
     </li>
   </ol>
   <p>The technical details are in the <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/external/build_server/ios/README.md" target="_blank" rel="noopener noreferrer">iOS README</a> on GitLab.</p>
