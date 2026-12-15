@@ -53,7 +53,7 @@ describe('getPlatformFromFilename', () => {
     assert.equal(getPlatformFromFilename('setup.exe'), 'windows');
     assert.equal(getPlatformFromFilename('app.AppImage'), 'linux');
     assert.equal(getPlatformFromFilename('installer.dmg'), 'macos');
-    assert.equal(getPlatformFromFilename('app.ipa'), 'ios');
+    assert.equal(getPlatformFromFilename('app.ipa'), 'iphone');
   });
 
   test('prefers apk metadata over extension when provided', () => {

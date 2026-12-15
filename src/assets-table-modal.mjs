@@ -285,7 +285,7 @@ let verificationModalClickHandler = null;
 let verificationModalKeyHandler = null;
 let verificationModalPopstateHandler = null;
 
-const PLATFORM_LABELS = { android: 'Android', ios: 'iPhone', desktop: 'Desktop & Server', hardware: 'Hardware' };
+const PLATFORM_LABELS = { android: 'Android', iphone: 'iPhone', desktop: 'Desktop & Server', hardware: 'Hardware' };
 
 function platformLabel(platform) {
   if (!platform) {

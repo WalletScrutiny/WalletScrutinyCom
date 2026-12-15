@@ -51,7 +51,7 @@ let driverArgs = null;
 
 async function run(order, scriptId, verifications = new Map()) {
   const scripts = [{
-    verification: { id: `verif-${scriptId}`, pubkey: 'f'.repeat(64), created_at: 1, tags: [['i', APP_ID], ['platform', 'ios'], ['version', '1.0.0']] },
+    verification: { id: `verif-${scriptId}`, pubkey: 'f'.repeat(64), created_at: 1, tags: [['i', APP_ID], ['platform', 'iphone'], ['version', '1.0.0']] },
     buildShFileEvent: { id: scriptId, content: Buffer.from(`#!/bin/bash\n# ${order}\n`).toString('base64'), tags: [['name', 'demo_build'], ['extension', 'sh']] }
   }];
   const outcome = await queueIosApp({

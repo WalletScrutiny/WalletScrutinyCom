@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import { isDebugEnv } from '../config/argv.mjs';
 
 // Feature flag: when true, every cycle also checks the App Store for the apps
-// that have a build script on an `ios` verification, downloads new versions,
+// that have a build script on an `iphone` verification, downloads new versions,
 // rebuilds them on a GitHub-hosted Mac and compares the result with the store
 // copy. Needs ipatool logged in, IOS_BUILDS_TOKEN_FILE and the workflow in
 // IOS_BUILDS_REPO (README.md).
@@ -20,7 +20,7 @@ export const IOS_PUBLISH_VERIFICATIONS = true;
 
 // For trying the whole flow before a verifier has published a script: build
 // scripts committed in this folder (paths relative to it), by bundle id. Such
-// a script is used for its app like one attached to an `ios` verification,
+// a script is used for its app like one attached to an `iphone` verification,
 // and any script published on Nostr takes its place. A result from it is
 // never published, only posted in Buzz. Remove an entry once it is not needed.
 export const IOS_LOCAL_SCRIPTS = {};
@@ -29,9 +29,9 @@ export const IOS_LOCAL_SCRIPTS = {};
 // by the same account. Needs FEATURE_REGRESSION_ALERTS's ALERT_NOSTR_NSEC_FILE.
 export const IOS_BUZZ_RESULTS = true;
 
-// The `platform` tag of iOS verifications; the site's upload form gives an
-// .ipa this platform (src/drag-and-drop-utils.mjs).
-export const IOS_PLATFORM = 'ios';
+// The `platform` tag of iOS verifications: `iphone`, the name the site uses
+// everywhere (its platform list, the verification form, the wallet pages).
+export const IOS_PLATFORM = 'iphone';
 
 // The public GitHub repository whose workflow builds on a hosted Mac. Public,
 // because hosted Macs are free only for public repositories.

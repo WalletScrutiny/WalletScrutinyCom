@@ -49,16 +49,16 @@ test('an iOS job goes through the real queue: launcher, driver, database row, Bu
     assert.deepEqual([...new Set(out.commands)], ['<builds>/<app>_1.2.3/ios_verify.sh --version 1.2.3']);
 
     assert.equal(out.reproducible.outcome, 'store copy 1.2.3 handed to the queue');
-    assert.deepEqual(out.reproducible.rows, ['ios 1.2.3 script-1 reproducible']);
+    assert.deepEqual(out.reproducible.rows, ['iphone 1.2.3 script-1 reproducible']);
     // A result, published or not, is not built again with the same script.
-    assert.deepEqual(out.sameScriptAgain.rows, ['ios 1.2.3 script-1 reproducible']);
+    assert.deepEqual(out.sameScriptAgain.rows, ['iphone 1.2.3 script-1 reproducible']);
     // A newer script is.
-    assert.deepEqual(out.inconclusive.rows.slice(1), ['ios 1.2.3 script-2 inconclusive']);
+    assert.deepEqual(out.inconclusive.rows.slice(1), ['iphone 1.2.3 script-2 inconclusive']);
     // A driver that fails leaves an error row, which is not retried.
-    assert.deepEqual(out.failed.rows.slice(2), ['ios 1.2.3 script-3 error']);
+    assert.deepEqual(out.failed.rows.slice(2), ['iphone 1.2.3 script-3 error']);
     assert.deepEqual(out.failedAgain.rows, out.failed.rows);
     // A GitHub outage is tried again later, like a package-server outage.
-    assert.deepEqual(out.outage.rows.slice(3), ['ios 1.2.3 script-4 outage']);
+    assert.deepEqual(out.outage.rows.slice(3), ['iphone 1.2.3 script-4 outage']);
     // A store copy that already has a verification is not queued at all.
     assert.equal(out.verified.outcome, 'already verified');
     assert.deepEqual(out.verified.rows, out.outage.rows);

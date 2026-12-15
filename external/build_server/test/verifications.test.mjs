@@ -614,7 +614,7 @@ describe('holdBackOutage', () => {
 
   test('a result that is recorded but never published is not held back either', async () => {
     freshDb();
-    const row = attemptRow({ platform: 'ios', assetKey: '' });
+    const row = attemptRow({ platform: 'iphone', assetKey: '' });
     const rowId = insert(row);
     const held = await holdBackOutage(finishedRun('outage-inconclusive', OUTAGE_LINES, 'inconclusive'), row, rowId, { enabled: true, alert: noAlert });
     assert.equal(held, null);
@@ -1130,7 +1130,7 @@ test('waitingFileSets: registrations whose file set was not built to an end, iOS
   const waiting = waitingFileSets([
     asset('a.app', 'android', 'a'.repeat(64)),
     asset('a.app', 'android', done),
-    asset('i.app', 'ios', 'b'.repeat(64)),
+    asset('i.app', 'iphone', 'b'.repeat(64)),
   ], { finished: ({ assetKey }) => assetKey === done });
   assert.deepEqual(waiting, [{ appId: 'a.app', version: '1.0', pubkey: 'c'.repeat(64) }]);
 });

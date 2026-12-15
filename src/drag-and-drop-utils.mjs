@@ -250,7 +250,7 @@ export function getPlatformFromFilename(filename, apkInfo = null) {
   } else if (['dmg', 'pkg', 'mpkg'].includes(extension)) {
     return 'macos';
   } else if (['ipa'].includes(extension)) {
-    return 'ios';
+    return 'iphone';
   }
 
   return null;
