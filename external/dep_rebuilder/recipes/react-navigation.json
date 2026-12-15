@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "react-navigation",
+  "ecosystem": "npm",
+  "repo": "https://github.com/react-navigation/react-navigation",
+  "packages": [
+    "@react-navigation/*"
+  ],
+  "ref": "{name}@{version}",
+  "fetch": [
+    "yarn install --immutable"
+  ],
+  "build": [
+    "yarn build"
+  ],
+  "pack": "node -e 'const fs=require(\"fs\"),cp=require(\"child_process\"),path=require(\"path\");const root=cp.execSync(\"git rev-parse --show-toplevel\").toString().trim();const v={};for(const l of cp.execSync(\"yarn workspaces list --json\",{cwd:root}).toString().trim().split(\"\\n\")){const w=JSON.parse(l);v[w.name]=JSON.parse(fs.readFileSync(path.join(root,w.location,\"package.json\"))).version}const p=JSON.parse(fs.readFileSync(\"package.json\"));for(const k of [\"dependencies\",\"devDependencies\",\"peerDependencies\",\"optionalDependencies\"])for(const[n,r]of Object.entries(p[k]||{}))if(r.startsWith(\"workspace:\")){const s=r.slice(10);p[k][n]=s===\"^\"||s===\"~\"?s+v[n]:s===\"*\"?v[n]:s}p.gitHead=cp.execSync(\"git rev-parse HEAD\").toString().trim();fs.writeFileSync(\"package.json\",JSON.stringify(p,null,2)+\"\\n\")' && mkdir -p \"$HOME/pack\" && rm -f \"$HOME\"/pack/*.tgz && npm pack --ignore-scripts --pack-destination \"$HOME/pack\" >/dev/null && mv \"$HOME\"/pack/*.tgz \"$OUT\"",
+  "notes": "Released from a maintainer's machine with the root's release script (package.json): run-s build publish, that is lerna run prepack (each package's bob build), then lerna-lite publish. Yarn is the release the repository commits (.yarn/releases, named by yarnPath). The pack skips the prepack hook, which the build step already ran. lerna publish resolves workspace: ranges and records gitHead; the pack does the same before npm pack."
+}

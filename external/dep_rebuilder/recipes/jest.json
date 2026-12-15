@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "jest",
+  "ecosystem": "npm",
+  "repo": "https://github.com/jestjs/jest",
+  "packages": [
+    "jest",
+    "jest-*",
+    "@jest/*",
+    "expect",
+    "pretty-format",
+    "babel-jest",
+    "babel-plugin-jest-hoist",
+    "babel-preset-jest",
+    "create-jest",
+    "diff-sequences"
+  ],
+  "versions": {
+    "min": "29.0.0",
+    "below": "30.0.0"
+  },
+  "ref": "v{version}",
+  "fetch": [
+    "yarn install --immutable"
+  ],
+  "build": [
+    "yarn build-clean",
+    "yarn build"
+  ],
+  "pack": "test -e LICENSE || cp ../../LICENSE LICENSE && node -e 'const fs=require(\"fs\"),cp=require(\"child_process\"),path=require(\"path\");const root=cp.execSync(\"git rev-parse --show-toplevel\").toString().trim();const v={};for(const l of cp.execSync(\"yarn workspaces list --json\",{cwd:root}).toString().trim().split(\"\\n\")){const w=JSON.parse(l);v[w.name]=JSON.parse(fs.readFileSync(path.join(root,w.location,\"package.json\"))).version}const p=JSON.parse(fs.readFileSync(\"package.json\"));for(const k of [\"dependencies\",\"devDependencies\",\"peerDependencies\",\"optionalDependencies\"])for(const[n,r]of Object.entries(p[k]||{}))if(r.startsWith(\"workspace:\")){const s=r.slice(10);p[k][n]=s===\"^\"||s===\"~\"?s+v[n]:s===\"*\"?v[n]:s}p.gitHead=cp.execSync(\"git rev-parse HEAD\").toString().trim();fs.writeFileSync(\"package.json\",JSON.stringify(p,null,2)+\"\\n\")' && mkdir -p \"$HOME/pack\" && rm -f \"$HOME\"/pack/*.tgz && npm pack --pack-destination \"$HOME/pack\" >/dev/null && mv \"$HOME\"/pack/*.tgz \"$OUT\"",
+  "notes": "Jest 29 is released from a maintainer's machine with lerna-lite (lerna.json, @lerna-lite/cli; the registry's _npmVersion names lerna/1.13.0 on Node 18): yarn build (build:js, build:ts, bundle:ts), then lerna publish. Yarn is the release the repository commits (.yarn/releases, named by yarnPath). lerna publish copies the root LICENSE into each package, resolves workspace: ranges and records gitHead; the pack does the same before npm pack."
+}

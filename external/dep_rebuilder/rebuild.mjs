@@ -13,7 +13,10 @@ import { sandboxArgs, runPhase, removeTree, CONTAINER_CLI, LIMITS } from './sand
 
 const LOG_LIMIT = 200000;
 const MAX_TARBALL_BYTES = 256 * 2 ** 20; // the host reads the rebuilt tarball into memory to compare it
-const AFTER_BUILD = 'after-build.tgz'; // npm-sandbox.sh: the package packed again after a "build" script no publish hook calls
+const AFTER_BUILD = 'after-build.tgz'; // npm-sandbox.sh: the package packed again after the steps publishers run before `npm publish` (build, clean-publish)
+// how close a comparison is to the published package, lower is closer: reproduced, then only harmless-looking differences, then the number of differing files
+const distance = (cmp) => [reproducedNote(cmp) ? 0 : cmp.explainedOnly ? 1 : 2, cmp.missing.length + cmp.extra.length + cmp.changed.length];
+const closer = (a, b) => { const [x, y] = [distance(a), distance(b)]; return x[0] < y[0] || (x[0] === y[0] && x[1] <= y[1]); };
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const isCommit = (c) => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c);
 // The registry's _npmVersion is whatever the publisher's client sent. It ends up in
@@ -122,7 +125,7 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
       : done('failed', 'No git tag or commit for this version');
   }
   fs.writeFileSync(logFile, `== ${name}@${version} registry sha256 ${x}\n== image ${image}\n`);
-  const env = { REPO: source.repoUrl, REF: source.ref, NAME: name, DIR: facts.directory || '', NPMV: npmVersion };
+  const env = { REPO: source.repoUrl, REF: source.ref, NAME: name, VERSION: version, DIR: facts.directory || '', NPMV: npmVersion };
   const cname = `dr-${process.pid}-${slug.replace(/[^a-zA-Z0-9.-]/g, '_')}`.slice(0, 100);
   const phases = [
     { phase: 'clone', image: CLONE_IMAGE, network: 'default' },
@@ -182,15 +185,20 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
   if (unreadable(packedFile)) return done('failed', unreadable(packedFile), 'build');
   let cmp, how = '';
   try { cmp = compareTarballs(registryBuf, fs.readFileSync(packedFile)); } catch (e) { return done('failed', `The tarballs could not be compared: ${String(e.message).slice(0, 120)}`, 'compare'); }
-  // Not the published package: a "build" script that no publish hook calls gets a step of its
-  // own (npm-sandbox.sh), and what is packed after it is judged instead. A step that fails, runs
-  // out of time or leaves nothing readable changes nothing: the first comparison stands.
+  // Not the published package: what publishers run before `npm publish` and npm does not (a
+  // "build" script, clean-publish) gets a step of its own (npm-sandbox.sh), and what is packed
+  // after it is judged instead when it is closer to the published package. A step that fails,
+  // runs out of time, leaves nothing readable or differs in more files changes nothing: the
+  // first comparison stands.
   if (!reproducedNote(cmp)) {
     removeTree(path.join(outDir, AFTER_BUILD)); // whatever the build step left under that name
     const again = await runIn({ phase: 'after-build', image, network: 'none', out: true });
     const builtFile = path.join(outDir, AFTER_BUILD);
     if (again.code === 0 && !again.timedOut && !again.tooBig && fs.readdirSync(outDir).includes(AFTER_BUILD) && !unreadable(builtFile)) {
-      try { cmp = compareTarballs(registryBuf, fs.readFileSync(builtFile)); how = ' after `npm run build`'; } catch (e) { /* the first comparison stands */ }
+      try {
+        const after = compareTarballs(registryBuf, fs.readFileSync(builtFile));
+        if (closer(after, cmp)) { cmp = after; how = ' after its pre-publish steps'; }
+      } catch (e) { /* the first comparison stands */ }
     }
     boundedLog(logFile);
   }

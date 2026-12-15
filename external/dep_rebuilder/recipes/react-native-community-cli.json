@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "react-native-community-cli",
+  "ecosystem": "npm",
+  "repo": "https://github.com/react-native-community/cli",
+  "packages": [
+    "@react-native-community/cli",
+    "@react-native-community/cli-*"
+  ],
+  "ref": "v{version}",
+  "fetch": [
+    "command -v yarn >/dev/null || npm install --global --prefix \"$HOME/yarn1\" yarn@1.22.22",
+    "export PATH=\"$HOME/yarn1/bin:$PATH\"; yarn install --frozen-lockfile"
+  ],
+  "build": [
+    "export PATH=\"$HOME/yarn1/bin:$PATH\"; yarn build-clean-all",
+    "export PATH=\"$HOME/yarn1/bin:$PATH\"; yarn build",
+    "find packages -path '*/build/*' -name '*.js' -exec sed -i 's,sourceMappingURL=/work/src/packages/,sourceMappingURL=/Users/thymikee/Developer/oss/rncli/packages/,' {} +"
+  ],
+  "pack": "test -e LICENSE || cp ../../LICENSE LICENSE && npm pkg set gitHead=\"$(git rev-parse HEAD)\" && node -e 'require(require.resolve(\"npm-packlist\",{paths:[process.argv[1]]}))({path:\".\"}).then(f=>console.log(f.map(x=>require(\"path\").normalize(x)).join(\"\\n\")))' \"$(git rev-parse --show-toplevel)/node_modules/lerna\" | sort -u > \"$HOME/files\" && tar czf \"$OUT\" --no-recursion --transform \"s,^,package/,\" -T \"$HOME/files\"",
+  "notes": "Released from a maintainer's machine with the root's publish script (package.json): yarn build-clean-all, yarn install (with its scripts: native dependencies build their bindings, and the postinstall is yarn build), lerna publish. These are its commands, with a pack in place of lerna publish that does what lerna 7 does: the root LICENSE copied into each package, gitHead recorded, and the file list from lerna's own npm-packlist 5, which ignores the \"!*.map\" and \"!*.d.ts\" entries in files that npm pack honours. Node 26 images have no yarn, so fetch installs Yarn 1 when it is missing. Some releases (v14.0.1, v18.0.0) were built in the maintainer's checkout at /Users/thymikee/Developer/oss/rncli, and Babel wrote that absolute path into the sourceMappingURL comment of every .js file. The sandbox cannot build at that path (its root is read-only), so the last build step puts that folder in place of /work/src in those comments, and nowhere else. Releases whose comments have no absolute path are not touched."
+}

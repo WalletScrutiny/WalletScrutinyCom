@@ -43,6 +43,14 @@ test('a wallet counts once per package version, however many releases list it', 
   assert.equal(rows.length, 2, 'ranges and other ecosystems are not candidates');
 });
 
+test('type declarations are build tooling, whatever the lockfile says', async () => {
+  const dir = exportDir({ a: { v1: [d('@types/node', '20.0.0'), d('@typescript/x', '1.0.0')] } });
+  const by = Object.fromEntries((await collectCandidates({ base: dir })).map(r => [r.name, r]));
+  assert.equal(by['@types/node'].wallets, 0);
+  assert.equal(by['@types/node'].wallets_any, 1, 'still listed, for --scope any');
+  assert.equal(by['@typescript/x'].wallets, 1);
+});
+
 test('latest releases only', async () => {
   const dir = exportDir({ a: { v2: [d('x', '2.0.0')], v1: [d('x', '1.0.0')] } });
   const rows = await collectCandidates({ base: dir, releases: 'latest' });
