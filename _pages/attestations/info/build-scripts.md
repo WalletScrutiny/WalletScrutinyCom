@@ -33,7 +33,7 @@ permalink: /build-scripts/
 
   <h3>The build</h3>
   <ul>
-    <li>It runs inside <code>podman</code>, <code>docker</code> or <code>nix</code> (with flakes). The script may need nothing else on the machine.</li>
+    <li>It runs inside <code>podman</code> (preferred), <code>docker</code> or <code>nix</code> (with flakes). The script may need nothing else on the machine.</li>
     <li>No <code>sudo</code>, no phone or hardware device, nothing written outside the folder the script runs in.</li>
     <li>Source, base images and downloads are pinned: a tag or commit, an image digest, a checksum.</li>
     <li>It finishes within 6 hours.</li>
