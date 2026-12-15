@@ -19,7 +19,7 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
 
 ## A wallet's build script
 
-One file whose name ends in `build.sh`, attached to a verification with platform `ios`. It runs on a GitHub-hosted Mac only (`workflow/build.yml`), in an empty folder, with the Xcode of the store copy already selected:
+One file whose name ends in `build.sh`, attached to a verification with platform `iphone`. It runs on a GitHub-hosted Mac only (`workflow/build.yml`), in an empty folder, with the Xcode of the store copy already selected:
 
 ```
 <script> --version <version> --build <build number> --output <folder>
@@ -71,14 +71,12 @@ ABS only uses scripts from verifications of approved verifiers (`APPROVED_VERIFI
 
 - **Everybody else:** send us the script on the [WalletScrutiny Discord](https://discord.gg/yCNdcSJw9k), with the bundle id and the version you tried it on. We try it on the build server ("Trying a script without the service account") and create the verification.
 - **Approved verifiers** publish a verification with:
-  - platform `ios`
+  - platform `iphone` (iPhone in the site's form)
   - app id: the App Store bundle id (ABS watches the App Store for exactly this id)
   - hash: the `executable_sha256` of the store copy the script was tried on. ABS then leaves that version alone and builds the next ones.
   - the script attached as a script ("Upload new scripts" in the form). ABS does not read a script that is attached as an output file.
 
   A verifier listed in `SCOPED_VERIFIER_APP_IDS` needs the bundle id added there first, or ABS ignores the verification.
-
-Known gap (2026-12-15): the form at walletscrutiny.com/new_verification/ offers the platform `iphone` and not `ios`. ABS reads only `ios`, so a verification made with that form is ignored.
 
 ## What ABS does with a published script
 
@@ -89,7 +87,7 @@ Known gap (2026-12-15): the form at walletscrutiny.com/new_verification/ offers 
 
 ## What happens in a cycle
 
-1. ABS takes the verifications with platform `ios` that have a file ending in `build.sh` attached. Their `i` tags are the App Store bundle ids to watch.
+1. ABS takes the verifications with platform `iphone` that have a file ending in `build.sh` attached. Their `i` tags are the App Store bundle ids to watch.
 2. `store-watch/ios_store_watch.py` asks the App Store for the current version of each and downloads the ones not on disk yet, to `<store folder>/<bundle id>/<version>/` with a `record.json` (version, build number, Xcode build, hashes). The folder is named after the version the app itself claims; when the store lists it in another form (`1.2` for `1.2.0`), the record keeps that form too, so the version is not downloaded again.
 3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script.
 4. The job runs `verify.mjs` under asciinema, like a build script. It:
@@ -121,11 +119,11 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file loads both secrets from the credential store like the others, so create both credentials before installing it: the service does not start without them.
 5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. On a new install, turn `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked; the committed config has it on.
-6. Publish the first verification of an app with platform `ios`, its build script attached ("Getting it published").
+6. Publish the first verification of an app with platform `iphone`, its build script attached ("Getting it published").
 
 ## Committed scripts, for trying the flow
 
-`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. It is empty today.
+`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `iphone` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. It is empty today.
 
 - A script published on Nostr for the same app always goes first.
 - A result from a committed script is never published on Nostr, whatever `IOS_PUBLISH_VERIFICATIONS` says; it is only posted in Buzz.
@@ -201,7 +199,7 @@ TRY="sudo -u build-server /opt/build-server/walletScrutinyCom/external/build_ser
    - Only one try runs at a time, whoever started it. Each holds a GitHub-hosted Mac, and ABS's own builds need one too.
 5. **Read the verdict.** `reproducible` means every file and the entitlements match. Otherwise the notes name the differing files or entitlements. Change the script and repeat from step 3.
 6. **Publish.** Once it says `reproducible`, publish a verification for that version:
-   - platform `ios`
+   - platform `iphone`
    - hash: the `executable_sha256` from step 1
    - the script attached
 
@@ -283,7 +281,7 @@ Not checked against a real App Store copy yet: which keys Apple's signing adds o
 | `examples/` | An example build script |
 | `test/` | Tests; `npm test` runs them with the others |
 
-The rest of ABS knows about iOS in three places: `index.mjs` calls `runIosCycle`, `verifications.mjs` lets a job name what it launches and what happens with its result (`prepareLaunch`, `publishResult`) and skips assets of platform `ios`, and `inconclusive` is a result that is recorded and never published.
+The rest of ABS knows about iOS in three places: `index.mjs` calls `runIosCycle`, `verifications.mjs` lets a job name what it launches and what happens with its result (`prepareLaunch`, `publishResult`) and skips assets of platform `iphone`, and `inconclusive` is a result that is recorded and never published.
 
 ## Tests
 
