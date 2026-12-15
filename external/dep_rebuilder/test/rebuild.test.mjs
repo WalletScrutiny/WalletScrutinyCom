@@ -36,7 +36,8 @@ async function build(mode, { doc = {}, source = { repoUrl: 'https://github.com/x
   fs.writeFileSync(path.join(root, 'registry.tgz'), registry);
   fs.writeFileSync(path.join(root, 'source.tgz'), tgz({ 'package.json': '{"name":"x","version":"1.0.0"}' }));
   fs.writeFileSync(path.join(root, 'other.tgz'), tgz({ 'index.js': 'module.exports = 2;\n', 'package.json': '{"name":"x","version":"1.0.0"}' }));
-  Object.assign(process.env, { FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory });
+  fs.writeFileSync(path.join(root, 'far.tgz'), tgz({ 'package.json': '{"name":"x","version":"0.0.0"}', 'junk.js': '' }));
+  Object.assign(process.env, { FAKE_FAR_TGZ: path.join(root, 'far.tgz'), FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory });
   const fetchImpl = async (url) => (String(url).endsWith('.tgz')
     ? { ok: true, arrayBuffer: async () => registry }
     : { ok: true, json: async () => ({ dist: { tarball: 'https://registry.npmjs.org/x/-/x-1.0.0.tgz' }, _nodeVersion: '20.1.0', _npmVersion: '10.0.0', ...doc }) });
@@ -81,10 +82,10 @@ test('a package of its own that lacks published files is failed; a build cannot 
   assert.equal((await build('source-only', { directory: 'a\u2028== workspace member: x' })).r.result, 'failed', 'a line is what ends in a line feed');
 });
 
-test('a build script no publish hook calls: the package packed after it is judged, unless the first is the published one', async () => {
+test('what publishers run before npm publish: the package packed after it is judged when closer, unless the first is the published one', async () => {
   const built = await build('after-build');
   assert.equal(built.r.result, 'reproduced');
-  assert.equal(built.r.note, 'Byte-identical tarball after `npm run build`');
+  assert.equal(built.r.note, 'Byte-identical tarball after its pre-publish steps');
   assert.deepEqual(built.calls.map(c => `${c.PHASE} ${c.network}`), ['clone default', 'install default', 'build none', 'after-build none'], 'the repository\'s code never runs with a network');
   const first = await build('after-build:first-is-published');
   assert.equal(first.r.result, 'reproduced');
@@ -92,8 +93,11 @@ test('a build script no publish hook calls: the package packed after it is judge
   assert.deepEqual(first.calls.map(c => c.PHASE), ['clone', 'install', 'build'], 'the publisher did not run it either: it is not run');
   const differs = await build('after-build:differs');
   assert.equal(differs.r.result, 'failed');
-  assert.match(differs.r.note, /^Rebuilt tarball differs after `npm run build`: 1 of 2 files differ \(index\.js\)/);
-  assert.match(fs.readFileSync(differs.r.log, 'utf8'), /^== comparison after `npm run build` \{/m);
+  assert.match(differs.r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\)/);
+  assert.match(fs.readFileSync(differs.r.log, 'utf8'), /^== comparison after its pre-publish steps \{/m);
+  const farther = await build('after-build:farther');
+  assert.match(farther.r.note, /^Rebuilt tarball differs: 1 of 2 files differ \(index\.js\)/, 'a second step that differs in more files changes nothing');
+  assert.ok(built.calls.every(c => c.VERSION === '1.0.0'), 'the sandbox is told the version, for the release tools that write it at publish');
   for (const mode of ['after-build:link', 'after-build:garbage', 'after-build:fails', 'source-only']) {
     const { r } = await build(mode);
     assert.equal(r.result, 'failed', mode);

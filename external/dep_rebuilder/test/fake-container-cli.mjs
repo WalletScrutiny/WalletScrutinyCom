@@ -62,7 +62,7 @@ if (env.PACK !== undefined) {
   if (mode === 'long-clone') { const line = `${'y'.repeat(1023)}\n`; for (let i = 0; i < 150; i++) fs.writeSync(1, line); console.log(`commit ${'d'.repeat(40)} says the build`); }
   if (process.env.FAKE_WORKSPACE === 'build') console.log('== workspace member: says the build about itself');
   if (mode === 'source-only' || mode === 'long-clone') fs.copyFileSync(process.env.FAKE_SOURCE_TGZ, out); // what git has, without the built files
-  if (mode.startsWith('after-build')) fs.copyFileSync(mode === 'after-build:first-is-published' ? process.env.FAKE_TGZ : process.env.FAKE_SOURCE_TGZ, out);
+  if (mode.startsWith('after-build')) fs.copyFileSync({ 'after-build:first-is-published': process.env.FAKE_TGZ, 'after-build:farther': process.env.FAKE_OTHER_TGZ }[mode] || process.env.FAKE_SOURCE_TGZ, out);
   if (mode === 'no-tarball') { console.log('npm error Missing script: "build"'); process.exit(1); }
   if (mode === 'ok') fs.copyFileSync(process.env.FAKE_TGZ, out);
   if (mode === 'pipe') execFileSync('mkfifo', [out]);
@@ -71,10 +71,11 @@ if (env.PACK !== undefined) {
   if (mode === 'locked') { const d = path.join(mount('/work'), 'a'); fs.mkdirSync(path.join(d, 'b'), { recursive: true }); fs.writeFileSync(path.join(d, 'b', 'f'), 'x'.repeat(5000)); fs.chmodSync(d, 0o000); process.exit(1); }
   if (mode === 'flood') { const line = `${'x'.repeat(1023)}\n`; for (let i = 0; i < 3000; i++) fs.writeSync(1, line); fs.copyFileSync(process.env.FAKE_TGZ, out); }
 } else if (env.PHASE === 'after-build') {
-  // a "build" script no publish hook calls: the package packed again after it
+  // what publishers run before `npm publish` (a build script, clean-publish): the package packed again after it
   const again = path.join(mount('/out'), 'after-build.tgz');
   if (mode === 'after-build') fs.copyFileSync(process.env.FAKE_TGZ, again);
   if (mode === 'after-build:differs') fs.copyFileSync(process.env.FAKE_OTHER_TGZ, again);
+  if (mode === 'after-build:farther') fs.copyFileSync(process.env.FAKE_FAR_TGZ, again);
   if (mode === 'after-build:link') fs.symlinkSync(process.env.FAKE_TGZ, again);
   if (mode === 'after-build:garbage') fs.writeFileSync(again, 'not a tarball');
   if (mode === 'after-build:fails') { fs.copyFileSync(process.env.FAKE_TGZ, again); console.log('npm error tsc: not found'); process.exit(1); }

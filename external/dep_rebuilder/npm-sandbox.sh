@@ -10,9 +10,10 @@
 #   build    NO network. The package's own scripts (prepare, prepublishOnly,
 #            build) run here, then npm pack into /out. Whatever a library does
 #            at this point, it cannot reach out or fetch a second stage.
-#   after-build  NO network. `npm run build` when no publish hook calls it, then
-#            npm pack again.
-# Inputs: REPO, REF, NAME (the package), DIR (its directory in the repo), NPMV (publisher's npm).
+#   after-build  NO network. What publishers run before `npm publish` and npm
+#            does not: a workspace root's build, `npm run build`, clean-publish.
+#            Then npm pack again.
+# Inputs: REPO, REF, NAME (the package), VERSION, DIR (its directory in the repo), NPMV (publisher's npm).
 set -eu
 export HOME=/work/home GIT_TERMINAL_PROMPT=0 npm_config_cache=/work/npm-cache npm_config_prefix=/work/npm-global
 export npm_config_fund=false npm_config_update_notifier=false npm_config_audit=false CI=true
@@ -54,6 +55,21 @@ pack_to() {
   mv "$tgz" "$1"
 }
 
+# 1 when the package.json of the current directory has that script
+has_script() { node -e 'process.exit(typeof ((require("./package.json").scripts||{})[process.argv[1]]) === "string" ? 0 : 1)' "$1" 2>/dev/null; }
+
+# semantic-release and its kind: the repository says 0.0.0-development, and the
+# release tool writes the version into package.json just before it publishes.
+# Only such a placeholder is replaced, never a real version that differs.
+set_release_version() {
+  have=$(node -p 'require("./package.json").version||""')
+  [ "$have" = "$VERSION" ] && return 0
+  case "$have" in
+  0.0.0*|""|*semantic*)
+    echo "== version $have -> $VERSION (the release tool writes it at publish)"
+    node -e 'const fs=require("fs"),t=fs.readFileSync("package.json","utf8"),j=JSON.parse(t);j.version=process.argv[1];const ind=(/\n([ \t]+)"/.exec(t)||[,"  "])[1];fs.writeFileSync("package.json",JSON.stringify(j,null,ind)+(t.endsWith("\n")?"\n":""))' "$VERSION";;
+  esac
+}
 case "${PHASE:?}" in
 clone)
   echo "== source $REPO $REF ${DIR:-.}"
@@ -65,20 +81,29 @@ clone)
   # directory is optional, and without it the root of a monorepo, another package, would be packed.
   at=$(manifest locate /work/src "$PKG" "$NAME")
   if [ -n "$at" ]; then echo "== package directory: $at"; [ "$at" = "?" ] || PKG="/work/src/$at"; fi
-  if [ "$(manifest workspace /work/src "$PKG")" = 1 ]; then echo "== workspace member: the repository's root build is not run"; fi
+  if [ "$(manifest workspace /work/src "$PKG")" = 1 ]; then echo "== workspace member: the repository's root build is tried first"; fi
   ;;
 install)
   cd /work
   if [ -n "$NPMV" ] && [ "$NPMV" != "$(npm_version)" ]; then echo "== npm $NPMV"; npm install -g --ignore-scripts "npm@$NPMV" 2>&1 | tail -n 3 || echo "could not install npm $NPMV, staying on $(npm_version)"; fi
   echo "== node $(node -v) npm $(npm_version)"
   cd /work/src
-  if [ "$(has_build_scripts)" = 1 ]; then
+  # Installed also without a publish hook: a "build" script (after-build), clean-publish, or a workspace whose root builds
+  if [ "$(has_build_scripts)" = 1 ] || (cd "$PKG" && has_script build) || grep -q '"clean-publish"' "$PKG/package.json" package.json 2>/dev/null || [ "$(manifest workspace /work/src "$PKG")" = 1 ]; then
     other=$(manifest sources /work/src "$PKG")
     if [ -n "$other" ]; then echo "Error: a dependency that is not from a registry, which npm may build with the network open ($other)"; exit 3; fi
-    if [ -f pnpm-lock.yaml ]; then echo "== pnpm install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts pnpm@8 >/dev/null 2>&1); pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+    # Without a lockfile, the dependencies as the registry had them when this version was published:
+    # today's would be newer than the publisher's. Asked from /work, away from the repository's .npmrc.
+    BEFORE=$(cd /work && npm view "$NAME@$VERSION" time --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const t=JSON.parse(s)[process.argv[1]]||"";process.stdout.write(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(t)?t:"")}catch(e){}})' "$VERSION" || true)
+    # The pnpm the repository names (packageManager), else the one that writes its lockfile's version
+    PNPMV=$(node -p 'const m=/^pnpm@(\d+\.\d+\.\d+)(\+|$)/.exec(require("/work/src/package.json").packageManager||"");m?m[1]:""' 2>/dev/null || true)
+    if [ -z "$PNPMV" ] && [ -f pnpm-lock.yaml ]; then
+      case "$(sed -n 's/^lockfileVersion: *.\{0,1\}\([0-9.]*\).*/\1/p' pnpm-lock.yaml | head -1)" in 9*) PNPMV=9;; 6*) PNPMV=8;; 5.4*|5.3*) PNPMV=7;; *) PNPMV=6;; esac
+    fi
+    if [ -f pnpm-lock.yaml ]; then echo "== pnpm@$PNPMV install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts "pnpm@$PNPMV" >/dev/null 2>&1); pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
     elif [ -f yarn.lock ]; then echo "== yarn install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts yarn@1 >/dev/null 2>&1); yarn install --frozen-lockfile --ignore-scripts
     elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then echo "== npm ci --ignore-scripts"; npm ci --ignore-scripts || npm install --ignore-scripts
-    else echo "== npm install --ignore-scripts (no lockfile)"; npm install --ignore-scripts; fi
+    else echo "== npm install --ignore-scripts (no lockfile) --before=${BEFORE:-unknown}"; npm install --ignore-scripts ${BEFORE:+--before="$BEFORE"} || npm install --ignore-scripts; fi
     cd "$PKG"
     if [ "$PKG" != "/work/src/." ] && [ ! -d node_modules ] && [ -f package-lock.json ]; then npm ci --ignore-scripts || npm install --ignore-scripts; fi
   else
@@ -86,24 +111,50 @@ install)
   fi
   ;;
 build)
-  cd "$PKG"
   echo "== node $(node -v) npm $(npm -v) (offline)"
+  cd "$PKG"
   if [ "$(has_build_scripts)" = 1 ]; then
-    # prepublishOnly often runs tests or pushes tags; a failure there is logged, not fatal
-    npm run --if-present prepublishOnly || echo "== prepublishOnly failed, packing anyway"
+    # prepublishOnly often runs tests or lint, which fail offline: then at least the build it would have run
+    npm run --if-present prepublishOnly || { echo "== prepublishOnly failed, running build"; npm run --if-present build || echo "== build failed too, packing anyway"; }
   else
     echo "== no build scripts: packing the source as it is"
   fi
+  set_release_version
   pack_to /out/
   ;;
 after-build)
   # Only when what the build step packed is not the published package (rebuild.mjs).
-  # A "build" script that no publish hook calls: npm never runs it by itself, the
-  # publisher does, by hand or in CI before `npm publish`.
+  # What publishers run by hand or in CI before `npm publish`, which npm never runs by itself:
+  #   a "build" script (again when a hook already ran it: it may have failed there),
+  #   clean-publish, which packs a copy of the package without its dev fields and files.
+  # A workspace member often needs its siblings built first: the root's build (or prepare). Here and
+  # not in the build step: in a repository that commits its built files, a root build can also
+  # change what was right in git, and then the first comparison stands.
+  workspace=$(manifest workspace /work/src "$PKG")
+  if [ "$workspace" = 1 ]; then
+    cd /work/src
+    run="npm run"; [ -f yarn.lock ] && run="yarn run"; [ -f pnpm-lock.yaml ] && run="pnpm run"
+    for s in build prepare; do
+      if has_script "$s"; then echo "== workspace root: $run $s"; $run "$s" || echo "== root $s failed"; break; fi
+    done
+  fi
   cd "$PKG"
-  if [ "$(manifest unhooked-build "$PKG")" != 1 ]; then echo "== no build script that the publish hooks leave out"; exit 0; fi
-  echo "== npm run build (no publish hook calls it)"
-  npm run build
+  cleaner=""
+  for c in node_modules/.bin/clean-publish /work/src/node_modules/.bin/clean-publish; do [ -x "$c" ] && { cleaner="$c"; break; }; done
+  if ! has_script build && [ -z "$cleaner" ] && [ "$workspace" != 1 ]; then echo "== no build script, no clean-publish, no workspace"; exit 0; fi
+  if has_script build; then
+    echo "== npm run build"
+    if ! npm run build > /work/after-build.log 2>&1; then
+      cat /work/after-build.log
+      # webpack 4 and other old hashing code on Node 17 and later
+      # (in a workspace the root's build may have made what the member's own build needs a sibling for)
+      if grep -q ERR_OSSL_EVP_UNSUPPORTED /work/after-build.log; then echo "== again with --openssl-legacy-provider"; NODE_OPTIONS=--openssl-legacy-provider npm run build
+      elif [ "$workspace" = 1 ]; then echo "== member build failed, packing what the root build made"
+      else exit 1; fi
+    else cat /work/after-build.log; fi
+  fi
+  if [ -n "$cleaner" ]; then echo "== clean-publish --without-publish"; rm -rf /work/clean-publish; "$cleaner" --without-publish --temp-dir /work/clean-publish; cd /work/clean-publish; fi
+  set_release_version
   pack_to /out/after-build.tgz
   ;;
 *) echo "unknown phase $PHASE"; exit 2;;

@@ -30,7 +30,7 @@ commits, `--retry` also what failed with the recipe as it is). `try` is for
 writing a recipe, see [Recipes](#recipes).
 
 `run` options: `--scope app|any` (default `app`: only versions that end up in a wallet's app, not build
-tooling), `--min-wallets N`, `--retry` (rebuild failures again), `--package name@version` (explicit, repeatable).
+tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--package name@version` (explicit, repeatable).
 
 Order: wallets shipping that exact version, descending, then name and version.
 Versions Google's OSS Rebuild already attests are never rebuilt (`sync` lists
@@ -151,9 +151,9 @@ One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`):
 | Phase | Network | What runs |
 |---|---|---|
 | clone | yes | `git clone` and checkout; no repository code |
-| install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open |
-| build | **none** | the package's own `prepare` / `prepublishOnly` / build scripts, then `npm pack --offline` |
-| after-build | **none** | only when that is not the published package and no publish hook calls `build`: `npm run build`, then `npm pack --offline` again |
+| install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open. Without a lockfile, `npm install --before=<publish time>`: the dependencies as the publisher got them. pnpm in the version `packageManager` names, else the one that writes the lockfile's version |
+| build | **none** | the package's own `prepare` / `prepublishOnly` (when that fails, as tests or lint do offline: `build`), then `npm pack --offline` |
+| after-build | **none** | only when that is not the published package: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again |
 
 `--ignore-scripts` alone does not keep a repository's code from running during
 install. These ways are closed (`npm-sandbox.sh`, "no_repo_code"), each found by
@@ -369,11 +369,20 @@ build yet.
 
 A `build` script is no lifecycle script: npm never runs it by itself, and many
 publishers run it by hand or in CI before `npm publish` (`@noble/hashes`:
-`tsc`). When no publish hook (`prepare`, `prepack`, `prepublish`,
-`prepublishOnly`) calls it and the package as packed is not the published one,
-a further step runs `npm run build` and packs again. That package is judged
-then, and the note says "after `npm run build`". A step that fails changes
-nothing.
+`tsc`). Others pack with `clean-publish`, which removes dev fields and files
+from a copy of the package (`nanoid`, `postcss`, `browserslist`). When the
+package as packed is not the published one, a further step runs `npm run
+build`, then `clean-publish` when the package has it, and packs again. That
+package is judged when it is closer to the published one (reproduced, else only
+harmless-looking differences, else fewer differing files), and the note says
+"after its pre-publish steps". A step that fails changes nothing. (Results
+before 2026-12 say "after `npm run build`": then only a `build` script no
+publish hook calls was run.)
+
+A version of `0.0.0-development` or similar in the repository is the
+placeholder of semantic-release and its kind, which write the version into
+`package.json` when they publish. Such a placeholder, and only that, is set to
+the version being rebuilt before packing.
 
 `unsupported` also when the npm registry does not have the version (a git, JSR or
 `npm:` alias dependency, such as `string-width-cjs`): note "Not on the npm registry",
@@ -383,9 +392,11 @@ not tried again. Before, the 404 was thrown and the service asked again after ev
 root with `workspaces`, `pnpm-workspace.yaml` or `lerna.json`) and what its own
 directory gives is not the published package. Such packages are built by the
 repository's root: Babel's `make prepublish-build` builds 150 packages at once,
-writes each `LICENSE` and rewrites each `package.json`. That build is not run
-here, so the comparison would be between the published package and bare source,
-and says nothing about the package. These rows stay in the database (the log
+writes each `LICENSE` and rewrites each `package.json`. The after-build step tries the
+root's `build` script, which is enough for some, but the release build of a
+monorepo is rarely just that; when it is not, the comparison is between the
+published package and an unknown build, and says nothing about the package. A
+recipe is the answer. These rows stay in the database (the log
 line starts with `–`) and are not built again.
 A member that needs no build still comes out `reproduced`.
 The comparison and wording are `source_analysis/rebuildNpm.mjs`'s, which this

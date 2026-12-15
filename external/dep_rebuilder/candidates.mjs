@@ -6,6 +6,9 @@ import path from 'path';
 
 export const EXPORT_BASE = process.env.DEP_REBUILDER_EXPORT || 'https://walletscrutiny.com/api/source-analysis';
 const CONCURRENCY = 8;
+// Type declarations only (DefinitelyTyped): read by the compiler and never part of what an app
+// runs, whatever scope the lockfile gives them. Counted as build tooling, not as in the app.
+export const typesOnly = (ecosystem, name) => ecosystem === 'npm' && name.startsWith('@types/');
 
 // same rule as source_analysis/export.mjs safeName
 export const safeName = (s) => String(s).replace(/[^A-Za-z0-9._+-]/g, '_').replace(/^\.+/, '_') || '_';
@@ -39,7 +42,7 @@ export async function collectCandidates({ base = EXPORT_BASE, releases = 'all', 
     if (!seen.has(k)) seen.set(k, { app: new Set(), any: new Set() });
     const e = seen.get(k);
     e.any.add(appId);
-    if (d.scope === 'app') e.app.add(appId);
+    if (d.scope === 'app' && !typesOnly(d.ecosystem, d.name)) e.app.add(appId);
   };
   await pool(index.apps, async ({ appId }) => {
     try {
