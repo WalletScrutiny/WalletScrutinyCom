@@ -27,7 +27,7 @@ permalink: /automated-build-server/
     </li>
     <li>
       <h3>Find work</h3>
-      <p>It looks for assets in the Asset Registry that do not yet have a matching verification, and (when enabled) for new desktop or hardware releases.</p>
+      <p>It looks for assets in the Asset Registry that do not yet have a matching verification, and for new desktop or hardware releases.</p>
     </li>
     <li>
       <h3>Select a script</h3>
