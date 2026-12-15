@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "metro",
+  "ecosystem": "npm",
+  "repo": "https://github.com/facebook/metro",
+  "packages": [
+    "metro",
+    "metro-*",
+    "ob1",
+    "buck-worker-tool"
+  ],
+  "versions": {
+    "min": "0.76.0",
+    "below": "1.0.0"
+  },
+  "ref": "v{version}",
+  "fetch": [
+    "yarn install --frozen-lockfile --non-interactive --ignore-scripts"
+  ],
+  "build": [
+    "yarn run build-clean",
+    "yarn run build"
+  ],
+  "pack": "npm run --if-present prepare-release && mkdir -p \"$HOME/pack\" && rm -f \"$HOME\"/pack/*.tgz && npm pack --pack-destination \"$HOME/pack\" >/dev/null && mv \"$HOME\"/pack/*.tgz \"$OUT\"",
+  "notes": "The deploy job of .github/workflows/build-test-and-deploy.yml installs with .github/actions/yarn-install (yarn install --frozen-lockfile --non-interactive --ignore-scripts) and runs .github/scripts/publish.sh, which runs the root's publish script: build-clean, build, each workspace's prepare-release (build/ replaces src/), npm publish --workspaces. These are those commands, with npm pack in place of npm publish."
+}
