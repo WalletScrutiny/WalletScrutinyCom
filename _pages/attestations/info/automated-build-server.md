@@ -50,20 +50,6 @@ permalink: /automated-build-server/
   <p>Jobs for different wallets can run in parallel, but only one job per wallet runs at a time to avoid resource conflicts.</p>
 </section>
 
-<section class="guide-section" id="triggers">
-  <h2>What triggers an automatic run?</h2>
-
-  <p>Today the ABS focuses on one case:</p>
-
-  <ul>
-    <li><strong>New asset in the Asset Registry</strong> — When a user registers a binary (for example via the <a href="https://zapstore.dev/apps/naddr1qvzqqqr7pvpzpytvkhls05a4rnhh76mt0a28nvgqrdqpcr5z2k8wrg39qnra2p7fqqtxxmmd9emkzmrvv468xcmjw46xjmne9eshquqr8p5tv" target="_blank" rel="noopener noreferrer">WalletScrutiny Android app</a> or the <a href="/new_asset/">register new asset</a> page), the ABS tries to reproduce it if a suitable <code>build.sh</code> already exists on Nostr.</li>
-  </ul>
-
-  <p>In the future, the ABS will be able to detect newly newly published versions for desktop and hardware wallets and run the script for each architecture and binary type defined in the wallet file.</p>
-
-  <p>The ABS only reuses scripts from verifications with a <strong>reproducible</strong> verdict. It currently runs on Linux and skips macOS targets.</p>
-</section>
-
 <section class="guide-section" id="writing-scripts">
   <h2>Writing scripts for the ABS</h2>
 
