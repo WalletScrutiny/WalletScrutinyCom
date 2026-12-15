@@ -148,7 +148,7 @@ notes: |
   <ol class="guide-steps">
     <li>
       <h3>Try it first</h3>
-      <p>Approved verifiers can try a script against the App Store version on the build server before publishing it. <a href="mailto:info@WalletScrutiny.com">Write to us</a> for access.</p>
+      <p>Run the script on your own Mac against the current App Store version and check that it reproduces before publishing it.</p>
     </li>
     <li>
       <h3>Publish the verification</h3>
