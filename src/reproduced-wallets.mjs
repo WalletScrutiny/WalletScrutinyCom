@@ -162,9 +162,10 @@ const VERDICT_WORDS = {
   'unknown-unsupported': ['Cannot rebuild yet', "We can't build it this way yet: it is built from a workspace root, or the registry no longer has that version."],
 };
 
-/** How many versions have each verdict, all time, and their total; a status no version has is left out. */
+/** How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out. */
 function verdictTable(verdicts, tip) {
-  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0]);
+  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0])
+    .sort(([, a], [, b]) => b - a);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
   const label = ([words, meaning]) => {
     if (!tip) {
