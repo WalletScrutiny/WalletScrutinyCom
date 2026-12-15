@@ -37,7 +37,7 @@ One file whose name ends in `build.sh`, attached to a verification with platform
 - Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
 - At most 48,235 bytes, the limit for a file attached to a verification. After gzip and base64 it must also stay under about 60,000 characters (GitHub's limit for a workflow's inputs).
 
-A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape: its v0.1.0 reproduced Gem 2.114.106; v0.2.0 only adds the entitlements file and has not run on the Mac yet.
+A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape: its v0.2.0 reproduced Gem 2.114.106 through ABS on 2026-12-04, entitlements included.
 
 ## Trying a script on your own Mac
 
