@@ -9,7 +9,83 @@ Two things differ from the other platforms, and this folder is what handles them
 
 The comparison needs no decryption: the store copy's code is encrypted, but its signature keeps a SHA-256 of every page of the code as it was before encryption, and the rebuild is checked against those.
 
-`FEATURE_IOS` in `config.mjs` turns all of it on or off; it is on.
+`FEATURE_IOS` in `config.mjs` turns all of it on or off; it is on. `IOS_PUBLISH_VERIFICATIONS` decides whether results are published on Nostr; it is on too.
+
+## Where to start
+
+- **You develop a wallet or write its build script:** "A wallet's build script", "Trying a script on your own Mac" and "Getting it published". What makes an app reproducible in the first place is on [walletscrutiny.com/build-scripts](https://walletscrutiny.com/build-scripts/#iphone).
+- **You want to know what a result means:** "Results", "Entitlements", "Asset catalogs" and "Limits".
+- **You are on the WalletScrutiny team:** everything from "What happens in a cycle" on.
+
+## A wallet's build script
+
+One file whose name ends in `build.sh`, attached to a verification with platform `ios`. It runs on a GitHub-hosted Mac only (`workflow/build.yml`), in an empty folder, with the Xcode of the store copy already selected:
+
+```
+<script> --version <version> --build <build number> --output <folder>
+```
+
+`<version>` and `<build number>` are the store copy's (`CFBundleShortVersionString` and `CFBundleVersion`; the build number can be empty). `<folder>` exists and is empty.
+
+- It must leave exactly one unsigned `.app` folder in `<folder>`.
+- Next to it, it leaves the entitlements file each signed bundle is built with (the target's `CODE_SIGN_ENTITLEMENTS`), named after the bundle: `Wallet.app.entitlements`, and `Widget.appex.entitlements` for an extension. Take them from the release's own source. Without them the result is at best `inconclusive`. Of Xcode's variables, a file may hold `$(AppIdentifierPrefix)`, `$(TeamIdentifierPrefix)`, `$(DEVELOPMENT_TEAM)` and `$(PRODUCT_BUNDLE_IDENTIFIER)`; any other one also ends as `inconclusive` (see "Entitlements").
+- A non-zero exit is `ftbfs`.
+- The whole run on the Mac may take 4 hours.
+- It may install what it needs (the example uses Homebrew) and download what it needs. Pin every download to a commit or a hash.
+- File names in the app must be plain: no line breaks or other control characters, and no leading space. The app must hold no symbolic link. ABS gives no result for an app that has either.
+- It gets no secret and no token, and the hosted Mac is thrown away after the run.
+- Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
+- At most 48,235 bytes, the limit for a file attached to a verification. After gzip and base64 it must also stay under about 60,000 characters (GitHub's limit for a workflow's inputs).
+
+A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape: its v0.1.0 reproduced Gem 2.114.106; v0.2.0 only adds the entitlements file and has not run on the Mac yet.
+
+## Trying a script on your own Mac
+
+Nobody outside the team gets a shell on the build server. This checks most of what ABS checks, with your own Mac and Apple account:
+
+1. **Get the store copy.** Install [ipatool](https://github.com/majd/ipatool) and log in (`store-watch/README.md`), then:
+   ```bash
+   python3 store-watch/ios_store_watch.py download com.example.wallet --state ~/store-copies
+   ```
+   It leaves the IPA and a `record.json` in `~/store-copies/com.example.wallet/<version>/`. The record names the `version`, the `build`, the `xcode_build` the copy was made with and its `executable_sha256`.
+2. **Select that Xcode** (`xcode-select`, or `DEVELOPER_DIR`). `xcodebuild -version` must print the record's `xcode_build` as its build version.
+3. **Run the script** the way the Mac of ABS does, in an empty folder:
+   ```bash
+   mkdir -p ~/try/work ~/try/output && cd ~/try/work
+   /path/to/example_build.sh --version 1.2.3 --build 45 --output ~/try/output
+   ```
+4. **Compare** with the comparer ABS uses, Gem Wallet's `compare.py` at the commit `IOS_COMPARER` in `config.mjs` names:
+   ```bash
+   git init ~/try/comparer && cd ~/try/comparer
+   git fetch --depth 1 https://github.com/gemwalletcom/wallet.git <commit> && git checkout FETCH_HEAD
+   ios/reproducible/compare.py --app-store ~/try/output/Example.app ~/store-copies/com.example.wallet/1.2.3/com.example.wallet-1.2.3.ipa
+   ```
+   Exit code 0 means every file matches apart from what the App Store and code signing add. Any other code is no match, or a part that could not be compared; the lines it prints name the files.
+5. **Look at the entitlements.** `python3 entitlements.py <store copy>.ipa` prints what the store copy is granted. Every key must be in the file your script leaves, with the same value; the exceptions are in "Entitlements".
+
+ABS is stricter than the comparer in a few places (see "Limits"), so a match here is not yet its verdict. The team gets that verdict before anything is published (next section).
+
+## Getting it published
+
+ABS only uses scripts from verifications of approved verifiers (`APPROVED_VERIFIERS_PUBKEY_HEX` in `../config/config.mjs`).
+
+- **Everybody else:** send us the script on the [WalletScrutiny Discord](https://discord.gg/yCNdcSJw9k), with the bundle id and the version you tried it on. We try it on the build server ("Trying a script without the service account") and create the verification.
+- **Approved verifiers** publish a verification with:
+  - platform `ios`
+  - app id: the App Store bundle id (ABS watches the App Store for exactly this id)
+  - hash: the `executable_sha256` of the store copy the script was tried on. ABS then leaves that version alone and builds the next ones.
+  - the script attached
+
+  A verifier listed in `SCOPED_VERIFIER_APP_IDS` needs the bundle id added there first, or ABS ignores the verification.
+
+Known gap (2026-12-15): the form at walletscrutiny.com/new_verification/ offers the platform `iphone` and not `ios`. ABS reads only `ios`, so a verification made with that form is ignored.
+
+## What ABS does with a published script
+
+- It looks once an hour, in the US App Store (`IOS_STORE_COUNTRY`; `IOS_STORE_COUNTRY_BY_APP` names another storefront for an app).
+- It builds only the newest App Store version, and only with the newest script for the app. To change a script, publish a newer verification with the new script attached.
+- A result with a verdict is published as a WS Bot verification, with the recording of the run ("Results").
+- A build that ends without a result is not tried again with the same script ("Day to day").
 
 ## What happens in a cycle
 
@@ -44,37 +120,17 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`, again whenever it changes here. ABS never pushes to that repository. The workflow only takes the runner labels it lists; a store copy that needs another image means adding the label there and setting `IOS_RUNNER`.
 3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file loads both secrets from the credential store like the others, so create both credentials before installing it: the service does not start without them.
-5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. Leave `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked.
-6. Publish the first verification of an app with platform `ios`, its build script attached, like for any other app (next section).
+5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. On a new install, turn `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked; the committed config has it on.
+6. Publish the first verification of an app with platform `ios`, its build script attached ("Getting it published").
 
-## A wallet's build script
+## Committed scripts, for trying the flow
 
-One file whose name ends in `build.sh`, attached to a verification with platform `ios`. It runs on the Mac only, in an empty folder, with the Xcode of the store copy already selected:
-
-```
-<script> --version <version> --build <build number> --output <folder>
-```
-
-- It must leave exactly one unsigned `.app` folder in `<folder>`.
-- Next to it, it leaves the entitlements file each signed bundle is built with (the target's `CODE_SIGN_ENTITLEMENTS`), named after the bundle: `Wallet.app.entitlements`, and `Widget.appex.entitlements` for an extension. Take them from the release's own source. Without them the result is at best `inconclusive`.
-- A non-zero exit is `ftbfs`.
-- File names in the app must be plain: no line breaks or other control characters, and no leading space. ABS gives no result for an app that has one.
-- It gets no secret and no token, and the hosted Mac is thrown away after the run.
-- Set `SCRIPT_VERSION="v1.2.3"` on a line of its own, like the other scripts; it ends up in the verification.
-- At most about 60,000 characters after gzip and base64 (GitHub's limit for a workflow's inputs).
-
-A build that matches the store needs the developer's pins (build path, compiler batch count, path remaps, exact Xcode), so the script is per wallet. `examples/com.gemwallet.ios_build.sh` shows the shape: its v0.1.0 reproduced Gem 2.114.106; v0.2.0 only adds the entitlements file and has not run on the Mac yet.
-
-### Committed scripts, for trying the flow
-
-`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. It is empty today: Gem Wallet's example is published on Nostr.
+`IOS_LOCAL_SCRIPTS` in `config.mjs` maps a bundle id to a script in this folder. ABS uses it like a script attached to an `ios` verification, so the whole flow (store watch, Mac build, comparison, Buzz) runs before any verifier has published one. It is empty today.
 
 - A script published on Nostr for the same app always goes first.
 - A result from a committed script is never published on Nostr, whatever `IOS_PUBLISH_VERIFICATIONS` says; it is only posted in Buzz.
 - Its database row is filed under `local-` and the script's SHA-256, so an edited script is tried again on the same store copy.
 - Remove the entry once a verifier publishes a script for the app.
-
-The verification that carries the script needs a hash like any other. Use the `executable_sha256` of the store copy it was tried on. ABS then leaves that version alone and builds the next ones.
 
 ## Trying a script by hand
 
@@ -197,7 +253,7 @@ Not checked against a real App Store copy yet: which keys Apple's signing adds o
 
 ## Limits
 
-- **The comparer** is Gem Wallet's `compare.py` (GPL-3.0) at a commit of a pull request that is not merged yet (`IOS_COMPARER` in `config.mjs`). It is not copied into this repository: ABS downloads it once, checks every file's SHA-256 and refuses any change. It runs as the ABS user on a file that comes from the Mac build.
+- **The comparer** is Gem Wallet's `compare.py` (GPL-3.0) at a commit of a pull request that Gem closed without merging on 2026-12-14 (`IOS_COMPARER` in `config.mjs`); GitHub still serves the commit. It is not copied into this repository: ABS downloads it once, checks every file's SHA-256 and refuses any change. It runs as the ABS user on a file that comes from the Mac build.
 - **ABS is stricter than the comparer** in three places, because the rebuilt app comes from a script and must not be able to talk its way to a result:
   - The comparer lets a file differ when its name ends like a signing file's (`…embedded.mobileprovision`, `…_CodeSignature/CodeResources`) or sits in a folder named `SC_Info`. ABS accepts that only where such files belong: at the top of the app or of a bundle inside it, and in `SC_Info` only files the rebuild does not have. Anything else the comparer skipped makes the result `inconclusive`, with the file named.
   - The comparer does not compare code that both apps mark as encrypted. No build marks its code so; ABS checks the rebuilt app itself and reports such a file as `not_reproducible`.
