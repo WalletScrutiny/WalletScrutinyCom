@@ -83,7 +83,7 @@ describe('the Dependencies tab', () => {
     assert.match(root.textContent, /No dependency has been rebuilt yet/);
   });
 
-  test('a small table counts the versions per status, all time, with a total; a status no version has is left out', async () => {
+  test('a small table counts the versions per status, all time, most versions first, with a total; a status no version has is left out', async () => {
     const { renderDependencies } = await import('../../src/reproduced-wallets.mjs');
     page();
     const root = document.getElementById('reproducedDependencies');
@@ -96,10 +96,10 @@ describe('the Dependencies tab', () => {
     const cells = [...root.querySelectorAll('table.reproduced__verdicts tr')].map(tr => [...tr.querySelectorAll('th, td')].map(c => c.textContent));
     assert.deepEqual(cells, [
       ['Status', 'Versions'],
-      ['Reproduced', '2'],
-      ['Almost reproduced', '1'],
       ['Not reproduced yet (build steps unknown)', '1,200'],
       ['Build did not finish', '30'],
+      ['Reproduced', '2'],
+      ['Almost reproduced', '1'],
       ['Total', '1,233'],
     ]);
   });
