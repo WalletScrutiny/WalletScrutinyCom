@@ -40,7 +40,7 @@ It supports on-chain Bitcoin and Lightning transactions.
 
 ## Update 2026-12-15
 
-**Verdict changes from `custodial` to `sourceavailable`.** Version 0.7.17 performs a unilateral exit inside the app and advertises it plainly. Our [rule for operator-dependent balances](/methodology/#custodial) asks for a clearly advertised, plausible exit, and this one is both. We did not test it, as we do not test wallets.
+**Verdict changes from `custodial` to source-available.** Version 0.7.17 performs a unilateral exit inside the app and advertises it plainly. Our [rule for operator-dependent balances](/methodology/#custodial) asks for a clearly advertised, plausible exit, and this one is both. We did not test it, as we do not test wallets.
 
 **The exit covers only the Bitcoin balance of the main account.** Blitz Wallet also holds money in places the exit does not reach, and the app does not mark any of them as custodial:
 
@@ -49,7 +49,7 @@ It supports on-chain Bitcoin and Lightning transactions.
 - gifts and pools, held as sats in separate seed-derived wallets,
 - extra accounts: the exit uses only the main account's seed ([`home.js:52`](https://github.com/BlitzWallet/BlitzWallet/blob/d62250cd63dedf6cec598411d099bd6052f77efb/app/components/admin/homeComponents/settingsContent/leaves/unilateralExit/home.js#L52)).
 
-No exit is advertised for these balances, so under the same rule they are custodial. Only the main account's Bitcoin balance has an exit.
+No exit is advertised for these balances, so under the same rule they are custodial. Only the main account's Bitcoin balance has an exit. We base the verdict on the main account's Bitcoin balance, because that is the wallet's main function.
 
 Everything below is pinned to tag [`Android-v0.7.17`](https://github.com/BlitzWallet/BlitzWallet/tree/d62250cd63dedf6cec598411d099bd6052f77efb) (`d62250c`). The APK on Blitz Wallet's GitHub release reports version 0.7.17, and its bundle contains the exit screens.
 
