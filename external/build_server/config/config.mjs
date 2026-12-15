@@ -9,6 +9,7 @@ export const APPROVED_VERIFIERS_PUBKEY_HEX = [
   '1f9e547c2f31942623b8ad1d07713282e8640fd8cf474e9f79f18ace8af216ed', // danny
   '6274e238b289e1b2e98e4e6ce600dcc0cb2e2c03db9b850260ff8bdd6bbf2a45', // keraliss
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d', // BitForBit (Carol)
+  '03b5036dc3db82604307c1964d2b926417a91c3b11ef75ba6ca55019e9b7a62a', // Luis Miguel
 ];
 
 // Approved verifiers who left the team: ABS keeps reusing the scripts of the

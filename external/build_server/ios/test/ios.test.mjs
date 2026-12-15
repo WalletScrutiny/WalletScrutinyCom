@@ -42,8 +42,8 @@ function storeWith(appId, versions, record = {}) {
 }
 
 describe('iosVerificationsOnly', () => {
-  test('keeps the verifications of platform ios, under their hashes', () => {
-    const ios = verification('v1', 'a.b', 'ios');
+  test('keeps the verifications of platform iphone, under their hashes', () => {
+    const ios = verification('v1', 'a.b', 'iphone');
     const all = new Map([
       ['h1', [verification('v2', 'a.b', 'android'), ios]],
       ['h2', [verification('v3', 'c.d', 'linux')]]
@@ -116,7 +116,7 @@ describe('recordIosResult', () => {
       send: async text => { calls.sent.push(text); },
       mentionName: 'Carol'
     };
-    const args = [{ buildDirForThisVerification: buildDir }, { id: 'v1' }, '1.0', 'a.b', 'ios', null, null, ['script-1'], [HASH], 7];
+    const args = [{ buildDirForThisVerification: buildDir }, { id: 'v1' }, '1.0', 'a.b', 'iphone', null, null, ['script-1'], [HASH], 7];
     return { calls, options, args };
   }
 
@@ -198,12 +198,12 @@ describe('reportIosFailure', () => {
 });
 
 describe('queueIosApp', () => {
-  const ios = verification('v-ios', 'a.b', 'ios', 5);
+  const ios = verification('v-ios', 'a.b', 'iphone', 5);
   const scripts = [
-    script(verification('v-old', 'a.b', 'ios', 2), 'script-old'),
+    script(verification('v-old', 'a.b', 'iphone', 2), 'script-old'),
     script(ios, 'script-new', 'demo build'),
     script(verification('v-android', 'a.b', 'android', 9), 'script-android'),
-    script(verification('v-other', 'c.d', 'ios', 9), 'script-other')
+    script(verification('v-other', 'c.d', 'iphone', 9), 'script-other')
   ];
   const queueWith = async overrides => {
     const jobs = [];
@@ -223,7 +223,7 @@ describe('queueIosApp', () => {
     assert.deepEqual(job.fileEventIdsForSHFiles, ['script-new']);
     assert.deepEqual(
       { appId: job.appId, platform: job.platform, version: job.newWalletVersion, architecture: job.architecture, type: job.type, jobType: job.jobType, fileHash: job.fileHash, verificationHash: job.verificationHash, outputFileName: job.outputFileName },
-      { appId: 'a.b', platform: 'ios', version: '1.1.0', architecture: null, type: null, jobType: 'newRelease', fileHash: null, verificationHash: HASH, outputFileName: 'a.b_1.1.0_demo_build.sh' }
+      { appId: 'a.b', platform: 'iphone', version: '1.1.0', architecture: null, type: null, jobType: 'newRelease', fileHash: null, verificationHash: HASH, outputFileName: 'a.b_1.1.0_demo_build.sh' }
     );
     assert.equal(job.publishResult, publishResult);
 
@@ -244,7 +244,7 @@ describe('queueIosApp', () => {
     for (const [expected, overrides] of [
       ['no store copy', { storeDir: tempDir('empty') }],
       ['store copy without a hash', { storeDir: storeWith('a.b', ['1.0.0'], { executable_sha256: 'nope' }) }],
-      ['already verified', { storeDir, verifications: new Map([[HASH, [verification('v-done', 'a.b', 'ios')]]]) }],
+      ['already verified', { storeDir, verifications: new Map([[HASH, [verification('v-done', 'a.b', 'iphone')]]]) }],
       ['no script', { storeDir, scripts: scripts.filter(entry => entry.buildShFileEvent.id === 'script-android') }]
     ]) {
       const { outcome, jobs } = await queueWith(overrides);
@@ -263,7 +263,7 @@ describe('local scripts', () => {
     assert.equal(entry.local, true);
     assert.match(entry.verification.id, /^local-[0-9a-f]{64}$/);
     assert.equal(entry.buildShFileEvent.id, entry.verification.id);
-    assert.deepEqual(entry.verification.tags, [['i', 'a.b'], ['platform', 'ios']]);
+    assert.deepEqual(entry.verification.tags, [['i', 'a.b'], ['platform', 'iphone']]);
     assert.equal(Buffer.from(entry.buildShFileEvent.content, 'base64').toString(), '#!/bin/bash\necho a\n');
     assert.deepEqual(entry.buildShFileEvent.tags, [['name', 'a.b_build'], ['extension', 'sh']]);
 
@@ -281,7 +281,7 @@ describe('local scripts', () => {
 
   test('a script from Nostr goes first, and a local one is never published', async () => {
     const [local] = localIosScripts({ 'a.b': 'ios.mjs' });
-    const published = script(verification('v-nostr', 'a.b', 'ios', 5), 'script-nostr');
+    const published = script(verification('v-nostr', 'a.b', 'iphone', 5), 'script-nostr');
     const storeDir = storeWith('a.b', ['1.0.0']);
     for (const [scripts, expected] of [[[local, published], 'script-nostr'], [[local], local.buildShFileEvent.id]]) {
       const jobs = [];
@@ -300,9 +300,9 @@ describe('local scripts', () => {
 
 describe('runIosCycle', () => {
   const all = new Map([
-    ['h1', [verification('v1', 'a.b', 'ios'), verification('v2', 'a.b', 'android')]],
-    ['h2', [verification('v3', 'c.d', 'ios')]],
-    ['h3', [verification('v4', '../evil', 'ios')]]
+    ['h1', [verification('v1', 'a.b', 'iphone'), verification('v2', 'a.b', 'android')]],
+    ['h2', [verification('v3', 'c.d', 'iphone')]],
+    ['h3', [verification('v4', '../evil', 'iphone')]]
   ]);
   function setup(overrides = {}) {
     const calls = { filtered: null, watched: null, queued: [] };

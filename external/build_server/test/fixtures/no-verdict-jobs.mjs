@@ -108,7 +108,7 @@ try {
   letSixHoursPass();
   out.timedOutAgain = await runJob(slow);
   // An iOS job (it runs ABS's own driver) reports its failures itself.
-  out.ios = await runJob(job('3.0.0', 'ios', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
+  out.ios = await runJob(job('3.0.0', 'iphone', 'exit 1', { prepareLaunch: async ({ scriptWithPath }) => ({ script: scriptWithPath }) }));
   // Every script of a build ended in error, and no other alert said so (#1044).
   // The second and last script of 4.0.0 is stopped at the time limit.
   out.chainedLast = await runJob(job('4.0.0', 'chained-last', 'exec sleep 30', { timeoutMs: 2000 }));

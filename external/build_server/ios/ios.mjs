@@ -1,7 +1,7 @@
 // iOS verifications: the part of a cycle that handles App Store apps.
 //
 // An iOS app is handled like every other one: an approved verifier publishes a
-// verification with platform `ios` and a file ending in build.sh attached, and
+// verification with platform `iphone` and a file ending in build.sh attached, and
 // from then on ABS checks every new version with that script. What differs is
 // where things run. The store copy cannot be registered and downloaded from
 // Blossom (it is tied to an Apple account), so ABS downloads it itself, and
@@ -54,7 +54,7 @@ const IOS_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DRIVER = path.join(IOS_ROOT, 'verify.mjs');
 const LAUNCHER_NAME = 'ios_verify.sh';
 
-/** The verifications of platform `ios`, in the map shape getAllVerifications returns. */
+/** The verifications of platform `iphone`, in the map shape getAllVerifications returns. */
 export function iosVerificationsOnly(verifications, platform = IOS_PLATFORM) {
   const found = new Map();
   for (const [hash, events] of verifications) {
