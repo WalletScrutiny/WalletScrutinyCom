@@ -55,7 +55,7 @@ permalink: /automated-build-server/
 
   <p>To have your script picked up automatically, publish it as an attachment to a manual verification on Nostr and follow the rules in <a href="/build-scripts/"><strong>Build Scripts for Reproducible Verifications</strong></a>.</p>
 
-  <p>Users can also download the same script from Nostr and run it locally to verify a binary themselves.</p>
+  <p>Users can also download the same script from Nostr and run it locally to verify a binary themselves: open a verification on the wallet's page, download the attached <code>build.sh</code>, and run it on a Linux machine with <code>podman</code> or <code>docker</code>, using the arguments listed under <a href="/build-scripts/#how-it-is-called">How it is called</a>.</p>
 
   <p>If you are writing your first script, we recommend reaching out on the <a href="https://discord.gg/yCNdcSJw9k" target="_blank" rel="noopener noreferrer">WalletScrutiny Discord</a> so the community can help you through the process.</p>
 

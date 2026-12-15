@@ -58,7 +58,7 @@ permalink: /build-scripts/
     <li>Several builds of the same wallet (other architectures or file types) may run at once. Name containers, images and folders after the version, architecture and type so they do not collide.</li>
   </ul>
 
-  <h3>How it is called</h3>
+  <h3 id="how-it-is-called">How it is called</h3>
   <ul>
     <li><strong>Android:</strong> <code>--binary &lt;file or folder&gt;</code>, the APK a user registered, or a folder when the app comes as several split APKs.</li>
     <li><strong>Desktop and hardware:</strong> <code>--version &lt;version&gt; --arch &lt;architecture&gt; --type &lt;type&gt;</code>, plus <code>--binary</code> when a user registered the file. The architectures and types come from the <code>builds</code> list in the wallet's file on GitLab (see <a href="https://gitlab.com/walletscrutiny/walletScrutinyCom/-/blob/master/docs/script_verifications.md#wallet-files" target="_blank" rel="noopener noreferrer">Wallet files</a>).</li>
