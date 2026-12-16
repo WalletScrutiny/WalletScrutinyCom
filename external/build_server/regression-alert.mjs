@@ -32,7 +32,7 @@
 // a code block it cannot end (output-tail.mjs, #1043).
 //
 // Every other build ABS stopped trying because no script gave a result it
-// could publish is alerted as [nothing published], once per last attempt row
+// could publish is alerted as [no usable result], once per last attempt row
 // in `failed_build_alerts`: a script stopped at the time limit or killed, a
 // failure before the script ran, a result ABS could not publish, or a
 // no-verdict or outage build whose own alert was sent before (#1044). Keyed on the row id, so a build run again
@@ -360,7 +360,7 @@ const sameTargetAs = (a, b) => `
 const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict', 'upload_pending')`;
 
 /**
- * The attempt row of an earlier [nothing published] alert for the build of
+ * The attempt row of an earlier [no usable result] alert for the build of
  * verifications row `rowId`, when the build kept failing since: none of its
  * runs after that row published a result, and every script it ran since had
  * run by then. Null when it is to be alerted: a first failure, one after a
@@ -395,7 +395,7 @@ export function failingSinceAlert(db, rowId) {
 
 export function failedBuildAlertText(rows, mentionName) {
   const lines = [
-    `🚨 [nothing published] @${mentionName} ABS stopped trying ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: no script gave a result it could publish.`
+    `🚨 [no usable result] @${mentionName} ABS stopped trying ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: no script gave a result it could publish.`
   ];
   for (const r of rows) {
     const target = [r.platform, r.arch, r.type].filter(Boolean).join(', ');

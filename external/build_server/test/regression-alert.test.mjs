@@ -636,7 +636,7 @@ describe('build user stuck alerts', () => {
   });
 });
 
-describe('nothing published alerts', () => {
+describe('no usable result alerts', () => {
   const ASSET = 'a'.repeat(64);
   const input = {
     rowId: 41,
@@ -666,7 +666,7 @@ describe('nothing published alerts', () => {
     const sent = [];
     await alertFailedBuild(db, input, { enabled: true, deliver: deliverTo(sent) });
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /^🚨 \[nothing published\] @Carol ABS stopped trying a build: no script gave a result it could publish\./);
+    assert.match(sent[0], /^🚨 \[no usable result\] @Carol ABS stopped trying a build: no script gave a result it could publish\./);
     assert.ok(sent[0].includes([
       '- com.example.wallet 3.1.0 (android)',
       '  Why: the last script was stopped at the time limit',
