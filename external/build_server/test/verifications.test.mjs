@@ -1079,8 +1079,8 @@ test('failureReason: fixed text for how a job without a result ended (#1044)', a
   assert.equal(failureReason({ failed: true, exitCode: 2, durationSeconds: 61.4 }), 'exited with code 2 after 61 s and wrote no verdict');
   assert.equal(failureReason({ failed: false, exitCode: 0, durationSeconds: 5 }), 'ended after 5 s without a verdict ABS knows');
   // A spawn error has a string code; a made-up signal is not repeated.
-  assert.equal(failureReason({ failed: true, exitCode: 'ENOENT' }), 'failed before its script ran (download, unpack or start)');
-  assert.equal(failureReason({ failed: true, signal: 'SIG\n@Carol' }), 'failed before its script ran (download, unpack or start)');
+  assert.equal(failureReason({ failed: true, exitCode: 'ENOENT' }), 'failed before it ran (download, unpack or start)');
+  assert.equal(failureReason({ failed: true, signal: 'SIG\n@Carol' }), 'failed before it ran (download, unpack or start)');
 });
 
 test('unpublishedReason: names the verdict and why it was not published (#1044)', async () => {

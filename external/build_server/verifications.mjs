@@ -979,7 +979,7 @@ export async function addJobToQueue({
 
 /**
  * How a job that left no publishable result ended, as fixed text for the
- * [all scripts failed] alert: `result` as the job returned it. Never build
+ * [nothing published] alert: `result` as the job returned it. Never build
  * output: an error message can carry what the script printed.
  */
 export function failureReason(result) {
@@ -999,14 +999,14 @@ export function failureReason(result) {
       : `ended${ran} without a verdict ABS knows`;
   }
   if (result.failed) {
-    return 'failed before its script ran (download, unpack or start)';
+    return 'failed before it ran (download, unpack or start)';
   }
   return 'ended without a verdict ABS knows';
 }
 
 /**
  * Why a run that wrote `verdict` was not published, as fixed text for the
- * [all scripts failed] alert (#1044). `problem` is 'no hash' or the error
+ * [nothing published] alert (#1044). `problem` is 'no hash' or the error
  * reading the cast. Only a verdict ABS knows is named: the script writes it.
  */
 export function unpublishedReason(verdict, problem, castFileName) {
@@ -1782,7 +1782,7 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
  * that cannot be published any more (its build folder or recording is gone,
  * its row was removed or changed) leaves the list; one whose row is still
  * 'upload_pending' but can no longer be used becomes 'error' and is alerted
- * as [all scripts failed]. Then alerts the uploads that keep failing. Called
+ * as [nothing published]. Then alerts the uploads that keep failing. Called
  * once per round, with the Nostr pool connected. Never throws.
  */
 export async function retryPendingUploads(db = initDb(), {
