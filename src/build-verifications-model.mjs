@@ -274,7 +274,7 @@ export function ledeFor(version, walletTitle) {
     case 'split':
       return t.notReproducible > 0
         ? `Verifiers disagree about ${subject}.`
-        : `Some verifiers reproduced ${subject}; others could not build it.`;
+        : `Some attempts to reproduce ${subject} succeeded; in others, the build failed.`;
     default:
       return version.verifications.length
         ? `Verifiers could not check ${subject}.`

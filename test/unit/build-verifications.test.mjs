@@ -165,7 +165,7 @@ describe('words', () => {
     assert.equal(ledeFor(version([verification({ status: 'ftbfs' })]), 'ZEUS'), 'Nobody managed to build ZEUS 1.0.0 from its source code, so it could not be checked.');
     assert.equal(
       ledeFor(version([verification(), verification({ pubkey: BOB, id: 'b', status: 'ftbfs' })]), 'ZEUS'),
-      'Some verifiers reproduced ZEUS 1.0.0; others could not build it.',
+      'Some attempts to reproduce ZEUS 1.0.0 succeeded; in others, the build failed.',
     );
     assert.equal(
       ledeFor(version([verification(), verification({ pubkey: BOB, id: 'b', status: 'not_reproducible' })]), 'ZEUS'),
