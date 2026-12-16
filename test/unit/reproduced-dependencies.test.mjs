@@ -9,7 +9,7 @@ const feed = (rows) => ({ schema: 1, claimant: 'ws', rows });
 const row = (name, version, result, date = '2026-11-20', extra = {}) => ({ ecosystem: 'npm', name, version, result, date, ...extra });
 
 describe('dependencyRows', () => {
-  test('reproduced versions newest first, more wallets first on a day; nothing else is listed or counted', () => {
+  test('versions newest first, more wallets first on a day; a row with no verdict is not listed or counted', () => {
     const r = dependencyRows(feed([
       row('a', '1.0.0', 'reproduced', '2026-11-18', { wallets: 9 }),
       row('b', '1.0.0', 'reproduced', '2026-11-20', { wallets: 2 }),
@@ -21,15 +21,26 @@ describe('dependencyRows', () => {
     assert.deepEqual(r.summary, { reproduced: 3, packages: 3, recent: 3, verdicts: { reproduced: 3, almost: 0, 'not-reproducible': 0, 'unknown-command': 0, 'unknown-no-output': 0, 'unknown-unsupported': 0 } });
   });
 
-  test('a version whose rebuild differs is counted under its verdict, never listed', () => {
+  test('every version tried is listed and counted under its verdict; the lead counts only the reproduced', () => {
     const r = dependencyRows(feed([
       row('a', '1.0.0', 'reproduced'),
       row('b', '1.0.0', 'failed', '2026-11-20', { verdict: 'not-reproducible' }),
       row('c', '1.0.0', 'failed', '2026-11-20', { verdict: 'almost' }),
       row('d', '1.0.0', 'failed', '2026-11-20', { verdict: 'unknown-command' }),
+      row('e', '1.0.0', 'failed', '2026-11-20', { verdict: 'unknown-no-output' }),
+      row('f', '1.0.0', 'unsupported', '2026-11-20', { verdict: 'unknown-unsupported' }),
+      row('g', '1.0.0', 'failed', '2026-11-20', { verdict: 'constructor' }),
     ]), NOW);
-    assert.deepEqual(r.rows.map(x => x.name), ['a']);
-    assert.deepEqual(r.summary.verdicts, { reproduced: 1, almost: 1, 'not-reproducible': 1, 'unknown-command': 1, 'unknown-no-output': 0, 'unknown-unsupported': 0 });
+    assert.deepEqual(r.rows.map(x => `${x.name} ${x.verdict}`), ['a reproduced', 'b not-reproducible', 'c almost', 'd unknown-command', 'e unknown-no-output', 'f unknown-unsupported']);
+    assert.deepEqual(r.summary.verdicts, { reproduced: 1, almost: 1, 'not-reproducible': 1, 'unknown-command': 1, 'unknown-no-output': 1, 'unknown-unsupported': 1 });
+    assert.deepEqual([r.summary.reproduced, r.summary.packages, r.summary.recent], [1, 1, 1]);
+  });
+
+  test('a feed with rows for what got nowhere is counted from them, not again from notCompared', () => {
+    const r = dependencyRows({ ...feed([row('e', '1.0.0', 'failed', '2026-11-20', { verdict: 'unknown-no-output' })]),
+      notCompared: { 'unknown-no-output': 1, 'unknown-unsupported': 4 } }, NOW);
+    assert.equal(r.summary.verdicts['unknown-no-output'], 1);
+    assert.equal(r.summary.verdicts['unknown-unsupported'], 4, 'an older feed only has the count');
   });
 
   test('versions of one package count once as a package; old rows are not "recent"', () => {
@@ -76,6 +87,7 @@ describe('the Dependencies tab', () => {
     assert.equal(root.querySelector('img'), null, 'a package name is text, never markup');
     assert.match(root.textContent, /2 versions of 2 packages rebuilt from source/);
     assert.doesNotMatch(root.textContent, /did not rebuild|failed|bad/, 'a version our build did not reproduce is not listed');
+    assert.deepEqual([...root.querySelectorAll('.reproduced__verdict')].map(b => b.textContent), ['Reproduced', 'Reproduced'], 'each row shows its verdict');
     assert.match(root.textContent, /used by 8 wallets/);
     assert.match(root.textContent, /used by 1 wallet\b/);
     assert.equal(root.querySelectorAll('h2').length, 2);

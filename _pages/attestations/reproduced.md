@@ -22,9 +22,9 @@ permalink: /reproduced/
 
 <div id="reproduced-panel-dependencies" role="tabpanel" aria-labelledby="reproduced-tab-dependencies" hidden>
   <p class="reproduced__intro">
-    Packages that wallets ship, rebuilt from source by WalletScrutiny's own rebuilder in a sandbox,
-    most shared first, and found byte for byte identical to the file the registry serves.
-    The date is when we rebuilt it. Versions Google's OSS Rebuild already attests are not repeated.
+    Packages that wallets ship, which WalletScrutiny's own rebuilder tried to rebuild from source in a sandbox,
+    newest first, each with the verdict we got: "Reproduced" means byte for byte identical to the file the registry serves.
+    The date is when we tried. Versions Google's OSS Rebuild already attests are not repeated.
   </p>
   <div id="reproducedDependencies" class="reproduced">
     <p class="reproduced__status">Loading…</p>
@@ -58,6 +58,15 @@ permalink: /reproduced/
   /* clear gaps between name, version and tag, wider than the plain spaces in the text */
   .reproduced__version, .reproduced__platform { margin-left: .5em; }
   .reproduced__more { margin-top: 1em; }
+  /* a row's verdict, the colors of the dependency panel's rebuild badges (.dp-rb in _dependencies-panel.scss) */
+  .reproduced__verdict { display: inline-block; padding: 0 .6em; border: 1px solid var(--neutral-4); border-radius: 999px; font-size: .85em; line-height: 1.5; color: var(--neutral-3); cursor: help; }
+  .reproduced__verdict--reproduced { border-color: #1e8449; color: #1e8449; background: rgba(30, 132, 73, .08); }
+  .reproduced__verdict--almost { border-color: #1e8449; color: #1e8449; border-style: dashed; }
+  .reproduced__verdict--not-reproducible { border-color: #c0392b; color: #c0392b; background: rgba(192, 57, 43, .08); }
+  .reproduced__verdict--unknown-command { border-color: #7f8c8d; color: #616a6b; border-style: dashed; }
+  body.dark .reproduced__verdict--reproduced, body.dark .reproduced__verdict--almost { color: #58d68d; border-color: #58d68d; }
+  body.dark .reproduced__verdict--not-reproducible { color: #f1948a; border-color: #f1948a; }
+  body.dark .reproduced__verdict--unknown-command { color: #b2babb; border-color: #b2babb; }
   @media (max-width: 600px) {
     .reproduced__row { grid-template-columns: 1fr; }
   }

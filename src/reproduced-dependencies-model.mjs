@@ -1,11 +1,10 @@
 // The "Dependencies" tab of /reproduced/, worked out from rebuilds.json, the file our
 // dependency rebuilder (external/dep_rebuilder/site-export.mjs) publishes on the web host.
-// One row per package version we rebuilt and got the file the registry serves; the versions
-// whose rebuild differs (the feed's verdict) are only counted.
+// One row per package version we tried, with the verdict we got.
 
 /** The verdicts rebuilds.json carries (FEED_VERDICTS of external/dep_rebuilder/site-export.mjs). */
 export const FEED_VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command'];
-/** The verdicts rebuilds.json only counts, in notCompared (NOT_COMPARED_VERDICTS of site-export.mjs): tried, nothing to compare. */
+/** The verdicts of a version that was tried with nothing to compare (NOT_COMPARED_VERDICTS of site-export.mjs). */
 export const NOT_COMPARED_VERDICTS = ['unknown-no-output', 'unknown-unsupported'];
 
 const DAY = 24 * 3600;
@@ -24,8 +23,10 @@ function dayToTimestamp(day) {
 }
 
 /**
- * [feed]: the parsed rebuilds.json. Reproduced versions newest first (more wallets first on the
- * same day), plus counts for the line above them and the versions per verdict, all time. Returns null when the file is not the expected shape.
+ * [feed]: the parsed rebuilds.json. Every version tried, with its verdict, newest first (more wallets
+ * first on the same day), plus counts for the line above them and the versions per verdict, all time.
+ * A feed that predates the rows of NOT_COMPARED_VERDICTS has only their counts, in notCompared.
+ * Returns null when the file is not the expected shape.
  */
 export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
   if (feed?.schema !== 1 || !Array.isArray(feed.rows)) {
@@ -33,25 +34,18 @@ export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
   }
   const rows = [];
   const verdicts = Object.fromEntries([...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [v, 0]));
-  for (const v of NOT_COMPARED_VERDICTS) {
-    const n = feed.notCompared?.[v];
-    if (Number.isInteger(n) && n > 0) {
-      verdicts[v] = n;
-    }
-  }
   for (const row of feed.rows) {
     if (typeof row?.name !== 'string' || typeof row.version !== 'string') {
       continue;
     }
     const verdict = row.result === 'reproduced' ? 'reproduced' : row.verdict;
-    if (FEED_VERDICTS.includes(verdict)) {
+    if (Object.hasOwn(verdicts, verdict)) {
       verdicts[verdict]++;
-    }
-    if (row.result === 'reproduced') {
       rows.push({
         ecosystem: row.ecosystem || 'npm',
         name: row.name,
         version: row.version,
+        verdict,
         date: dayToTimestamp(row.date),
         wallets: Number.isInteger(row.wallets) ? row.wallets : null,
         walletIds: Array.isArray(row.walletIds) ? row.walletIds.filter(id => typeof id === 'string') : null,
@@ -60,13 +54,20 @@ export function dependencyRows(feed, now = Math.floor(Date.now() / 1000)) {
       });
     }
   }
+  for (const v of NOT_COMPARED_VERDICTS) {
+    const n = feed.notCompared?.[v];
+    if (!verdicts[v] && Number.isInteger(n) && n > 0) {
+      verdicts[v] = n;
+    }
+  }
+  const reproduced = rows.filter(row => row.verdict === 'reproduced');
   rows.sort((a, b) => b.date - a.date || (b.wallets ?? 0) - (a.wallets ?? 0) || a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
   return {
     rows,
     summary: {
-      reproduced: rows.length,
-      packages: new Set(rows.map(row => `${row.ecosystem}\n${row.name}`)).size,
-      recent: rows.filter(row => row.date >= now - 30 * DAY).length,
+      reproduced: reproduced.length,
+      packages: new Set(reproduced.map(row => `${row.ecosystem}\n${row.name}`)).size,
+      recent: reproduced.filter(row => row.date >= now - 30 * DAY).length,
       verdicts,
     },
   };

@@ -198,7 +198,7 @@ test('a gzip bomb in a rebuilt tarball is refused, not unpacked into memory', ()
   assert.throws(() => tgzFiles(bomb), /larger than|ERR_BUFFER_TOO_LARGE|Cannot create a Buffer/);
 });
 
-test('the website feed has the compared versions with their verdict and a one-line note, no logs or paths, and nothing that got nowhere', () => {
+test('the website feed has every version we tried with its verdict, a one-line note only when compared, no logs or paths', () => {
   const db = openDb(':memory:');
   saveRebuild(db, { ecosystem: 'npm', name: 'a', version: '1.0.0', result: 'reproduced', note: 'Byte-identical tarball', repoUrl: 'https://github.com/x/a', commit: 'c'.repeat(40), toolchain: 'node:20 npm 10', log: '/var/lib/x/a.log', sandbox: 's' });
   saveRebuild(db, { ecosystem: 'npm', name: 'b', version: '2.0.0', result: 'failed', note: 'npm install failed', phase: 'install' });
@@ -206,21 +206,23 @@ test('the website feed has the compared versions with their verdict and a one-li
   saveRebuild(db, { ecosystem: 'npm', name: 'd', version: '4.0.0', result: 'unsupported', note: 'Member of a workspace, whose root build is not run here' });
   saveCandidates(db, [{ ecosystem: 'npm', name: 'a', version: '1.0.0', wallets: 2, wallets_any: 9, walletIds: ['com.x', 'org.y'] }]);
   const rows = feedRows(db);
-  assert.deepEqual(rows.map(r => `${r.name}@${r.version} ${r.result} ${r.verdict}`), ['a@1.0.0 reproduced reproduced'], 'a build that got nowhere says nothing about the package');
+  assert.deepEqual(rows.map(r => `${r.name}@${r.version} ${r.result} ${r.verdict}`),
+    ['a@1.0.0 reproduced reproduced', 'b@2.0.0 failed unknown-no-output', 'd@4.0.0 unsupported unknown-unsupported'], 'a skipped version was not tried');
+  assert.deepEqual(rows.map(r => r.note ?? null), ['Byte-identical tarball', null, null], 'what got nowhere carries no note: it can be an error message');
   assert.equal(rows[0].wallets, 2, 'how many wallets ship it');
   assert.deepEqual(rows[0].walletIds, ['com.x', 'org.y'], 'and which');
   saveCandidates(db, [{ ecosystem: 'npm', name: 'a', version: '1.0.0', wallets: 2, wallets_any: 9 }]);
   assert.ok(!('walletIds' in feedRows(db)[0]), 'no list from a sync that did not give one');
   saveRebuild(db, { ecosystem: 'npm', name: 'e', version: '5.0.0', result: 'reproduced', note: 'Byte-identical tarball' });
-  assert.ok(!('wallets' in feedRows(db)[1]), 'no count for a version that is not a candidate');
+  assert.ok(!('wallets' in feedRows(db).find(r => r.name === 'e')), 'no count for a version that is not a candidate');
   assert.match(rows[0].date, /^\d{4}-\d\d-\d\d$/);
   assert.ok(!JSON.stringify(rows).includes('/var/lib'), 'no local paths leave the machine');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-site-'));
-  assert.equal(writeFeed(db, dir), 2);
+  assert.equal(writeFeed(db, dir), 4);
   const feed = JSON.parse(fs.readFileSync(path.join(dir, 'rebuilds.json'), 'utf8'));
-  assert.deepEqual([feed.schema, feed.claimant, feed.rows.length], [1, 'ws', 2]);
-  assert.deepEqual(feed.rows.map(r => r.result), ['reproduced', 'reproduced']);
-  assert.deepEqual(feed.notCompared, { 'unknown-no-output': 1, 'unknown-unsupported': 1 }, 'what got nowhere is only counted');
+  assert.deepEqual([feed.schema, feed.claimant, feed.rows.length], [1, 'ws', 4]);
+  assert.deepEqual(feed.rows.map(r => r.result), ['reproduced', 'failed', 'unsupported', 'reproduced']);
+  assert.deepEqual(feed.notCompared, { 'unknown-no-output': 1, 'unknown-unsupported': 1 }, 'still counted for a page that predates those rows');
 });
 
 test('a build that was compared and differs is in the feed under its verdict, result still failed', () => {
@@ -231,7 +233,7 @@ test('a build that was compared and differs is in the feed under its verdict, re
   saveRebuild(db, { ecosystem: 'npm', name: 'docs', version: '1.0.0', result: 'failed', note: 'Rebuilt tarball differs: 1 of 4 files differ (README.md); all explained: docs', phase: 'compare' });
   saveRebuild(db, { ecosystem: 'npm', name: 'nowhere', version: '1.0.0', result: 'failed', note: 'No tag for 1.0.0', phase: 'source' });
   assert.deepEqual(feedRows(db).map(r => `${r.name} ${r.result} ${r.verdict}`),
-    ['docs failed almost', 'guess failed unknown-command', 'recipe failed not-reproducible']);
+    ['docs failed almost', 'guess failed unknown-command', 'nowhere failed unknown-no-output', 'recipe failed not-reproducible']);
 });
 
 test('publishing copies the feed with brotli through rsync, and does nothing without a target', () => {
