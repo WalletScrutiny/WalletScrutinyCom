@@ -282,6 +282,18 @@ test('unsupported versions are not built again, and are built with --retry', () 
   assert.deepEqual(pending(db, { retry: true }).map(r => r.name), ['member']);
 });
 
+test('--match limits the versions to names that contain the text', () => {
+  const db = openDb(':memory:');
+  saveCandidates(db, ['@stablelib/binary', '@stablelib/int', 'stablelib-ish', 'bs58'].map((name, i) => ({ ecosystem: 'npm', name, version: '1', wallets: 9 - i, wallets_any: 9 - i })));
+  saveRebuild(db, { ecosystem: 'npm', name: '@stablelib/int', version: '1', result: 'unsupported', note: 'Member of a workspace', phase: 'build' });
+  saveRebuild(db, { ecosystem: 'npm', name: '@stablelib/binary', version: '1', result: 'reproduced', note: 'Byte-identical tarball' });
+  assert.deepEqual(pending(db, { match: '@stablelib/' }).map(r => r.name), []);
+  assert.deepEqual(pending(db, { retry: true, match: '@stablelib/' }).map(r => r.name), ['@stablelib/int'], 'what was reproduced stays');
+  assert.deepEqual(pending(db, { retry: true, match: 'stablelib' }).map(r => r.name), ['@stablelib/int', 'stablelib-ish']);
+  assert.deepEqual(pending(db, { retry: true, match: '%' }).map(r => r.name), [], 'plain text, not a LIKE pattern');
+  assert.deepEqual(pending(db, { retry: true }).map(r => r.name), ['@stablelib/int', 'stablelib-ish', 'bs58'], 'no --match: everything');
+});
+
 // manifest-check.js as the sandbox runs it: the text between the quotes of `node -e`
 const CHECK = /node -e '([^']*)'/.exec(SCRIPT)[1];
 function check(mode, files, pkg = '.', more = []) {

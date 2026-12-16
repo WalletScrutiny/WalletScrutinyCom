@@ -124,18 +124,18 @@ const ORPHANED = `r.result != 'reproduced' AND r.recipe IS NOT NULL AND r.recipe
 /**
  * Versions still to build: most wallets first, then name and version. Google's and earlier results are
  * skipped unless retry. `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
- * that is the failure of any other recipe then counts as not tried.
+ * that is the failure of any other recipe then counts as not tried. `match`: only names that contain this text.
  */
-export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scope = 'app', minWallets = 1, recipeKeys = null } = {}) {
+export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scope = 'app', minWallets = 1, recipeKeys = null, match = '' } = {}) {
   const col = scope === 'any' ? 'wallets_any' : 'wallets';
   const tried = recipeKeys ? `NOT (${SECOND_TRY}) AND NOT (${ORPHANED})` : `NOT (${SECOND_TRY})`;
   return db.prepare(`
     SELECT c.ecosystem, c.name, c.version, c.${col} AS wallets FROM candidates c
-    WHERE c.ecosystem = @ecosystem AND c.${col} >= @minWallets
+    WHERE c.ecosystem = @ecosystem AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
       AND NOT EXISTS (SELECT 1 FROM google g WHERE g.ecosystem = c.ecosystem AND g.name = c.name AND g.version = c.version)
       AND NOT EXISTS (SELECT 1 FROM rebuilds r WHERE r.ecosystem = c.ecosystem AND r.name = c.name AND r.version = c.version
         AND ${retry ? `r.result = 'reproduced'` : tried})
-    ORDER BY c.${col} DESC, c.name, c.version LIMIT @limit`).all({ ecosystem, minWallets, limit, ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
+    ORDER BY c.${col} DESC, c.name, c.version LIMIT @limit`).all({ ecosystem, minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
 }
 
 // The same for a recipe's steps with a network, counted per recipe: what the generic build tried before does not use up the second try.
