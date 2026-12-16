@@ -1,7 +1,7 @@
 // /reproduced/, two tabs. Wallets: the wallet versions verifiers have reproduced, newest first,
 // by month, drawn from the same global load as the Asset Registry (window.allAssetInformation),
-// so it shows what the registry shows. Dependencies: the packages our dependency rebuilder
-// rebuilt and got the registry's file, from the rebuilds.json it publishes on the web host.
+// so it shows what the registry shows. Dependencies: the package versions our dependency rebuilder
+// tried, each with its verdict, from the rebuilds.json it publishes on the web host.
 
 import { verificationKind } from './nostr-constants.mjs';
 import { reproducedRows, groupByMonth } from './reproduced-wallets-model.mjs';
@@ -27,15 +27,15 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** One line of either list: date, name (a link when there is a page), version, a small tag, a note at the right. */
-function rowNode({ date, title, url, external = false, version, tag, note }) {
+/** One line of either list: date, name (a link when there is a page), version, a small tag, a badge after it, a note at the right. */
+function rowNode({ date, title, url, external = false, version, tag, badge = null, note }) {
   const name = url
     ? el('a', external ? { href: url, target: '_blank', rel: 'noopener noreferrer' } : { href: url }, title)
     : el('span', {}, title);
   return el('li', { className: 'reproduced__row' },
     el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString() }, dayLabel(date)),
     el('span', { className: 'reproduced__wallet' }, name, ' ', el('span', { className: 'reproduced__version' }, version),
-      tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null),
+      tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, badge ? ' ' : null, badge),
     el('span', { className: 'reproduced__who' }, note));
 }
 
@@ -162,6 +162,16 @@ const VERDICT_WORDS = {
   'unknown-unsupported': ['Cannot rebuild yet', "We can't build it this way yet: it is built from a workspace root, or the registry no longer has that version."],
 };
 
+// The verdict on a row: a short name, colored like the dependency panel's, with what it means on hover
+const VERDICT_SHORT = {
+  reproduced: 'Reproduced', almost: 'Almost', 'not-reproducible': 'Not reproducible',
+  'unknown-command': 'Build steps unknown', 'unknown-no-output': 'Build did not finish', 'unknown-unsupported': 'Cannot rebuild yet',
+};
+
+function verdictBadge(verdict) {
+  return el('span', { className: `reproduced__verdict reproduced__verdict--${verdict}`, title: VERDICT_WORDS[verdict][1] }, VERDICT_SHORT[verdict]);
+}
+
 /** How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out. */
 function verdictTable(verdicts, tip) {
   const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0])
@@ -196,6 +206,7 @@ export function renderDependencies(root, result, tip = null) {
     extra: verdictTable(summary.verdicts, tip),
     toRow: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
+      badge: verdictBadge(row.verdict),
       note: usedByNote(row, tip),
     }),
   });

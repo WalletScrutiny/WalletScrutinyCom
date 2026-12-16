@@ -22,9 +22,9 @@ permalink: /reproduced/
 
 <div id="reproduced-panel-dependencies" role="tabpanel" aria-labelledby="reproduced-tab-dependencies" hidden>
   <p class="reproduced__intro">
-    Packages that wallets ship, rebuilt from source by WalletScrutiny's own rebuilder in a sandbox,
-    most shared first, and found byte for byte identical to the file the registry serves.
-    The date is when we rebuilt it. Versions Google's OSS Rebuild already attests are not repeated.
+    Packages that wallets ship, which WalletScrutiny's own rebuilder tried to rebuild from source in a sandbox,
+    newest first, each with the verdict we got: "Reproduced" means byte for byte identical to the file the registry serves.
+    The date is when we tried. Versions Google's OSS Rebuild already attests are not repeated.
   </p>
   <div id="reproducedDependencies" class="reproduced">
     <p class="reproduced__status">Loading…</p>
@@ -56,8 +56,16 @@ permalink: /reproduced/
   .reproduced__avatar:last-of-type { margin-right: .3em; }
   .reproduced__version { font-variant-numeric: tabular-nums; opacity: .8; }
   /* clear gaps between name, version and tag, wider than the plain spaces in the text */
-  .reproduced__version, .reproduced__platform { margin-left: .5em; }
-  .reproduced__more { margin-top: 1em; }
+  .reproduced__version, .reproduced__platform, .reproduced__verdict { margin-left: .5em; }
+  .reproduced__more { display: block; margin: 1em auto 0; }
+  /* a row's verdict on a filled background, white text, like the wallet verdict badges (all >= 4.5:1 against white) */
+  .reproduced__verdict { display: inline-block; padding: 0 .6em; border-radius: 999px; font-size: .75em; font-weight: 600; line-height: 1.5; color: #fff; background: var(--badge-wip, #5c6670); cursor: help; }
+  .reproduced__verdict--reproduced { background: #1e8449; }
+  .reproduced__verdict--almost { background: var(--badge-source-available, #0f766e); }
+  .reproduced__verdict--not-reproducible { background: #c0392b; }
+  .reproduced__verdict--unknown-command { background: #b45309; }
+  .reproduced__verdict--unknown-no-output { background: var(--badge-wip, #5c6670); }
+  .reproduced__verdict--unknown-unsupported { background: var(--badge-indifferent, #3d506d); }
   @media (max-width: 600px) {
     .reproduced__row { grid-template-columns: 1fr; }
   }

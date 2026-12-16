@@ -1,9 +1,10 @@
 // The rebuilder's results as one static file for the website: rebuilds.json,
 // copied to the web server (publish.mjs of source_analysis does the copy, with
 // brotli) and read from there by the source analysis, which turns each row into
-// a `ws` claim of the dependency panel. Only the versions whose rebuild says
-// something about the package leave this machine, each with its verdict and a
-// one-line note: no logs, no paths, no build output.
+// a `ws` claim of the dependency panel. Every version we tried leaves this
+// machine with its verdict, so /reproduced/ can list them all; the panel takes
+// only the ones whose rebuild says something about the package. A compared
+// version comes with a one-line note; no logs, no paths, no build output.
 import fs from 'fs';
 import path from 'path';
 import { publishExport } from '../source_analysis/publish.mjs';
@@ -14,20 +15,22 @@ export const FEED_SCHEMA = 1;
 // The verdicts (db.mjs) the feed carries. A build that finished and was compared says something:
 // reproduced, almost (only docs or dev-only fields differ), not-reproducible (the publisher's build,
 // as a recipe, differs) and unknown-command (our generic build differs: the command was a guess).
-// A failed step or no build for it yet ("we don't know how yet") stays in the database, as the
-// list of what to work on; the feed only counts those (NOT_COMPARED_VERDICTS).
+// A failed step or no build for it yet ("we don't know how yet") is in the feed too, under its
+// NOT_COMPARED_VERDICTS, with no note (it can be an error message), and counted in notCompared
+// for a page that predates those rows. A skipped version was not tried and stays out.
 export const FEED_VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command'];
 // Tried, but nothing to compare: a step failed (no-output), or not something we can build (unsupported).
 export const NOT_COMPARED_VERDICTS = ['unknown-no-output', 'unknown-unsupported'];
 
-/** Every version whose rebuild was compared, ordered by package, as the rows of rebuilds.json. */
+/** Every version we tried, ordered by package, with its verdict, as the rows of rebuilds.json. */
 export function feedRows(db) {
   // wallets: how many wallets ship the version in their app (the candidate list's count); walletIds: which
   // result stays reproduced | failed, so a reader that predates `verdict` still takes only the reproduced
-  return db.prepare(`SELECT * FROM (SELECT r.ecosystem, r.name, r.version, r.result, ${VERDICT_SQL} AS verdict, r.note, substr(r.finished_at, 1, 10) AS date,
+  return db.prepare(`SELECT * FROM (SELECT r.ecosystem, r.name, r.version, r.result, ${VERDICT_SQL} AS verdict,
+      CASE WHEN ${VERDICT_SQL} IN (${FEED_VERDICTS.map(v => `'${v}'`).join(', ')}) THEN r.note END AS note, substr(r.finished_at, 1, 10) AS date,
       r.repo_url AS repo, r.commit_sha AS "commit", r.toolchain, r.recipe, r.recipe_event AS "recipeEvent", c.wallets AS wallets, c.wallet_ids AS walletIds
     FROM rebuilds r LEFT JOIN candidates c ON c.ecosystem = r.ecosystem AND c.name = r.name AND c.version = r.version
-    ) WHERE verdict IN (${FEED_VERDICTS.map(v => `'${v}'`).join(', ')}) ORDER BY ecosystem, name, version`).all()
+    ) WHERE verdict IN (${FEED_VERDICTS.map(v => `'${v}'`).join(', ')}) OR result IN ('failed', 'unsupported') ORDER BY ecosystem, name, version`).all()
     .map(r => Object.fromEntries(Object.entries({ ...r, walletIds: r.walletIds && JSON.parse(r.walletIds) }).filter(([, v]) => v != null && v !== '')));
 }
 
