@@ -59,7 +59,7 @@ permalink: /reproduced/
   .reproduced__version, .reproduced__platform, .reproduced__verdict { margin-left: .5em; }
   .reproduced__more { display: block; margin: 1em auto 0; }
   /* a row's verdict on a filled background, white text, like the wallet verdict badges (all >= 4.5:1 against white) */
-  .reproduced__verdict { display: inline-block; padding: .1em .7em; border-radius: 999px; font-size: .85em; font-weight: 600; line-height: 1.5; color: #fff; background: var(--badge-wip, #5c6670); cursor: help; }
+  .reproduced__verdict { display: inline-block; padding: 0 .6em; border-radius: 999px; font-size: .75em; font-weight: 600; line-height: 1.5; color: #fff; background: var(--badge-wip, #5c6670); cursor: help; }
   .reproduced__verdict--reproduced { background: #1e8449; }
   .reproduced__verdict--almost { background: var(--badge-source-available, #0f766e); }
   .reproduced__verdict--not-reproducible { background: #c0392b; }
