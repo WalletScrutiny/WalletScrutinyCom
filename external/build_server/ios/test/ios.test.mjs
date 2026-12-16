@@ -245,12 +245,26 @@ describe('queueIosApp', () => {
       ['no store copy', { storeDir: tempDir('empty') }],
       ['store copy without a hash', { storeDir: storeWith('a.b', ['1.0.0'], { executable_sha256: 'nope' }) }],
       ['already verified', { storeDir, verifications: new Map([[HASH, [verification('v-done', 'a.b', 'iphone')]]]) }],
+      ['already verified', { storeDir, verifications: new Map([[HASH, [verification('v-done', 'a.b', 'iphone')]]]), forceRebuild: (appId, version) => appId === 'a.b' && version === '2.0.0' }],
       ['no script', { storeDir, scripts: scripts.filter(entry => entry.buildShFileEvent.id === 'script-android') }]
     ]) {
       const { outcome, jobs } = await queueWith(overrides);
       assert.equal(outcome, expected);
       assert.deepEqual(jobs, [], expected);
     }
+  });
+
+  test('builds a verified store copy again when its version is on forceRebuild', async () => {
+    const storeDir = storeWith('a.b', ['1.0.0']);
+    const asked = [];
+    const forceRebuild = (appId, version) => { asked.push([appId, version]); return appId === 'a.b' && version === '1.0.0'; };
+    const verifications = new Map([[HASH, [verification('v-done', 'a.b', 'iphone')]]]);
+    const { outcome, jobs: [job, ...more] } = await queueWith({ storeDir, verifications, forceRebuild });
+    assert.equal(outcome, 'store copy 1.0.0 handed to the queue');
+    assert.deepEqual(more, []);
+    assert.equal(job.buildShFileEvent.id, 'script-new');
+    assert.equal(job.verificationHash, HASH);
+    assert.deepEqual(asked, [['a.b', '1.0.0']]);
   });
 });
 
