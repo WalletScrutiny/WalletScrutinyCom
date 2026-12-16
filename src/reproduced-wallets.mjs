@@ -27,15 +27,15 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** One line of either list: date, name (a link when there is a page), version, a small tag, a note at the right. */
-function rowNode({ date, title, url, external = false, version, tag, note }) {
+/** One line of either list: date, name (a link when there is a page), version, a small tag, a badge after it, a note at the right. */
+function rowNode({ date, title, url, external = false, version, tag, badge = null, note }) {
   const name = url
     ? el('a', external ? { href: url, target: '_blank', rel: 'noopener noreferrer' } : { href: url }, title)
     : el('span', {}, title);
   return el('li', { className: 'reproduced__row' },
     el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString() }, dayLabel(date)),
     el('span', { className: 'reproduced__wallet' }, name, ' ', el('span', { className: 'reproduced__version' }, version),
-      tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null),
+      tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, badge ? ' ' : null, badge),
     el('span', { className: 'reproduced__who' }, note));
 }
 
@@ -206,7 +206,8 @@ export function renderDependencies(root, result, tip = null) {
     extra: verdictTable(summary.verdicts, tip),
     toRow: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
-      note: el('span', {}, verdictBadge(row.verdict), row.wallets ? ' · ' : null, usedByNote(row, tip)),
+      badge: verdictBadge(row.verdict),
+      note: usedByNote(row, tip),
     }),
   });
 }
