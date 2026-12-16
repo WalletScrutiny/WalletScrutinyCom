@@ -254,7 +254,9 @@ describe('our npm rebuild: comparing tarballs', () => {
   test('explained differences: line endings, package.json dev fields, docs; a real change is not', () => {
     const b = (s) => Buffer.from(s);
     assert.equal(explainDiff('index.js', b('a\r\nb\r\n'), b('a\nb\n')), 'line-endings');
-    assert.equal(explainDiff('package.json', b('{"name":"a","main":"i.js"}'), b('{"name":"a","main":"i.js","scripts":{"t":"x"},"devDependencies":{"y":"1"}}')), 'package-json-dev-fields');
+    assert.equal(explainDiff('package.json', b('{"name":"a","main":"i.js"}'), b('{"name":"a","main":"i.js","scripts":{"t":"x"},"devDependencies":{"y":"1"}}')), 'package-json-no-runtime');
+    assert.equal(explainDiff('package.json', b('{"name":"a","scripts":{"postinstall":"node a.js"}}'), b('{"name":"a","scripts":{"postinstall":"node b.js"}}')), 'package-json-dev-fields');
+    assert.equal(explainDiff('package.json', b('{"name":"a","scripts":{"t":"x"}}'), b('{"name":"a","scripts":{"t":"y","prepare":"tsc"}}')), 'package-json-dev-fields');
     assert.equal(explainDiff('package.json', b('{"name":"a","main":"i.js"}'), b('{"name":"a","main":"j.js"}')), null);
     assert.equal(explainDiff('README.md', b('short'), b('long readme')), 'docs');
     assert.equal(explainDiff('index.js', b('a'), b('b')), null);
@@ -271,6 +273,28 @@ describe('our npm rebuild: comparing tarballs', () => {
     assert.equal(mixed.lineEndingsOnly, false);
     assert.equal(reproducedNote(mixed), null);
     assert.equal(reproducedNote(compareTarballs(tgz(reg), tgz(reg))), 'Byte-identical tarball');
+  });
+
+  test('package.json differing only in fields that never run on install counts as reproduced, and the note names them', () => {
+    const pkg = (extra) => JSON.stringify({ ...JSON.parse(reg['package.json']), ...extra }, null, 2);
+    const head = compareTarballs(tgz({ ...reg, 'package.json': pkg({ gitHead: '03dadf2' }) }), tgz(reg));
+    assert.equal(head.runsTheSame, true);
+    assert.deepEqual(head.packageJsonFields, ['gitHead']);
+    assert.equal(reproducedNote(head), 'All other files identical; package.json differs only in gitHead (nothing that runs on install)');
+    const withCrlf = compareTarballs(tgz({ ...reg, 'package.json': pkg({ gitHead: 'x', scripts: { test: 'jest' } }), 'README.md': 'x\r\n' }),
+      tgz({ ...reg, 'package.json': pkg({ scripts: { test: 'mocha' } }), 'README.md': 'x\n' }));
+    assert.equal(reproducedNote(withCrlf), 'All other files identical apart from line endings in 1 file; package.json differs only in gitHead, scripts (nothing that runs on install)');
+    // an install script that differs runs in every wallet that installs it: not reproduced
+    const install = compareTarballs(tgz({ ...reg, 'package.json': pkg({ scripts: { postinstall: 'node a.js' } }) }), tgz({ ...reg, 'package.json': pkg({ scripts: { postinstall: 'node b.js' } }) }));
+    assert.equal(install.runsTheSame, false);
+    assert.equal(reproducedNote(install), null);
+    assert.match(diffNote(install), /all explained: package.json dev fields only$/);
+    // with a doc that differs too, still only explained
+    const doc = compareTarballs(tgz({ ...reg, 'package.json': pkg({ gitHead: 'x' }), 'README.md': 'a' }), tgz({ ...reg, 'README.md': 'b' }));
+    assert.equal(reproducedNote(doc), null);
+    assert.match(diffNote(doc), /all explained: docs, package.json dev fields only$/);
+    // a field that does run (main, dependencies) is a real difference
+    assert.equal(reproducedNote(compareTarballs(tgz({ ...reg, 'package.json': pkg({ dependencies: { x: '1' } }) }), tgz(reg))), null);
   });
 
   test('a missing .npmignore (packed by npm before 5) is explained; any other missing file is not', () => {

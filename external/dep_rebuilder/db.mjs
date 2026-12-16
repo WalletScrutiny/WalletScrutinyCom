@@ -190,7 +190,9 @@ export function saveRebuild(db, r) {
 // "not-reproducible" only when the publisher's build, written down as a recipe, finished and what it packed
 // differs. A difference of the generic build says more about the guessed command than about the package,
 // and a failed step leaves nothing to compare: both are "we don't know how yet". "almost": every difference
-// is explained, by docs or dev-only package.json fields (diffNote's "all explained"); line endings alone are reproduced.
+// is explained, by docs or dev-only package.json fields (diffNote's "all explained"); line endings and package.json
+// fields that never run on install are reproduced. Failures stored before that are not turned here: their note does
+// not say whether an install script differed, so `run --retry` builds them again.
 export const VERDICTS = ['reproduced', 'almost', 'not-reproducible', 'unknown-command', 'unknown-no-output', 'unknown-unsupported'];
 export const VERDICT_SQL = `CASE
   WHEN r.result = 'reproduced' THEN 'reproduced'
