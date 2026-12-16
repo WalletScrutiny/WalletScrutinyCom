@@ -206,24 +206,38 @@ const DOC = /(^|\/)(readme|changelog|history|changes|authors|contributors)(\.[a-
 // package.json fields that only matter to the package's own development or
 // publishing; publish tools (clean-publish, pinst) strip or rewrite them.
 const DEV_FIELDS = new Set(['scripts', 'devDependencies', 'publishConfig', 'files', 'directories', 'husky', 'lint-staged', 'prettier', 'eslintConfig', 'jest', 'c8', 'nyc', 'ava', 'size-limit', 'clean-publish', 'gitHead', '_id']);
+// the scripts npm runs on the machine that installs the package; any other script only runs in its own repo
+const INSTALL_SCRIPTS = ['preinstall', 'install', 'postinstall', 'preprepare', 'prepare', 'postprepare'];
 const lf = (b) => b.toString('latin1').replace(/\r\n/g, '\n');
+
+/** The top-level package.json fields that differ, sorted; null when one side is not a JSON object. */
+export function packageJsonFieldsDiffering(want, got) {
+  try {
+    const a = JSON.parse(want), b = JSON.parse(got);
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) || Array.isArray(b)) return null;
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return [...keys].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])).sort();
+  } catch { return null; }
+}
+
+const installScripts = (buf) => { try { const s = JSON.parse(buf).scripts || {}; return INSTALL_SCRIPTS.map(k => s[k] ?? null); } catch { return null; } };
 
 /**
  * Why one file differs, when the reason is harmless-looking: `line-endings`
- * (equal once CRLF reads as LF), `package-json-dev-fields` (package.json
- * differs only in fields that never run in a wallet), `docs` (a README or
- * changelog). Null = a real difference. Classified, not forgiven: the result
- * stays failed until Leo rules on which of these count.
+ * (equal once CRLF reads as LF), `package-json-no-runtime` (package.json
+ * differs only in dev fields, and its install scripts are the same: nothing
+ * that differs runs in a wallet), `package-json-dev-fields` (dev fields only,
+ * but an install script differs), `docs` (a README or changelog). Null = a
+ * real difference. Line endings and `package-json-no-runtime` count as
+ * reproduced (Luis, 2026-12-16); the others stay failed, classified.
  */
 export function explainDiff(file, want, got) {
   if (lf(want) === lf(got)) return 'line-endings';
   if (file === 'package.json') {
-    try {
-      const a = JSON.parse(want), b = JSON.parse(got);
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-      const real = [...keys].filter(k => !DEV_FIELDS.has(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-      if (!real.length) return 'package-json-dev-fields';
-    } catch { /* not JSON on one side: a real difference */ }
+    const fields = packageJsonFieldsDiffering(want, got);
+    if (fields && fields.every(k => DEV_FIELDS.has(k))) {
+      return JSON.stringify(installScripts(want)) === JSON.stringify(installScripts(got)) ? 'package-json-no-runtime' : 'package-json-dev-fields';
+    }
   }
   if (DOC.test(file)) return 'docs';
   return null;
@@ -238,6 +252,7 @@ export function compareTarballs(registryBuf, rebuiltBuf) {
   const changed = [...want.keys()].filter(f => got.has(f) && !got.get(f).equals(want.get(f))).sort();
   const explained = {};
   for (const f of changed) explained[f] = explainDiff(f, want.get(f), got.get(f));
+  const runsTheSame = (f) => explained[f] === 'line-endings' || explained[f] === 'package-json-no-runtime';
   return {
     match: !missing.length && !extra.length && !changed.length,
     identical: sha256(registryBuf) === sha256(rebuiltBuf),
@@ -246,6 +261,9 @@ export function compareTarballs(registryBuf, rebuiltBuf) {
     // extra is .npmignore, which npm before 5 packed and later versions drop
     // the same content, only its line endings differ (a Windows checkout packed it): counts as reproduced, see reproducedNote
     lineEndingsOnly: changed.length > 0 && !missing.length && !extra.length && changed.every(f => explained[f] === 'line-endings'),
+    // the same, or package.json differs only in fields that never run where it is installed: counts as reproduced too
+    runsTheSame: changed.length > 0 && !missing.length && !extra.length && changed.every(runsTheSame),
+    packageJsonFields: explained['package.json'] === 'package-json-no-runtime' ? packageJsonFieldsDiffering(want.get('package.json'), got.get('package.json')) : null,
     explainedOnly: (changed.length + missing.length + extra.length) > 0
       && [...missing, ...extra].every(f => f === '.npmignore') && changed.every(f => explained[f]),
   };
@@ -261,14 +279,18 @@ export function failureLine(log) {
   return (hit || lines.filter(l => l && !/^npm (notice|WARN)/.test(l)).pop() || '').replace(/^npm ERR! (typeerror )?/, '');
 }
 
-/** The note of a comparison that counts as reproduced, else null. Line endings only is said in the note, so the claim stays exact. */
+/** The note of a comparison that counts as reproduced, else null. Line endings and package.json fields are said in the note, so the claim stays exact. */
 export function reproducedNote(cmp) {
   if (cmp.match) return cmp.identical ? 'Byte-identical tarball' : `All ${cmp.files} files identical; tarball metadata differs`;
   if (cmp.lineEndingsOnly) return `All ${cmp.files} files identical apart from line endings in ${cmp.changed.length} ${cmp.changed.length === 1 ? 'file' : 'files'}`;
+  if (cmp.runsTheSame && cmp.packageJsonFields) {
+    const others = cmp.changed.length - 1;
+    return `All other files identical${others ? ` apart from line endings in ${others} ${others === 1 ? 'file' : 'files'}` : ''}; package.json differs only in ${cmp.packageJsonFields.join(', ')} (nothing that runs on install)`;
+  }
   return null;
 }
 
-const REASONS = { 'line-endings': 'line endings only', 'package-json-dev-fields': 'package.json dev fields only', docs: 'docs' };
+const REASONS = { 'line-endings': 'line endings only', 'package-json-dev-fields': 'package.json dev fields only', 'package-json-no-runtime': 'package.json dev fields only', docs: 'docs' };
 
 /** One line on why a comparison failed, naming at most three files per kind. */
 export function diffNote(cmp) {

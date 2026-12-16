@@ -30,7 +30,7 @@ commits, `--retry` also what failed with the recipe as it is). `try` is for
 writing a recipe, see [Recipes](#recipes).
 
 `run` options: `--scope app|any` (default `app`: only versions that end up in a wallet's app, not build
-tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--package name@version` (explicit, repeatable).
+tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--package name@version` (explicit, repeatable).
 
 Order: wallets shipping that exact version, descending, then name and version.
 Versions Google's OSS Rebuild already attests are never rebuilt (`sync` lists
@@ -338,9 +338,13 @@ skill `.agents/skills/dependency-recipe` is the procedure for an agent.
 `reproduced` when every file of the registry tarball is byte-identical to the
 rebuilt one (tar metadata and gzip ignored, as OSS Rebuild does), or when the
 files differ only in their line endings (the same content packed from a Windows
-checkout; the note says "identical apart from line endings"); otherwise
-`failed` with the reason (differing files, and whether they differ in line
-endings, docs or dev-only package.json fields only; or the step that failed).
+checkout; the note says "identical apart from line endings"), or when
+`package.json` differs only in fields that never run where the package is
+installed (`gitHead`, `devDependencies`, `publishConfig`, tool configs, or
+`scripts` other than the install scripts; the note names the fields);
+otherwise `failed` with the reason (differing files, and whether they differ
+in line endings, docs or dev-only package.json fields only; or the step that
+failed).
 
 `failed` alone says that the build this utility ran did not give the published
 file, not that the package cannot be reproduced: the publisher may have used
@@ -357,7 +361,7 @@ What a result says about the package (`node index.mjs status` counts them,
 | verdict | when |
 |---|---|
 | `reproduced` | as above |
-| `almost` | it differs, but only in docs or dev-only `package.json` fields (with or without line endings) |
+| `almost` | it differs, but only in docs, or in dev-only `package.json` fields where an install script differs (with or without line endings) |
 | `not-reproducible` | a recipe, the publisher's release build written down, finished and what it packed differs |
 | `unknown-command` | the generic build finished and differs: the command was a guess, the publisher may build another way |
 | `unknown-no-output` | a step failed (no source or tag, clone, install, build), so there was nothing to compare |

@@ -5,8 +5,8 @@
 // export and never touches source_analysis's database.
 //
 //   node index.mjs sync   [--export URL|DIR] [--releases all|latest]   read the export, count wallets per package version
-//   node index.mjs list   [--top N] [--scope app|any]                  what would be built next
-//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--package name@version]...
+//   node index.mjs list   [--top N] [--retry] [--scope app|any] [--match TEXT]   what would be built next
+//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--match TEXT] [--package name@version]...
 //   node index.mjs serve  [--scope app|any] [--min-wallets N]         unattended: sync daily, rebuild one version at a time, forever (the systemd service)
 //   node index.mjs site   [--out DIR] [--publish]                      write rebuilds.json for the website; --publish also copies it (DEP_REBUILDER_PUBLISH_TARGET)
 //   node index.mjs status                                               tally of results and verdicts
@@ -38,7 +38,7 @@ if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
 }
 // A system service has no login session; rootless podman needs the user's runtime directory (lingering user, README).
 if (!process.env.XDG_RUNTIME_DIR) process.env.XDG_RUNTIME_DIR = `/run/user/${process.getuid()}`;
-const argv = minimist(process.argv.slice(2), { boolean: ['retry'], string: ['package', 'scope', 'export', 'releases', 'out', 'recipe', 'version', 'verdict'], default: { top: 10, scope: 'app', releases: 'all' } });
+const argv = minimist(process.argv.slice(2), { boolean: ['retry'], string: ['package', 'match', 'scope', 'export', 'releases', 'out', 'recipe', 'version', 'verdict'], default: { top: 10, scope: 'app', releases: 'all' } });
 const cmd = argv._[0];
 const db = openDb();
 
@@ -94,7 +94,7 @@ if (cmd === 'sync') {
   console.log(JSON.stringify({ db: DB_PATH, ...await syncAll() }));
 } else if (cmd === 'list') {
   await refreshRecipes();
-  for (const c of pending(db, { limit: Number(argv.top), scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys() })) console.log(`${c.wallets}\t${c.name}@${c.version}`);
+  for (const c of pending(db, { limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match })) console.log(`${c.wallets}\t${c.name}@${c.version}`);
 } else if (cmd === 'recipes') {
   await refreshRecipes();
   const authors = loadAuthors();
@@ -141,7 +141,7 @@ if (cmd === 'sync') {
 } else if (cmd === 'run') {
   const wanted = [].concat(argv.package || []).map(named);
   if (!wanted.length) await refreshRecipes();
-  const todo = wanted.length ? wanted : pending(db, { limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys() });
+  const todo = wanted.length ? wanted : pending(db, { limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match });
   fs.mkdirSync(path.join(WORK_DIR, 'logs'), { recursive: true });
   let stop = false;
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { stop = true; console.error('stopping after this package'); });
