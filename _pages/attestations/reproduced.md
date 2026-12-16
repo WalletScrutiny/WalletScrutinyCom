@@ -57,16 +57,15 @@ permalink: /reproduced/
   .reproduced__version { font-variant-numeric: tabular-nums; opacity: .8; }
   /* clear gaps between name, version and tag, wider than the plain spaces in the text */
   .reproduced__version, .reproduced__platform { margin-left: .5em; }
-  .reproduced__more { margin-top: 1em; }
-  /* a row's verdict, the colors of the dependency panel's rebuild badges (.dp-rb in _dependencies-panel.scss) */
-  .reproduced__verdict { display: inline-block; padding: 0 .6em; border: 1px solid var(--neutral-4); border-radius: 999px; font-size: .85em; line-height: 1.5; color: var(--neutral-3); cursor: help; }
-  .reproduced__verdict--reproduced { border-color: #1e8449; color: #1e8449; background: rgba(30, 132, 73, .08); }
-  .reproduced__verdict--almost { border-color: #1e8449; color: #1e8449; border-style: dashed; }
-  .reproduced__verdict--not-reproducible { border-color: #c0392b; color: #c0392b; background: rgba(192, 57, 43, .08); }
-  .reproduced__verdict--unknown-command { border-color: #7f8c8d; color: #616a6b; border-style: dashed; }
-  body.dark .reproduced__verdict--reproduced, body.dark .reproduced__verdict--almost { color: #58d68d; border-color: #58d68d; }
-  body.dark .reproduced__verdict--not-reproducible { color: #f1948a; border-color: #f1948a; }
-  body.dark .reproduced__verdict--unknown-command { color: #b2babb; border-color: #b2babb; }
+  .reproduced__more { display: block; margin: 1em auto 0; }
+  /* a row's verdict on a filled background, white text, like the wallet verdict badges (all >= 4.5:1 against white) */
+  .reproduced__verdict { display: inline-block; padding: .1em .7em; border-radius: 999px; font-size: .85em; font-weight: 600; line-height: 1.5; color: #fff; background: var(--badge-wip, #5c6670); cursor: help; }
+  .reproduced__verdict--reproduced { background: #1e8449; }
+  .reproduced__verdict--almost { background: var(--badge-source-available, #0f766e); }
+  .reproduced__verdict--not-reproducible { background: #c0392b; }
+  .reproduced__verdict--unknown-command { background: #b45309; }
+  .reproduced__verdict--unknown-no-output { background: var(--badge-wip, #5c6670); }
+  .reproduced__verdict--unknown-unsupported { background: var(--badge-indifferent, #3d506d); }
   @media (max-width: 600px) {
     .reproduced__row { grid-template-columns: 1fr; }
   }
