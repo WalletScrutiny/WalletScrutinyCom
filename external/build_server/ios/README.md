@@ -94,7 +94,7 @@ ABS only uses scripts from verifications of approved verifiers (`APPROVED_VERIFI
 
 1. ABS takes the verifications with platform `iphone` that have a file ending in `build.sh` attached. Their `i` tags are the App Store bundle ids to watch.
 2. `store-watch/ios_store_watch.py` asks the App Store for the current version of each and downloads the ones not on disk yet, to `<store folder>/<bundle id>/<version>/` with a `record.json` (version, build number, Xcode build, hashes). The folder is named after the version the app itself claims; when the store lists it in another form (`1.2` for `1.2.0`), the record keeps that form too, so the version is not downloaded again.
-3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script.
+3. For each app, the newest store copy is queued with the newest script, unless that copy already has a verification (by a person or by ABS) or was already tried with this script. A version on `DEBUG_APP_IDS.forceRebuild` in `../config/config.mjs` (`{ appId: '<bundle id>', version: '<version>' }`) is queued anyway, every round: a Mac build an hour, each result published. Remove the entry once the result is in.
 4. The job runs `verify.mjs` under asciinema, like a build script. It:
    - starts the workflow with the script, the version, the build number and the Xcode build of the store copy;
    - waits for the run and prints the Mac's log into the recording;
@@ -217,6 +217,7 @@ Nothing in these steps is published, and ABS's database is not touched. Each try
 
 - Every result is posted in the channel of the regression alerts, first line `📱 [ios]` (`IOS_BUZZ_RESULTS`). A build without a result names the step it stopped at and the Mac run; the reason is in the ABS log and the recording.
 - A build that ended in `error` is not tried again with the same script. Remove its row ("Retry a build the ABS already attempted" in the main README) or publish a newer script.
+- To build a version that already has a verification again (say, with a fixed script), put it on `DEBUG_APP_IDS.forceRebuild` ("What happens in a cycle").
 - A GitHub outage (an HTTP 5xx answer, a timeout, a reset connection, a name that does not resolve) is retried later, like a package-server outage. A single failed question about the run's state is not an outage: only ten in a row end the job.
 - A store copy made with an Xcode that the runner image no longer has cannot be rebuilt: the run fails in the step `Xcode`, which is no verdict. GitHub replaces old Xcode patch versions, so old store copies go first.
 - An iOS job holds one of the queue's slots while it waits for the Mac, up to `IOS_BUILD_TIMEOUT_MINUTES`. A cycle ends only when the queue is empty, so until then ABS takes up no new verification of any platform, as with any other long build.

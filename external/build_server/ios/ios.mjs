@@ -31,7 +31,7 @@ import {
 import { getById as getVerificationRow, update as updateVerificationRow } from '../ddbbUtils.mjs';
 import { postToBuzz } from '../regression-alert.mjs';
 import { shQuote } from '../build-users.mjs';
-import { REGRESSION_ALERT_MENTION } from '../config/config.mjs';
+import { REGRESSION_ALERT_MENTION, shouldForceRebuild } from '../config/config.mjs';
 import {
   FEATURE_IOS,
   GITHUB_API_URL,
@@ -223,10 +223,11 @@ export async function reportIosFailure({ appId, version, buildDir }, { buzz = IO
 
 /**
  * Queue the newest store copy of one app, unless it already has a
- * verification or an earlier try with this script. Resolves to why nothing
+ * verification or an earlier try with this script (both are ignored for an
+ * app and version on DEBUG_APP_IDS.forceRebuild). Resolves to why nothing
  * was queued, or to 'queued'.
  */
-export async function queueIosApp({ appId, scripts, verifications, storeDir = IOS_STORE_DIR, addJob = addJobToQueue, publishResult = recordIosResult, reportFailure = reportIosFailure, launcherOptions = {} }) {
+export async function queueIosApp({ appId, scripts, verifications, storeDir = IOS_STORE_DIR, addJob = addJobToQueue, publishResult = recordIosResult, reportFailure = reportIosFailure, forceRebuild = shouldForceRebuild, launcherOptions = {} }) {
   const [copy] = listStoreCopies(storeDir, appId);
   if (!copy) {
     return 'no store copy';
@@ -238,7 +239,8 @@ export async function queueIosApp({ appId, scripts, verifications, storeDir = IO
   }
   // Like an asset: a store copy that has a verification by an approved
   // verifier or by ABS is done. The first one, with the script, is a person's.
-  if (verifications.has(hash)) {
+  // One on DEBUG_APP_IDS.forceRebuild is built anyway, every round.
+  if (verifications.has(hash) && !forceRebuild(appId, record.version)) {
     return 'already verified';
   }
   const [candidate] = getScriptsToReproduce(scripts, appId, IOS_PLATFORM, 1);
