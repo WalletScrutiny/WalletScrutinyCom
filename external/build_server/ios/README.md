@@ -42,7 +42,7 @@ A build that matches the store needs the developer's pins (build path, compiler 
 **Example: Gem Wallet.** The [verification of Gem 2.114.106](https://walletscrutiny.com/iphone/com.gemwallet.ios/#verificationId=52846872a3eae33027157eb8bad47d8edf21a182b595c0b1860625b74eda539a) is the first of an iPhone app. Two scripts are behind it:
 
 - Ours, attached to it: [`examples/com.gemwallet.ios_build.sh`](examples/com.gemwallet.ios_build.sh). It fetches the source, calls Gem's script and leaves the app and its entitlements file.
-- Gem's own: [`ios/reproducible/build.sh`](https://github.com/gemwalletcom/wallet/blob/19c86194cb8ccb3a3c7ea7060cf2cb0bfe1ee5d3/ios/reproducible/build.sh). It holds the pins and builds the unsigned app.
+- Gem's own: [`ios/reproducible/build.sh`](https://github.com/gemwalletcom/wallet/blob/19c86194cb8ccb3a3c7ea7060cf2cb0bfe1ee5d3/ios/reproducible/build.sh). It holds the pins and builds the unsigned app. Tags after 2.114.109 need it [from a later commit](https://github.com/gemwalletcom/wallet/blob/a90bfffdeec18b96432d5e8607c24aaa31bddebe/ios/reproducible/build.sh).
 
 ## Trying a script on your own Mac
 
