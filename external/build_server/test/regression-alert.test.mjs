@@ -636,7 +636,7 @@ describe('build user stuck alerts', () => {
   });
 });
 
-describe('all scripts failed alerts', () => {
+describe('no usable result alerts', () => {
   const ASSET = 'a'.repeat(64);
   const input = {
     rowId: 41,
@@ -666,15 +666,20 @@ describe('all scripts failed alerts', () => {
     const sent = [];
     await alertFailedBuild(db, input, { enabled: true, deliver: deliverTo(sent) });
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /^🚨 \[all scripts failed\] @Carol ABS gave up on a build: every script ended in error\. Nothing was published, and ABS does not try again by itself\./);
-    assert.ok(sent[0].includes('- com.example.wallet 3.1.0 (android): 2 scripts; the last one was stopped at the time limit'));
+    assert.match(sent[0], /^🚨 \[no usable result\] @Carol ABS stopped trying a build: no script gave a result it could publish\./);
+    assert.ok(sent[0].includes([
+      '- com.example.wallet 3.1.0 (android)',
+      '  Why: the last script was stopped at the time limit',
+      '  Scripts tried: 2',
+      '  Next: check the cause. ABS tries again only when there is a new script.'
+    ].join('\n')));
     assert.ok(sent[0].includes(`  asset ${'e'.repeat(64)}, file set ${ASSET}`));
     assert.ok(sent[0].includes(`  last script ${'b'.repeat(64)}, attempt row 41; the ABS log has the details`));
     assert.equal(pending(db), 0);
     const release = { ...input, assetKey: '', platform: 'linux', arch: 'x86_64', type: 'appimage', scripts: 1 };
-    assert.match(failedBuildAlertText([release], 'Carol'), /\(linux, x86_64, appimage\): 1 script; the last one/);
+    assert.match(failedBuildAlertText([release], 'Carol'), /\(linux, x86_64, appimage\)\n  Why: the script was stopped at the time limit\n  Scripts tried: 1\n/);
     assert.match(failedBuildAlertText([release], 'Carol'), /release build, no asset/);
-    assert.match(failedBuildAlertText([input, release], 'Carol'), /ABS gave up on 2 builds/);
+    assert.match(failedBuildAlertText([input, release], 'Carol'), /ABS stopped trying 2 builds/);
   });
 
   test('event text that is not a name, version or id stays out of the alert', async () => {
@@ -690,7 +695,7 @@ describe('all scripts failed alerts', () => {
     }, { enabled: true, deliver: deliverTo(sent) });
     assert.ok(!sent[0].includes('publish reproducible'));
     assert.equal(sent[0].split('@').length, 2);
-    assert.ok(sent[0].includes('- unreadable app id unreadable version (android): 2 scripts'));
+    assert.ok(sent[0].includes('- unreadable app id unreadable version (android)\n  Why: the last script'));
     assert.ok(sent[0].includes('release build, no asset'));
     assert.ok(sent[0].includes('  last script unknown'));
   });

@@ -31,11 +31,11 @@
 // the build wrote: the last lines of its output, with secrets redacted and in
 // a code block it cannot end (output-tail.mjs, #1043).
 //
-// Every other build that ends with every script in `error` is alerted as
-// [all scripts failed], once per last attempt row in `failed_build_alerts`: a
-// script stopped at the time limit or killed, a failure before the script ran,
-// a result ABS could not publish, or a no-verdict or outage build whose own
-// alert was sent before (#1044). Keyed on the row id, so a build run again
+// Every other build ABS stopped trying because no script gave a result it
+// could publish is alerted as [no usable result], once per last attempt row
+// in `failed_build_alerts`: a script stopped at the time limit or killed, a
+// failure before the script ran, a result ABS could not publish, or a
+// no-verdict or outage build whose own alert was sent before (#1044). Keyed on the row id, so a build run again
 // after its rows were deleted is alerted again. A build that fails again
 // after its alert (one on the force-rebuild list runs every round) is not
 // alerted again until it published a result or ran a script it had not run
@@ -335,7 +335,7 @@ export function ensureFailedBuildAlertsTable(db) {
 }
 
 /**
- * Record one build whose every script ended in error. `rowId` is the
+ * Record one build for which no script gave a result ABS could publish. `rowId` is the
  * verifications row of its last script. Returns true when the row is new.
  */
 export function recordFailedBuild(db, row) {
@@ -360,7 +360,7 @@ const sameTargetAs = (a, b) => `
 const NOT_A_RESULT = `('error', 'queued', 'interrupted', 'outage', 'no_verdict', 'upload_pending')`;
 
 /**
- * The attempt row of an earlier [all scripts failed] alert for the build of
+ * The attempt row of an earlier [no usable result] alert for the build of
  * verifications row `rowId`, when the build kept failing since: none of its
  * runs after that row published a result, and every script it ran since had
  * run by then. Null when it is to be alerted: a first failure, one after a
@@ -395,12 +395,15 @@ export function failingSinceAlert(db, rowId) {
 
 export function failedBuildAlertText(rows, mentionName) {
   const lines = [
-    `🚨 [all scripts failed] @${mentionName} ABS gave up on ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: every script ended in error. Nothing was published, and ABS does not try again by itself.`
+    `🚨 [no usable result] @${mentionName} ABS stopped trying ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: no script gave a result it could publish.`
   ];
   for (const r of rows) {
     const target = [r.platform, r.arch, r.type].filter(Boolean).join(', ');
     lines.push('');
-    lines.push(`- ${r.appId} ${r.version} (${target}): ${r.scripts === 1 ? '1 script' : `${r.scripts} scripts`}; the last one ${r.reason}`);
+    lines.push(`- ${r.appId} ${r.version} (${target})`);
+    lines.push(`  Why: the ${r.scripts === 1 ? 'script' : 'last script'} ${r.reason}`);
+    lines.push(`  Scripts tried: ${r.scripts}`);
+    lines.push('  Next: check the cause. ABS tries again only when there is a new script.');
     lines.push(r.assetKey
       ? `  asset ${r.assetEventId ?? 'unknown'}, file set ${r.assetKey}`
       : '  release build, no asset');

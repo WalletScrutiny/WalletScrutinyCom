@@ -216,7 +216,7 @@ try {
     events: events.filter(e => e.startsWith('11.0.0'))
   };
   // A kept result whose build folder is gone can no longer be published: it
-  // becomes an error and is alerted as [all scripts failed].
+  // becomes an error and is alerted as [no usable result].
   blossomUp = false;
   await runJob(job('9.0.0', 'lost', writesReproducible));
   for (const entry of fs.readdirSync(BUILD_DIR_PREFIX)) {
