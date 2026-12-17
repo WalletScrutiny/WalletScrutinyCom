@@ -12,8 +12,11 @@
 #            at this point, it cannot reach out or fetch a second stage.
 #   after-build  NO network. What publishers run before `npm publish` and npm
 #            does not: a workspace root's build, `npm run build`, clean-publish.
-#            Then npm pack again.
+#            Then npm pack again. Also when the first package is the published
+#            one but its build script has not run: built files in git are only
+#            reproduced when the build makes them again.
 # Inputs: REPO, REF, NAME (the package), VERSION, DIR (its directory in the repo), NPMV (publisher's npm).
+# after-build also MUST_BUILD=1: the package's own build script has to finish (rebuild.mjs).
 set -eu
 export HOME=/work/home GIT_TERMINAL_PROMPT=0 npm_config_cache=/work/npm-cache npm_config_prefix=/work/npm-global
 export npm_config_fund=false npm_config_update_notifier=false npm_config_audit=false CI=true
@@ -112,6 +115,8 @@ clone)
   at=$(manifest locate /work/src "$PKG" "$NAME")
   if [ -n "$at" ]; then echo "== package directory: $at"; [ "$at" = "?" ] || PKG="/work/src/$at"; fi
   if [ "$(manifest workspace /work/src "$PKG")" = 1 ]; then echo "== workspace member: the repository's root build is tried first"; fi
+  # npm does not run such a script when it packs: rebuild.mjs has it run before the version can count as reproduced
+  if [ "$(manifest unhooked-build "$PKG")" = 1 ]; then echo "== build script: no publish hook runs it"; fi
   ;;
 install)
   cd /work
@@ -146,7 +151,8 @@ build)
   cd "$PKG"
   if [ "$(has_build_scripts)" = 1 ]; then
     # prepublishOnly often runs tests or lint, which fail offline: then at least the build it would have run
-    npm run --if-present prepublishOnly || { echo "== prepublishOnly failed, running build"; npm run --if-present build || echo "== build failed too, packing anyway"; }
+    # (/out/build-failed: what is packed then was not built here, rebuild.mjs)
+    npm run --if-present prepublishOnly || { echo "== prepublishOnly failed, running build"; npm run --if-present build || { echo "== build failed too, packing anyway"; touch /out/build-failed; }; }
   else
     echo "== no build scripts: packing the source as it is"
   fi
@@ -180,7 +186,7 @@ after-build)
       # webpack 4 and other old hashing code on Node 17 and later
       # (in a workspace the root's build may have made what the member's own build needs a sibling for)
       if grep -q ERR_OSSL_EVP_UNSUPPORTED /work/after-build.log; then echo "== again with --openssl-legacy-provider"; NODE_OPTIONS=--openssl-legacy-provider npm run build
-      elif [ "$workspace" = 1 ]; then echo "== member build failed, packing what the root build made"
+      elif [ "$workspace" = 1 ] && [ -z "${MUST_BUILD:-}" ]; then echo "== member build failed, packing what the root build made"
       else exit 1; fi
     else cat /work/after-build.log; fi
   fi

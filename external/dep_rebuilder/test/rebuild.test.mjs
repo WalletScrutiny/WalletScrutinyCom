@@ -30,18 +30,18 @@ function tgz(files) {
   return zlib.gzipSync(Buffer.concat(blocks));
 }
 
-async function build(mode, { doc = {}, source = { repoUrl: 'https://github.com/x/x', ref: 'v1.0.0', commit: null }, workspace = '', directory = '' } = {}) {
+async function build(mode, { doc = {}, source = { repoUrl: 'https://github.com/x/x', ref: 'v1.0.0', commit: null }, workspace = '', directory = '', unhooked = '', first = '', buildFailed = '', phaseMs = 20000 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-build-'));
   const registry = tgz({ 'index.js': 'module.exports = 1;\n', 'package.json': '{"name":"x","version":"1.0.0"}' });
   fs.writeFileSync(path.join(root, 'registry.tgz'), registry);
   fs.writeFileSync(path.join(root, 'source.tgz'), tgz({ 'package.json': '{"name":"x","version":"1.0.0"}' }));
   fs.writeFileSync(path.join(root, 'other.tgz'), tgz({ 'index.js': 'module.exports = 2;\n', 'package.json': '{"name":"x","version":"1.0.0"}' }));
   fs.writeFileSync(path.join(root, 'far.tgz'), tgz({ 'package.json': '{"name":"x","version":"0.0.0"}', 'junk.js': '' }));
-  Object.assign(process.env, { FAKE_FAR_TGZ: path.join(root, 'far.tgz'), FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory });
+  Object.assign(process.env, { FAKE_FAR_TGZ: path.join(root, 'far.tgz'), FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory, FAKE_UNHOOKED: unhooked, FAKE_FIRST: first, FAKE_BUILD_FAILED: buildFailed });
   const fetchImpl = async (url) => (String(url).endsWith('.tgz')
     ? { ok: true, arrayBuffer: async () => registry }
     : { ok: true, json: async () => ({ dist: { tarball: 'https://registry.npmjs.org/x/-/x-1.0.0.tgz' }, _nodeVersion: '20.1.0', _npmVersion: '10.0.0', ...doc }) });
-  const r = await rebuildNpm({ name: 'x', version: '1.0.0', source, workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } });
+  const r = await rebuildNpm({ name: 'x', version: '1.0.0', source, workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs } });
   const calls = fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
   return { r, root, calls };
 }
@@ -90,7 +90,7 @@ test('what publishers run before npm publish: the package packed after it is jud
   const first = await build('after-build:first-is-published');
   assert.equal(first.r.result, 'reproduced');
   assert.equal(first.r.note, 'Byte-identical tarball');
-  assert.deepEqual(first.calls.map(c => c.PHASE), ['clone', 'install', 'build'], 'the publisher did not run it either: it is not run');
+  assert.deepEqual(first.calls.map(c => c.PHASE), ['clone', 'install', 'build'], 'nothing is left to run: its build script, if it has one, ran in a publish hook');
   const differs = await build('after-build:differs');
   assert.equal(differs.r.result, 'failed');
   assert.match(differs.r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\)/);
@@ -103,6 +103,63 @@ test('what publishers run before npm publish: the package packed after it is jud
     assert.equal(r.result, 'failed', mode);
     assert.match(r.note, /^Rebuilt tarball differs: 1 missing \(index\.js\)/, `${mode}: a second step that fails or leaves nothing readable changes nothing`);
   }
+});
+
+test('built files in git are not reproduced until the build script made them again', async () => {
+  // the source as it is packs to the published package, and no publish hook runs the package's build script
+  const git = { unhooked: 'clone', first: 'published' };
+  const built = await build('after-build', git);
+  assert.equal(built.r.result, 'reproduced');
+  assert.equal(built.r.note, 'Byte-identical tarball after its pre-publish steps');
+  assert.deepEqual(built.calls.map(c => `${c.PHASE} ${c.network} ${c.MUST_BUILD || ''}`.trim()), ['clone default', 'install default', 'build none', 'after-build none 1'], 'the build script has to finish, and never has a network');
+  const differs = await build('after-build:differs', git);
+  assert.equal(differs.r.result, 'failed');
+  assert.equal(differs.r.phase, 'compare');
+  assert.match(differs.r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\).* \(the tagged source as it is packs to the published package\)$/, 'what the build makes is judged, also when it is farther from the published package than the source');
+  for (const mode of ['after-build:fails', 'after-build:link', 'after-build:garbage', 'ok']) {
+    const { r } = await build(mode === 'ok' ? 'after-build:none' : mode, git);
+    assert.equal(r.result, 'failed', mode);
+    assert.equal(r.phase, 'build', mode);
+    assert.match(r.note, /^Not confirmed by a build: the tagged source as it is packs to the published package, but its build script failed: /, mode);
+  }
+  assert.match((await build('after-build:fails', git)).r.note, /failed: npm error tsc: not found$/);
+  const hangs = await build('after-build:hangs', { ...git, phaseMs: 1500 });
+  assert.match(hangs.r.note, /but its build script did not finish in 0\.025 minutes$/);
+  // the same when the hooks and the build script failed in the build step and the source was packed as it is
+  const failedBefore = await build('after-build:fails', { first: 'published', buildFailed: '1' });
+  assert.equal(failedBefore.r.result, 'failed');
+  assert.match(failedBefore.r.note, /^Not confirmed by a build: /);
+  assert.equal((await build('after-build', { first: 'published', buildFailed: '1' })).r.note, 'Byte-identical tarball after its pre-publish steps');
+  // what the clone step says counts, before any code of the repository ran: a build cannot say it, and nothing can unsay it
+  const says = await build('after-build:fails', { unhooked: 'build', first: 'published' });
+  assert.equal(says.r.note, 'Byte-identical tarball');
+  assert.deepEqual(says.calls.map(c => c.PHASE), ['clone', 'install', 'build']);
+  // a source that does not pack to the published package: as before, the closer one is judged and a failed step changes nothing
+  const notInGit = await build('after-build:fails', { unhooked: 'clone' });
+  assert.match(notInGit.r.note, /^Rebuilt tarball differs: 1 missing \(index\.js\)/);
+  assert.equal(notInGit.calls.at(-1).MUST_BUILD, undefined);
+  assert.equal((await build('after-build', { unhooked: 'clone' })).r.note, 'Byte-identical tarball after its pre-publish steps');
+});
+
+test('results of before the build rule are built once more, and stay in place until then', () => {
+  const db = openDb(':memory:');
+  saveCandidates(db, ['old', 'old-built', 'old-recipe', 'old-failed', 'new'].map((name, i) => ({ ecosystem: 'npm', name, version: '1.0.0', wallets: 9 - i, wallets_any: 9 - i })));
+  const row = (name, over = {}) => saveRebuild(db, { ecosystem: 'npm', name, version: '1.0.0', result: 'reproduced', note: 'Byte-identical tarball', ...over });
+  row('old'); row('old-built', { note: 'All 3 files identical; tarball metadata differs after `npm run build`' }); row('old-recipe', { recipe: 'mono@abc' }); row('old-failed', { result: 'failed', note: 'Rebuilt tarball differs: 1 missing (index.js)', phase: 'compare' });
+  db.exec(`UPDATE rebuilds SET finished_at = '2026-12-01 00:00:00'`);
+  row('new');
+  const names = (opts) => pending(db, opts).map(c => c.name);
+  assert.deepEqual(names(), ['old'], 'not the ones a build step or a recipe confirmed, nor a result of today');
+  assert.deepEqual(names({ retry: true }), ['old', 'old-failed']);
+  assert.equal(db.prepare(`SELECT result FROM rebuilds WHERE name = 'old'`).get().result, 'reproduced', 'still shown until it is built again');
+  row('old', { result: 'failed', note: 'Not confirmed by a build: …', phase: 'build' });
+  assert.deepEqual(names(), [], 'judged under the rule: it stands');
+  db.exec(`UPDATE rebuilds SET finished_at = '2026-12-01 00:00:00' WHERE name = 'new'`);
+  assert.deepEqual(names(), ['new']);
+  row('new');
+  assert.deepEqual(names(), [], 'reproduced again: not built a third time');
+  db.exec(`UPDATE rebuilds SET finished_at = '2026-12-01 00:00:00'; DELETE FROM meta WHERE key = 'build_must_run'`);
+  assert.deepEqual(names(), [], 'without the date of the rule nothing counts as from before it');
 });
 
 test('a package that is not where the registry says is built where the clone step found it, or not at all', async () => {

@@ -53,6 +53,7 @@ if (env.PACK !== undefined) {
   console.log(`commit ${'c'.repeat(40)} 2026-01-01T00:00:00+00:00`);
   if (process.env.FAKE_DIRECTORY) console.log(`== package directory: ${process.env.FAKE_DIRECTORY}`);
   if (process.env.FAKE_WORKSPACE === 'clone') console.log('== workspace member: the repository\'s root build is not run');
+  if (process.env.FAKE_UNHOOKED === 'clone') console.log('== build script: no publish hook runs it');
 } else if (env.PHASE === 'install') {
   console.log('== node v20.0.0 npm 10.0.0');
   if (process.env.FAKE_WORKSPACE === 'install') console.log('== workspace member: says a dependency');
@@ -62,7 +63,10 @@ if (env.PACK !== undefined) {
   if (mode === 'long-clone') { const line = `${'y'.repeat(1023)}\n`; for (let i = 0; i < 150; i++) fs.writeSync(1, line); console.log(`commit ${'d'.repeat(40)} says the build`); }
   if (process.env.FAKE_WORKSPACE === 'build') console.log('== workspace member: says the build about itself');
   if (mode === 'source-only' || mode === 'long-clone') fs.copyFileSync(process.env.FAKE_SOURCE_TGZ, out); // what git has, without the built files
-  if (mode.startsWith('after-build')) fs.copyFileSync({ 'after-build:first-is-published': process.env.FAKE_TGZ, 'after-build:farther': process.env.FAKE_OTHER_TGZ }[mode] || process.env.FAKE_SOURCE_TGZ, out);
+  // FAKE_FIRST=published: git has the built files too, so the source as it is packs to the published package
+  if (mode.startsWith('after-build')) fs.copyFileSync(process.env.FAKE_FIRST === 'published' ? process.env.FAKE_TGZ : { 'after-build:first-is-published': process.env.FAKE_TGZ, 'after-build:farther': process.env.FAKE_OTHER_TGZ }[mode] || process.env.FAKE_SOURCE_TGZ, out);
+  if (process.env.FAKE_UNHOOKED === 'build') console.log('== build script: says the build about itself');
+  if (process.env.FAKE_BUILD_FAILED) fs.writeFileSync(path.join(mount('/out'), 'build-failed'), '');
   if (mode === 'no-tarball') { console.log('npm error Missing script: "build"'); process.exit(1); }
   if (mode === 'ok') fs.copyFileSync(process.env.FAKE_TGZ, out);
   if (mode === 'pipe') execFileSync('mkfifo', [out]);
@@ -73,6 +77,7 @@ if (env.PACK !== undefined) {
 } else if (env.PHASE === 'after-build') {
   // what publishers run before `npm publish` (a build script, clean-publish): the package packed again after it
   const again = path.join(mount('/out'), 'after-build.tgz');
+  if (mode === 'after-build:hangs') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   if (mode === 'after-build') fs.copyFileSync(process.env.FAKE_TGZ, again);
   if (mode === 'after-build:differs') fs.copyFileSync(process.env.FAKE_OTHER_TGZ, again);
   if (mode === 'after-build:farther') fs.copyFileSync(process.env.FAKE_FAR_TGZ, again);
