@@ -28,7 +28,9 @@ permalink: /dependencies/
   .all-deps__count { color: var(--neutral-3); font-size: .9em; margin: 0 0 .4em; }
   .all-deps__list { list-style: none; margin: 0; padding: 0; }
   .all-deps__row { display: grid; grid-template-columns: 1fr auto 7.5em; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
-  .all-deps__package { overflow-wrap: anywhere; }
+  /* flex gaps only sit between items: a version or badge that wraps to the start of a line stays flush left */
+  .all-deps__package { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5em; overflow-wrap: anywhere; }
+  .all-deps__package .reproduced__version, .all-deps__package .reproduced__verdict { margin-left: 0; }
   .all-deps__package .reproduced__version { font-size: .85em; }
   .all-deps__used, .all-deps__date, .all-deps__note { color: var(--neutral-3); font-size: .9em; }
   .all-deps__date { text-align: right; }
