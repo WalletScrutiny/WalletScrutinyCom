@@ -266,25 +266,33 @@ export function ensureNoVerdictAlertsTable(db) {
       buildScriptEventId TEXT,
       tail TEXT,
       tailNote TEXT,
+      outputCopy TEXT,
+      outputCopyNote TEXT,
       createdAt TEXT DEFAULT (datetime('now')),
       notifiedAt TEXT,
       PRIMARY KEY (appId, version, platform, arch, type, assetKey)
     );
   `);
+  // Tables made before #1056 have no copy.
+  const columns = db.prepare('PRAGMA table_info(no_verdict_alerts)').all().map(c => c.name);
+  for (const name of ['outputCopy', 'outputCopyNote']) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE no_verdict_alerts ADD COLUMN ${name} TEXT`);
+  }
 }
 
 /**
  * Record one build ABS gave up on after runs without a verdict. Later scripts
  * for the same build are ignored. `tail` must be the redacted tail from
- * output-tail.mjs, never the raw output. Returns true when the row is new.
+ * output-tail.mjs, never the raw output; `outputCopy` the path of the cleaned
+ * copy from failed-output.mjs. Returns true when the row is new.
  */
 export function recordNoVerdict(db, row) {
   ensureNoVerdictAlertsTable(db);
   const result = db.prepare(`
     INSERT OR IGNORE INTO no_verdict_alerts
-      (appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote)
-    VALUES (@appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @tries, @exitCode, @durationSeconds, @buildScriptEventId, @tail, @tailNote)
-  `).run({ assetEventId: null, exitCode: null, durationSeconds: null, buildScriptEventId: null, tail: null, tailNote: null, ...row });
+      (appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote, outputCopy, outputCopyNote)
+    VALUES (@appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @tries, @exitCode, @durationSeconds, @buildScriptEventId, @tail, @tailNote, @outputCopy, @outputCopyNote)
+  `).run({ assetEventId: null, exitCode: null, durationSeconds: null, buildScriptEventId: null, tail: null, tailNote: null, outputCopy: null, outputCopyNote: null, ...row });
   return result.changes > 0;
 }
 
@@ -314,8 +322,16 @@ export function noVerdictAlertText(rows, mentionName) {
     } else {
       lines.push(`  No output tail: ${r.tailNote ?? 'none was kept'}. The ABS cast has the output.`);
     }
+    lines.push(...outputCopyLines(r));
   }
   return lines.join('\n');
+}
+
+// The line on the copy of the whole output (failed-output.mjs, #1056), if any.
+function outputCopyLines(r) {
+  if (r.outputCopy) return [`  The whole output, secrets redacted, is on the build server: ${r.outputCopy}`];
+  if (r.outputCopyNote) return [`  No copy of the whole output: ${r.outputCopyNote}.`];
+  return [];
 }
 
 export function ensureFailedBuildAlertsTable(db) {
@@ -447,11 +463,7 @@ export function failedBuildAlertText(rows, mentionName, { tailChars = FAILED_BUI
     } else if (r.tailNote) {
       lines.push(`  No output tail: ${r.tailNote}.`);
     }
-    if (r.outputCopy) {
-      lines.push(`  The whole output, secrets redacted, is on the build server: ${r.outputCopy}`);
-    } else if (r.outputCopyNote) {
-      lines.push(`  No copy of the whole output: ${r.outputCopyNote}.`);
-    }
+    lines.push(...outputCopyLines(r));
   }
   return lines.join('\n');
 }
@@ -757,6 +769,13 @@ const PLAIN_VERSION = /^[\w.()+-][\w .()+-]{0,39}$/;
 const HEX_HASH = /^[0-9a-f]{64}$/;
 // An absolute path of plain characters, as of a copy from failed-output.mjs.
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]{1,250}$/;
+// failed-output.mjs makes the name from plain characters only.
+const outputCopyColumns = (copyPath, copyNote) => ({
+  outputCopy: SAFE_PATH.test(copyPath ?? '') ? copyPath : null,
+  outputCopyNote: copyPath
+    ? (SAFE_PATH.test(copyPath) ? null : 'its path cannot be shown here')
+    : (copyNote ?? null)
+});
 
 export async function alertSkippedSigner(db, { appId, version, platform, signer, assetEventId, fileHash, scripts }, { enabled = FEATURE_REGRESSION_ALERTS, appIds = SKIPPED_SIGNER_ALERT_APP_IDS, deliver = deliverSkippedWithConfiguredKey } = {}) {
   if (!enabled) return;
@@ -820,9 +839,11 @@ const plainName = value => (PLAIN_NAME.test(value ?? '') ? value : '');
  * Hook for a build ABS gave up on because no try gave a verdict (see
  * holdBackNoVerdict in verifications.mjs). `tail` and `tailNote` come from
  * outputTail in output-tail.mjs: the redacted tail, or null and a fixed
- * reason. Resolves as alertOutage. Never throws.
+ * reason. `copyPath` and `copyNote` come from saveFailedOutput in
+ * failed-output.mjs: the path of the cleaned copy of the whole output, or
+ * null and a fixed reason or none. Resolves as alertOutage. Never throws.
  */
-export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
+export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote, copyPath = null, copyNote = null }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
   if (!enabled) return false;
   let fresh = false;
   try {
@@ -839,7 +860,8 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
       durationSeconds: Number.isFinite(durationSeconds) ? Math.round(durationSeconds) : null,
       buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
       tail: tail ?? null,
-      tailNote: tail ? null : (tailNote ?? null)
+      tailNote: tail ? null : (tailNote ?? null),
+      ...outputCopyColumns(copyPath, copyNote)
     });
     if (!fresh) return false;
     const sent = await deliver(db);
@@ -891,11 +913,7 @@ export async function alertFailedBuild(db, { rowId, appId, version, platform, ar
       buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
       tail: tail ?? null,
       tailNote: tail ? null : (note ?? null),
-      // failed-output.mjs makes the name from plain characters only.
-      outputCopy: SAFE_PATH.test(copyPath ?? '') ? copyPath : null,
-      outputCopyNote: copyPath
-        ? (SAFE_PATH.test(copyPath) ? null : 'its path cannot be shown here')
-        : (copyNote ?? null)
+      ...outputCopyColumns(copyPath, copyNote)
     });
     if (!fresh) return;
     const sent = await deliver(db);

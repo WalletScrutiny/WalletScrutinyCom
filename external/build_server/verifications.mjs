@@ -894,9 +894,11 @@ export async function addJobToQueue({
       appLog.error('Script execution job failed:', err);
       verificationsLog.info(`--- ${appId} ${newWalletVersion} | Script execution job failed: ${architecture ? architecture : ''} ${type ? type : ''} ${err?.message ?? String(err)}`);
       // A script that ran to its end leaves a cast, which holdBackOutage and
-      // holdBackNoVerdict read. A script stopped at the time limit did not: it
-      // stays an error, never retried or alerted as a run without a verdict.
-      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null, timedOut: Boolean(err?.timedOut), signal: err?.signal ?? null };
+      // holdBackNoVerdict read. A script stopped at the time limit did not
+      // finish its cast: it stays an error, never retried or alerted as a run
+      // without a verdict. Its cast, up to where it stopped, goes only to the
+      // [no usable result] alert (#1056).
+      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), timedOutCastFileName: err?.timedOut ? (err?.castFileName ?? null) : null, exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null, timedOut: Boolean(err?.timedOut), signal: err?.signal ?? null };
     }),
     {
       appId,
@@ -935,7 +937,7 @@ export async function addJobToQueue({
       return;
     }
     if (!returnParamsFromCompilationJob || returnParamsFromCompilationJob.failed) {
-      await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob), { castFileName: returnParamsFromCompilationJob?.castFileName });
+      await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob), { castFileName: returnParamsFromCompilationJob?.castFileName ?? returnParamsFromCompilationJob?.timedOutCastFileName });
       return;
     }
     appLog.info('Script execution job completed. Creating verification...', returnParamsFromCompilationJob);
@@ -1012,9 +1014,9 @@ export function failureReason(result) {
  * The end of a run's output for the [no usable result] alert (#1056), as
  * outputTail returns it: { tail } with secrets redacted, or { tail: null,
  * note }. No tail and no note when there is nothing to read: no cast (the
- * script never started, or was stopped at the time limit), a cast too large
- * to read, or one that cannot be read. When cleaning it fails, a note that
- * says so. With `copyAs` ({ appId, version, rowId }) it also keeps a cleaned
+ * script never started), a cast too large to read, or one that cannot be
+ * read. A script stopped at the time limit has the cast up to its stop.
+ * When cleaning it fails, a note that says so. With `copyAs` ({ appId, version, rowId }) it also keeps a cleaned
  * copy of the whole output, as saveFailedOutput returns it: `copyPath`, or
  * `copyNote` when none was made. Never throws.
  */
@@ -1150,10 +1152,11 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
  * again after OUTAGE_RETRY_HOURS, 'gave-up' when this was the last try of
  * OUTAGE_MAX_TRIES, counted together with outage runs (the caller marks the
  * row as error; Carol is alerted with the redacted end of the output, unless
- * hasNextScript() says another script is still to be tried for the build),
- * and null for any other run.
+ * hasNextScript() says another script is still to be tried for the build,
+ * and with the path of a cleaned copy of the whole output, #1056), and null
+ * for any other run.
  */
-export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail } = {}) {
+export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail, saveCopy = saveFailedOutput } = {}) {
   if (!enabled || !result?.castFileName) {
     return null;
   }
@@ -1183,8 +1186,16 @@ export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId,
   }
   appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; giving up`);
   verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; given up, nothing published`);
-  // Only the redacted tail leaves this function, and only to the alert.
-  const { tail, note } = tailOf(readCastOutput(result.castFileName));
+  // Only the redacted tail and the cleaned copy leave this function, and only
+  // to the alert.
+  const output = readCastOutput(result.castFileName);
+  const { tail, note } = tailOf(output);
+  let copy = {};
+  try {
+    copy = saveCopy(output, { appId, version, rowId: dbVerificationRowId }) ?? {};
+  } catch {
+    copy = { note: 'writing it failed' };
+  }
   await alert(initDb(), {
     appId,
     version,
@@ -1198,7 +1209,9 @@ export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId,
     durationSeconds: result.durationSeconds ?? null,
     buildScriptEventId: attemptRow.buildScriptEventId || null,
     tail,
-    tailNote: note ?? null
+    tailNote: note ?? null,
+    copyPath: copy.path ?? null,
+    copyNote: copy.path ? null : (copy.note ?? null)
   });
   return 'gave-up';
 }
@@ -1418,6 +1431,8 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
   fs.mkdirSync(castDirForThisBuild, { recursive: true, mode: 0o700 });
   fs.chmodSync(castDir, 0o700);
   fs.chmodSync(castDirForThisBuild, 0o700);
+  let castFileName = path.join(castDirForThisBuild, path.basename(script).replace(/\.sh$/, ''));
+  castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
   return new Promise((resolve, reject) => {
     const jobMark = randomUUID();
@@ -1427,7 +1442,8 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     let stopping = null;
     let exitWaitId = null;
     const limit = timeoutMs >= 60 * 60 * 1000 ? `${timeoutMs / (60 * 60 * 1000)}h` : `${timeoutMs / 1000}s`;
-    const timeoutError = () => Object.assign(new Error(`Build stopped at the time limit of ${limit}`), { code: null, signal: 'SIGKILL', timedOut: true });
+    // The cast holds the output up to the stop, for the alert only (#1056).
+    const timeoutError = () => Object.assign(new Error(`Build stopped at the time limit of ${limit}`), { code: null, signal: 'SIGKILL', timedOut: true, castFileName });
     const timeoutId = setTimeout(() => {
       timedOut = true;
       appLog.warn(`[QUEUE_INFO] Job timeout after ${limit} - stopping the build. ${jobInfo} Script: ${script}`);
@@ -1486,9 +1502,6 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     // Human-readable form used both in logs and in the verification content.
     // Not passed to any shell, so plain join is fine.
     const finalScriptExecutionCommand = [script, ...scriptArgv].join(' ');
-
-    let castFileName = path.join(castDirForThisBuild, path.basename(script).replace(/\.sh$/, ''));
-    castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
     const env = buildScriptExecutionEnv({ appId });
     env[JOB_MARK_ENV] = jobMark;
@@ -1913,7 +1926,7 @@ export async function retryPendingUploads(db = initDb(), {
         scripts: countErroredScripts(row),
         reason: outcome?.notPublished ?? `wrote ${p.verdict}, but its recording upload failed and the result it left can no longer be published`,
         buildScriptEventId: p.buildScriptEventId,
-        readTail: () => failedBuildTail(a.result?.castFileName)
+        readTail: () => failedBuildTail(a.result?.castFileName, { copyAs: { appId: p.appId, version: p.version, rowId: p.rowId } })
       });
     } catch (error) {
       appLog.error(`[CAST_UPLOAD] rowId=${p.rowId}: not retried: ${error?.message ?? error}`);

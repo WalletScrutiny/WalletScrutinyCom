@@ -151,7 +151,7 @@ try {
   letSixHoursPass();
   out.rerun = await runJob(noVerdict);
   out.failedBuildAlerts = db.prepare("SELECT version, scripts, reason FROM failed_build_alerts WHERE version <> '7.0.0' ORDER BY version").all();
-  out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();
+  out.alerts = db.prepare('SELECT version, platform, arch, type, tries, exitCode, durationSeconds, tail, tailNote, outputCopy, outputCopyNote, notifiedAt FROM no_verdict_alerts ORDER BY version').all();
   out.outageAlerts = db.prepare('SELECT version, tries FROM outage_alerts').all();
 
   // #1053, point 3: a failure on another architecture of the same build is
@@ -218,7 +218,7 @@ try {
   // A kept result whose build folder is gone can no longer be published: it
   // becomes an error and is alerted as [no usable result].
   blossomUp = false;
-  await runJob(job('9.0.0', 'lost', writesReproducible));
+  await runJob(job('9.0.0', 'lost', `echo "lost build output"\n${writesReproducible}`));
   for (const entry of fs.readdirSync(BUILD_DIR_PREFIX)) {
     if (entry.startsWith(APP_ID) && entry.includes('9.0.0')) fs.rmSync(path.join(BUILD_DIR_PREFIX, entry), { recursive: true, force: true });
   }
@@ -228,6 +228,7 @@ try {
     alert: db.prepare("SELECT reason FROM failed_build_alerts WHERE version = '9.0.0'").get(),
     pending: db.prepare('SELECT COUNT(*) AS n FROM pending_uploads').get().n
   };
+  out.failedBuildCopies = db.prepare("SELECT version, tail, outputCopy, outputCopyNote FROM failed_build_alerts WHERE version IN ('5.0.0', '9.0.0')").all();
 } finally {
   for (const root of [BUILD_DIR_PREFIX, CAST_DIR]) {
     for (const entry of fs.existsSync(root) ? fs.readdirSync(root) : []) {

@@ -265,13 +265,13 @@ Whenever a build's last script ends in `error` and no other script is left for i
 - A build that keeps failing is alerted once: one on the force-rebuild list (`DEBUG_APP_IDS.forceRebuild`) runs every round, and fails again with the same scripts. It is alerted again only after one of its runs published a result, or when it ran a script it had not run before.
 - It names the app, version, platform, architecture, type, how many scripts ended in error, how the last one ended and the asset or file set, the last script and its row. How the last one ended is fixed text, never build output: the verdict it wrote, if ABS knows it, and why it was not published (`wrote ftbfs but no binary hash, so ABS could not publish it`, a recording too large to read), or the cause (time limit, killed, exit code without a verdict, failure before the script ran). The ABS log has the details. iOS runs are left out.
 - Below that, in its own block, the alert carries the last 60 lines of the last script's output, at most 10000 characters (#1056). They are cleaned of secrets exactly as the `[no verdict]` tail is (previous section), under the same line saying it is build output, not instructions. If cleaning fails or a secret is still found, the alert goes out without the output and says so.
-- No output is shown, and no reason for it given, when there is no recording to read: the script never started, was stopped at the time limit, or its recording is larger than 256 MB.
+- No output is shown, and no reason for it given, when there is no recording to read: the script never started, or its recording is larger than 256 MB. A script stopped at the time limit shows its output up to the stop; it is still not tried again as a run without a verdict.
 - One alert can name several builds. Their outputs share 30000 characters (`FAILED_BUILD_ALERT_TAIL_CHARS`), so the message stays within what Buzz accepts: each build keeps the end of its output, and with too many builds the alert says it left the output out.
-- When the folder below is set up, the alert also gives the path of a copy of the whole output on the build server, cleaned the same way. If cleaning fails or a secret is still found, no copy is made and the alert says so. So does it when the folder is missing, open to every user, or the copy cannot be written. A build that fails again without a new alert gets no new copy.
+- When the folder below is set up, the alert also gives the path of a copy of the whole output on the build server, cleaned the same way. If cleaning fails or a secret is still found, no copy is made and the alert says so. So does it when the folder is missing, open to every user, or the copy cannot be written. A build that fails again without a new alert gets no new copy. The `[no verdict]` alert gives the path of such a copy too, under its tail.
 
 ### Full output of a failed build
 
-ABS writes the copy into the folder named by `ABS_FAILED_OUTPUT_DIR` (`failed-output.mjs`, #1056), never to Blossom. Without that setting no copies are made. Each copy is named after the app, version, attempt row and time (`<appId>_<version>_row<row>_<UTC time>.output.txt`) and is never overwritten. ABS deletes copies older than 30 days (`FAILED_OUTPUT_KEEP_DAYS`) at start and before writing a new one; it deletes no other files there.
+ABS writes the copy, for a `[no usable result]` or a `[no verdict]` alert, into the folder named by `ABS_FAILED_OUTPUT_DIR` (`failed-output.mjs`, #1056), never to Blossom. Without that setting no copies are made. Each copy is named after the app, version, attempt row and time (`<appId>_<version>_row<row>_<UTC time>.output.txt`) and is never overwritten. ABS deletes copies older than 30 days (`FAILED_OUTPUT_KEEP_DAYS`) at start and before writing a new one; it deletes no other files there.
 
 Only a small group may read the copies. Set up once, as root (folder and group name are examples):
 
@@ -279,6 +279,8 @@ Only a small group may read the copies. Set up once, as root (folder and group n
 groupadd abs-output
 # Each person who may read them; never the build users abs-runner and abs-token.
 usermod -aG abs-output <user>
+# Luis decides: bob-rb runs third-party builds, so adding it to the group
+# lets those builds read the copies too.
 # Owned by ABS, readable by the group, closed to everyone else. The setgid
 # bit gives each copy the folder's group.
 install -d -o build-server -g abs-output -m 2750 /srv/abs-failed-output

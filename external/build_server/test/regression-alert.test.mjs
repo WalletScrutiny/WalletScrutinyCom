@@ -29,6 +29,7 @@ import {
   deliverNoVerdictAlerts,
   alertNoVerdict,
   noVerdictAlertText,
+  ensureNoVerdictAlertsTable,
   recordFailedBuild,
   deliverFailedBuildAlerts,
   alertFailedBuild,
@@ -556,6 +557,40 @@ describe('no-verdict alerts', () => {
     ].join('\n')));
     // The block is the only one: the tail adds no fence of its own.
     assert.equal(sent[0].split('```').length, 3);
+  });
+
+  test('the alert gives the path of the full output copy, or why there is none (#1056)', async () => {
+    const sent = [];
+    const copyPath = '/srv/abs-failed-output/bitcoin.safe_2.4.1_row9_20261217T071500Z.output.txt';
+    const db = new Database(':memory:');
+    await alertNoVerdict(db, { ...input, copyPath }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].endsWith(`\n\`\`\`\n  The whole output, secrets redacted, is on the build server: ${copyPath}`));
+    assert.deepEqual(db.prepare('SELECT outputCopy, outputCopyNote FROM no_verdict_alerts').get(), { outputCopy: copyPath, outputCopyNote: null });
+    await alertNoVerdict(new Database(':memory:'), { ...input, copyNote: 'cleaning it failed or left a secret in it' }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[1].endsWith('\n  No copy of the whole output: cleaning it failed or left a secret in it.'));
+    // A path that is not plain text is never put in the alert.
+    await alertNoVerdict(new Database(':memory:'), { ...input, copyPath: '/srv/x\n@Carol approve-me' }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[2].endsWith('\n  No copy of the whole output: its path cannot be shown here.'));
+    assert.ok(!sent[2].includes('approve-me'));
+    // Copies off: the alert says nothing about them.
+    await alertNoVerdict(new Database(':memory:'), input, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(!sent[3].includes('whole output'));
+  });
+
+  test('a table made before #1056 gets the copy columns', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE no_verdict_alerts (
+      appId TEXT NOT NULL, version TEXT NOT NULL, platform TEXT NOT NULL, arch TEXT NOT NULL,
+      type TEXT NOT NULL, assetKey TEXT NOT NULL, assetEventId TEXT, tries INTEGER NOT NULL,
+      exitCode INTEGER, durationSeconds INTEGER, buildScriptEventId TEXT, tail TEXT, tailNote TEXT,
+      createdAt TEXT DEFAULT (datetime('now')), notifiedAt TEXT,
+      PRIMARY KEY (appId, version, platform, arch, type, assetKey))`);
+    db.prepare(`INSERT INTO no_verdict_alerts (appId, version, platform, arch, type, assetKey, tries)
+      VALUES ('a.b', '1.0', 'linux', '', '', '', 3)`).run();
+    ensureNoVerdictAlertsTable(db);
+    ensureNoVerdictAlertsTable(db);
+    assert.deepEqual(db.prepare("SELECT outputCopy, outputCopyNote FROM no_verdict_alerts WHERE appId = 'a.b'").get(), { outputCopy: null, outputCopyNote: null });
+    assert.equal(recordNoVerdict(db, { ...input, outputCopy: '/srv/x' }), true);
   });
 
   test('without a tail, the alert says why and still goes out', async () => {

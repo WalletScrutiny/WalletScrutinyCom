@@ -1,6 +1,7 @@
 import './setup.mjs';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -90,6 +91,18 @@ test('copies older than 30 days are deleted, nothing else', () => {
   assert.ok(!fs.existsSync(recent));
   assert.equal(pruneFailedOutputs(null), 0);
   assert.equal(pruneFailedOutputs('/nonexistent/abs-failed-output'), 0);
+});
+
+test('a copy cut short by a file size limit is no copy', () => {
+  const dir = folder();
+  // A child under a 500 KiB file size limit writes 2 MB: it must say the
+  // write failed and leave no part of a copy, not return its path.
+  const module = new URL('../failed-output.mjs', import.meta.url).href;
+  const child = `const { saveFailedOutput } = await import(${JSON.stringify(module)});
+    console.log(JSON.stringify(saveFailedOutput('x'.repeat(2000015), { appId: 'a.b', version: '1.0', rowId: 5 }, { dir: ${JSON.stringify(dir)}, clean: o => o })));`;
+  const stdout = execFileSync('sh', ['-c', 'ulimit -f 500; exec "$0" --input-type=module -e "$1"', process.execPath, child], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(stdout), { note: 'writing it failed (EFBIG)' });
+  assert.deepEqual(fs.readdirSync(dir), []);
 });
 
 test('names hold only plain characters', () => {

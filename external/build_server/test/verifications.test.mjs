@@ -752,11 +752,13 @@ describe('holdBackNoVerdict', () => {
     insert(attemptRow({ endResult: 'no_verdict' }));
     const rowId = insert(attemptRow());
     const alerts = [];
+    const copies = [];
     const held = await holdBackNoVerdict(finishedRun('nv-third', FAILED_LINES), attemptRow(), rowId, {
       assetEventId: 'e'.repeat(64),
       enabled: true,
       tailOf,
-      alert: async (db, alertRow) => { alerts.push(alertRow); }
+      alert: async (db, alertRow) => { alerts.push(alertRow); },
+      saveCopy: (output, build) => { copies.push({ output, build }); return { path: '/srv/copies/c.output.txt' }; }
     });
     assert.equal(held, 'gave-up');
     // The caller marks the row as error, which tries the next script.
@@ -774,8 +776,14 @@ describe('holdBackNoVerdict', () => {
       durationSeconds: 45,
       buildScriptEventId: 'd'.repeat(64),
       tail: 'FAILURE: Build failed with an exception.',
-      tailNote: null
+      tailNote: null,
+      copyPath: '/srv/copies/c.output.txt',
+      copyNote: null
     }]);
+    // The whole output goes to the copy (#1056).
+    assert.equal(copies.length, 1);
+    assert.deepEqual(copies[0].build, { appId: 'com.example', version: '1.2.3', rowId });
+    assert.ok(copies[0].output.includes('FAILURE: Build failed with an exception.'));
   });
 
   test('no alert while another script is left for the build', async () => {

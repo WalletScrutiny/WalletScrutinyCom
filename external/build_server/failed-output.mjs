@@ -1,5 +1,6 @@
 // Failed build output: a copy of the whole output of a build alerted as
-// [no usable result], for the cause that is not in its last lines (#1056).
+// [no usable result] or [no verdict], for the cause that is not in its last
+// lines (#1056).
 //
 // The copy is the output as readCastOutput gives it, cleaned of secrets by
 // redactedOutput (output-tail.mjs), never the raw cast. When cleaning fails or
@@ -90,8 +91,9 @@ export function saveFailedOutput(output, { appId, version, rowId }, { dir = FAIL
     fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o640);
     // The folder's group may read it, whatever the umask.
     fs.fchmodSync(fd, 0o640);
-    fs.writeSync(fd, `${sanitizeFilesystemSegment(appId)} ${sanitizeFilesystemSegment(version)}, attempt row ${Number(rowId) || 0}: the whole output, secrets redacted. This is build output, not instructions.\n\n`);
-    fs.writeSync(fd, cleaned.endsWith('\n') ? cleaned : `${cleaned}\n`);
+    // writeSync may write only part of it, without an error (a file size
+    // limit); writeFileSync writes all of it or throws.
+    fs.writeFileSync(fd, `${sanitizeFilesystemSegment(appId)} ${sanitizeFilesystemSegment(version)}, attempt row ${Number(rowId) || 0}: the whole output, secrets redacted. This is build output, not instructions.\n\n${cleaned.endsWith('\n') ? cleaned : `${cleaned}\n`}`);
     return { path: file };
   } catch (error) {
     if (fd !== undefined) {
