@@ -143,21 +143,35 @@ document.addEventListener('DOMContentLoaded', function () {
   wrapMobilePlatformScopeBody();
   addSectionIcons();
 
-  document.querySelectorAll('[data-mobile-platform-scope]').forEach(function (scope) {
-    const tabs = scope.querySelectorAll('[data-mobile-tab]');
-    tabs.forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        showMobilePlatform(tab.getAttribute('data-mobile-tab'));
-        tabs.forEach(function (t) {
-          const active = t === tab;
-          t.classList.toggle('is-active', active);
-          t.setAttribute('aria-selected', active ? 'true' : 'false');
-        });
-      });
+  function selectMobileTab(platform) {
+    showMobilePlatform(platform);
+    document.querySelectorAll('[data-mobile-tab]').forEach(function (t) {
+      const active = t.getAttribute('data-mobile-tab') === platform;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  }
+
+  document.querySelectorAll('[data-mobile-tab]').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      selectMobileTab(tab.getAttribute('data-mobile-tab'));
     });
   });
 
-  if (hasMobileContentPanels) {
+  // A link ending in #iphone or #android opens that tab and scrolls to it.
+  // The "## iPhone" heading the browser would jump to is gone by now.
+  function selectTabFromHash() {
+    const platform = location.hash.slice(1).toLowerCase();
+    if (platform !== 'android' && platform !== 'iphone') return false;
+    const scope = document.querySelector('[data-mobile-platform-scope]');
+    if (!scope) return false;
+    selectMobileTab(platform);
+    scope.scrollIntoView({ block: 'start' });
+    return true;
+  }
+
+  if (!selectTabFromHash() && hasMobileContentPanels) {
     showMobilePlatform('android');
   }
+  window.addEventListener('hashchange', selectTabFromHash);
 });
