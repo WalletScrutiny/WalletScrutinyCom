@@ -72,7 +72,7 @@ describe('our verdicts besides reproduced', () => {
 
   test('a difference of our guessed build is never called not reproducible', () => {
     const badge = rebuildBadge(row(['ws', 'unknown-command']));
-    assert.equal(badge.textContent, 'differs from our build');
+    assert.equal(badge.textContent, 'not reproduced');
     assert.ok(badge.className.includes('dp-rb--unknown-command'));
     assert.doesNotMatch(badge.title, /not reproducible/);
     const tip = text(wsDetailLines({ by: 'ws', result: 'unknown-command', note: 'Rebuilt tarball differs: 1 of 4 files differ (index.js)' }));

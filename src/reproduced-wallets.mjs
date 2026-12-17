@@ -157,7 +157,7 @@ export const VERDICT_WORDS = {
   reproduced: ['Reproduced', 'Our build from source gave the same file the registry serves, byte for byte.'],
   almost: ['Almost reproduced', 'Only documentation or development-only package.json fields differ.'],
   'not-reproducible': ['Not reproducible', "Built with the publisher's own release steps, and the file still differs."],
-  'unknown-command': ['Not reproduced yet (build steps unknown)', "Our build finished but differs. We guessed the build steps, so the difference may be ours, not the package's."],
+  'unknown-command': ['Not reproduced', "Our build finished but differs. We guessed the build steps, so the difference may be ours, not the package's."],
   'unknown-no-output': ['Build did not finish', 'A step failed (finding the source, installing, building), so there was no file to compare.'],
   'unknown-unsupported': ['Cannot rebuild yet', "We can't build it this way yet: it is built from a workspace root, or the registry no longer has that version."],
 };
@@ -165,7 +165,7 @@ export const VERDICT_WORDS = {
 // The verdict on a row: a short name, colored like the dependency panel's, with what it means on hover
 const VERDICT_SHORT = {
   reproduced: 'Reproduced', almost: 'Almost', 'not-reproducible': 'Not reproducible',
-  'unknown-command': 'Build steps unknown', 'unknown-no-output': 'Build did not finish', 'unknown-unsupported': 'Cannot rebuild yet',
+  'unknown-command': 'Not reproduced', 'unknown-no-output': 'Build did not finish', 'unknown-unsupported': 'Cannot rebuild yet',
 };
 
 export function verdictBadge(verdict) {
