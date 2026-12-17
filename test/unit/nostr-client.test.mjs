@@ -214,7 +214,10 @@ describe('fetchEventsWithPaginationStatus', () => {
     await disconnectNostr();
     await connectNostr({
       relayUrls: [relayUrl],
-      poolOptions: { websocketImplementation, verifyEvent: () => true },
+      // nostr-tools 2.25.1 restarts a dropped relay's idle timer after the pool
+      // has let go of it, so destroy() cannot clear it. With the 20 s default,
+      // that timer kept the test run alive for 20 s.
+      poolOptions: { websocketImplementation, verifyEvent: () => true, idleTimeout: 50 },
     });
     try {
       return await fetchEventsWithPaginationStatus(
