@@ -16,7 +16,7 @@
     "node": ">= 22.22.3"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.7",
+    "@babel/core": "^8.1.8",
     "@babel/preset-env": "^8.1.5",
     "@napi-rs/canvas": "^1.2.1",
     "@perttu/app-store-scraper": "^2.1.0",
@@ -78,7 +78,7 @@
     "app-info-parser": "^1.1.6",
     "dompurify": "^3.5.1",
     "fflate": "^0.8.4",
-    "marked": "^18.4.1",
+    "marked": "^18.4.2",
     "nip07-awaiter": "^1.1.0",
     "nostr-tools": "2.25.1",
     "qrcode": "^1.5.4"
