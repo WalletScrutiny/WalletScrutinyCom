@@ -88,7 +88,8 @@ function* pages() {
 
 function collect() {
   const targets = new Map(); // source -> target
-  for (const { file, url, fm } of pages()) {
+  const all = [...pages()];
+  for (const { file, url, fm } of all) {
     const list = Array.isArray(fm.redirect_from) ? fm.redirect_from : (fm.redirect_from ? [fm.redirect_from] : []);
     for (const from of list) {
       const source = normalise(from);
@@ -97,6 +98,18 @@ function collect() {
       }
       targets.set(source, url);
     }
+  }
+  // A mobile page is named after its Android app, so /mobile/<iPhone appId>/
+  // would 404. Send it to the page with the iPhone tab open, unless a page or
+  // an explicit redirect already owns that URL. nginx matches map keys
+  // case-insensitively, so pages are compared case-folded.
+  const pageUrls = new Set(all.map(({ url }) => url.toLowerCase()));
+  for (const { url, fm } of all) {
+    const iphoneAppId = fm.iphone && fm.iphone.appId;
+    if (!iphoneAppId || !url.startsWith('/mobile/')) continue;
+    const source = normalise(`/mobile/${iphoneAppId}`);
+    if (pageUrls.has(source.toLowerCase()) || targets.has(source)) continue;
+    targets.set(source, `${url}#iphone`);
   }
   return [...targets.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
