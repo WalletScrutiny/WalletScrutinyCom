@@ -4,7 +4,7 @@
 // URL (?q=&type=&status=&sort=) so a view can be linked.
 
 import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
-import { filterDependencies, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
+import { filterDependencies, mergeVersions, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
 import { FEED_URL, VERDICT_WORDS, verdictBadge, usedByNote } from './reproduced-wallets.mjs';
 import { loadTip } from './source-analysis-export.mjs';
 import { el } from './html-utils.mjs';
@@ -17,15 +17,27 @@ function dayLabel(timestamp) {
   return new Date(timestamp * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+function link(url, text) {
+  return url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : el('span', {}, text);
+}
+
+/** One row: a package with one version, or with several (mergeVersions) that share everything but the note. */
 function rowNode(row, tip) {
-  const name = row.url
-    ? el('a', { href: row.url, target: '_blank', rel: 'noopener noreferrer' }, row.name)
-    : el('span', {}, row.name);
+  const { versions } = row;
+  const many = versions.length > 1;
+  const versionNodes = many
+    ? versions.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.version)])
+    : [versions[0].version];
+  const notes = new Set(versions.map(v => v.note));
+  const noteNodes = notes.size === 1
+    ? (versions[0].note ? [el('span', { className: 'all-deps__note' }, versions[0].note)] : [])
+    : versions.filter(v => v.note).map(v => el('span', { className: 'all-deps__note' }, `${v.version}: ${v.note}`));
   return el('li', { className: 'all-deps__row' },
-    el('span', { className: 'all-deps__package' }, name, ' ', el('span', { className: 'reproduced__version' }, row.version), ' ', verdictBadge(row.verdict)),
-    el('span', { className: 'all-deps__used' }, usedByNote(row, tip)),
+    el('span', { className: 'all-deps__package' }, link(versions[0].url, row.name), ' ',
+      el('span', { className: 'reproduced__version' }, ...versionNodes), ' ', verdictBadge(row.verdict)),
+    el('span', { className: 'all-deps__used' }, usedByNote({ ...row, version: versions.map(v => v.version).join(', ') }, tip)),
     el('time', { className: 'all-deps__date', datetime: new Date(row.date * 1000).toISOString(), title: 'When we tried it' }, row.date ? dayLabel(row.date) : ''),
-    row.note ? el('span', { className: 'all-deps__note' }, row.note) : null);
+    ...noteNodes);
 }
 
 /** Builds the controls and the list in [root] and keeps them in step with the URL. */
@@ -84,10 +96,11 @@ export function renderAllDependencies(root, result, tip = null, { location = win
     count.textContent = rows.length === result.rows.length
       ? `${rows.length.toLocaleString('en-US')} package versions tried.`
       : `${rows.length.toLocaleString('en-US')} of ${result.rows.length.toLocaleString('en-US')} package versions tried.`;
-    list.replaceChildren(...rows.slice(0, shown).map(row => rowNode(row, tip)));
+    const lines = mergeVersions(rows);
+    list.replaceChildren(...lines.slice(0, shown).map(line => rowNode(line, tip)));
     // the theme's .btn sets display, which wins over the hidden attribute
-    more.style.display = rows.length > shown ? '' : 'none';
-    more.textContent = `Show more (${(rows.length - shown).toLocaleString('en-US')} left)`;
+    more.style.display = lines.length > shown ? '' : 'none';
+    more.textContent = `Show more (${(lines.length - shown).toLocaleString('en-US')} left)`;
     if (!rows.length) {
       list.append(el('li', { className: 'reproduced__status' }, 'No package version matches.'));
     }

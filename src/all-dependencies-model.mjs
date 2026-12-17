@@ -71,3 +71,27 @@ export function searchFromState({ query, ecosystem = '', verdict, sort }) {
   const text = params.toString();
   return text ? `?${text}` : '';
 }
+
+/**
+ * Versions of one package with the same verdict, the same wallets using them and the same day
+ * tried, as one row where the first of them stands, with all their versions in [versions]
+ * (each { version, url, note }), in the order they came.
+ */
+export function mergeVersions(rows) {
+  const merged = [];
+  const byKey = new Map();
+  for (const row of rows) {
+    const wallets = [...(row.walletIds ?? [])].sort().join(',');
+    const key = JSON.stringify([row.ecosystem, row.name, row.verdict, row.date, row.wallets, wallets]);
+    const entry = { version: row.version, url: row.url, note: row.note };
+    const line = byKey.get(key);
+    if (line) {
+      line.versions.push(entry);
+    } else {
+      const fresh = { ...row, versions: [entry] };
+      byKey.set(key, fresh);
+      merged.push(fresh);
+    }
+  }
+  return merged;
+}
