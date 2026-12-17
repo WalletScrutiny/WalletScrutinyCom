@@ -51,7 +51,7 @@ export function rebuildIndex(data) {
 // (external/dep_rebuilder/db.mjs): almost (only docs or dev-only package.json fields differ),
 // not-reproducible (the publisher's own build, written down as a recipe, differs) and
 // unknown-command (our generic build differs: the command was our guess, not the publisher's).
-const RESULT_WORDS = { reproduced: 'reproduced', almost: 'almost', 'not-reproducible': 'not reproducible', 'unknown-command': 'differs', failed: 'failed' };
+const RESULT_WORDS = { reproduced: 'reproduced', almost: 'almost', 'not-reproducible': 'not reproducible', 'unknown-command': 'not reproduced', failed: 'failed' };
 const resultWords = (result) => RESULT_WORDS[result] || 'failed';
 const resultClass = (result) => (RESULT_WORDS[result] ? result : 'failed');
 
@@ -63,7 +63,7 @@ export function rebuildState(row) {
   return STATE_ORDER.find(s => row.claims.some(c => resultClass(c.result) === s));
 }
 
-const BADGE_WORDS = { almost: 'almost reproduced', 'not-reproducible': 'not reproducible', failed: 'rebuild failed', 'unknown-command': 'differs from our build' };
+const BADGE_WORDS = { almost: 'almost reproduced', 'not-reproducible': 'not reproducible', failed: 'rebuild failed', 'unknown-command': 'not reproduced' };
 
 function claimWords(c) {
   const who = CLAIMANTS[c.by]?.short || c.by;

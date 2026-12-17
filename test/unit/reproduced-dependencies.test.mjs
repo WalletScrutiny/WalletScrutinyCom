@@ -109,7 +109,7 @@ describe('the Dependencies tab', () => {
     const cells = [...root.querySelectorAll('table.reproduced__verdicts tr')].map(tr => [...tr.querySelectorAll('th, td')].map(c => c.textContent));
     assert.deepEqual(cells, [
       ['Status', 'Versions'],
-      ['Not reproduced yet (build steps unknown)', '1,200'],
+      ['Not reproduced', '1,200'],
       ['Build did not finish', '30'],
       ['Reproduced', '2'],
       ['Almost reproduced', '1'],
