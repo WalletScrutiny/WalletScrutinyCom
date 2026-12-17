@@ -37,7 +37,7 @@ export { buildVerificationContent };
 import { BLOSSOM_SERVER_URL, BLOSSOM_DOWNLOAD_TIMEOUT_MINUTES, QUEUE_TIMEOUT_HOURS, QUEUE_CONCURRENCY, QUEUE_DEBUG_TIMEOUT_MINUTES, QUEUE_STATUS_INTERVAL_MINUTES, BUILD_DIR_PREFIX, shouldForceRebuild, CAST_DIR, runsAsBuildUsers, buildUserFor, FEATURE_OUTAGE_RETRY, FEATURE_NO_VERDICT_RETRY, OUTAGE_RETRY_HOURS, OUTAGE_MAX_TRIES, CAST_UPLOAD_RETRY_WAITS_SECONDS } from './config/config.mjs';
 import { IOS_PLATFORM } from './ios/config.mjs';
 import { MAX_BUILD_FILE_BYTES, readBuildFileSync } from './build-files.mjs';
-import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForUser, shQuote } from './build-users.mjs';
+import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForAbs, prepareBuildDirForUser, shQuote } from './build-users.mjs';
 import { open as openZip } from 'yauzl';
 import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, hasFinishedAttemptForAsset, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
 import { alertFailedBuild, alertIfRegression, alertManyWaiting, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
@@ -1252,6 +1252,8 @@ async function runJobWithPreparation({
   // those names, and ABS would write through it into its own files.
   if (buildUser) {
     lockBuildDir(buildDirForThisVerification);
+  } else {
+    prepareBuildDirForAbs(buildDirForThisVerification);
   }
 
   let binaryFilePath = null;
