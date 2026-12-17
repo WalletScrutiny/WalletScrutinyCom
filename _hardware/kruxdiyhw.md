@@ -21,13 +21,21 @@ repository: https://github.com/selfcustody/krux
 bugbounty: 
 meta: ok
 verdict: sourceavailable
-date: 2026-10-30
+date: 2026-12-03
 signer: 
 twitter: selfcustodykrux
 social:
 - https://t.me/SC_Krux
 - https://bitcointalk.org/index.php?topic=5350905.0
-builds: 
+builds:
+- arch: k210
+  # One release zip holds the firmware of every device; the script builds and compares all of them.
+  # A firmware.bin or kboot.kfpkg from the zip is matched to its device by hash.
+  types:
+    all:
+    - krux-v*.zip
+    - firmware.bin
+    - kboot.kfpkg
 features:
 - selfBuild
 - multiSig
