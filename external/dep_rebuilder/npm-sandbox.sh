@@ -66,6 +66,23 @@ pack_to() {
   mv "$tgz" "$1"
 }
 
+# pnpm 10 writes lockfile version 9 as pnpm 9 does, but keeps the repository's settings
+# (patchedDependencies, overrides) in pnpm-workspace.yaml, where pnpm 9 does not read them:
+# pnpm 9 then refuses the lockfile. Only when the version was guessed from the lockfile, and
+# only on that refusal, pnpm 10 installs.
+pnpm_install() {
+  echo "== pnpm@$PNPMV install --ignore-scripts"
+  (cd /work && npm install -g --ignore-scripts "pnpm@$PNPMV" >/dev/null 2>&1)
+  if [ "$PNPM_GUESSED" != 9 ]; then pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile; return; fi
+  pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile 2>&1 | tee /work/pnpm-install.log; rc=${PIPESTATUS[0]}
+  if [ "$rc" = 0 ]; then return; fi
+  grep -q ERR_PNPM_LOCKFILE_CONFIG_MISMATCH /work/pnpm-install.log || exit "$rc"
+  PNPMV=10
+  echo "== pnpm@$PNPMV install --ignore-scripts (pnpm 9 does not read this lockfile's settings)"
+  (cd /work && npm install -g --ignore-scripts "pnpm@$PNPMV" >/dev/null 2>&1)
+  pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+}
+
 # The licence files of a directory, as lerna and pnpm look for them: LICENSE or LICENCE in any
 # case, with or without an extension. Regular files only, never a link.
 licences() { find "$1" -maxdepth 1 -type f -iname 'licen[sc]e*' | sed 's|.*/||' | grep -i -E '^licen[sc]e(\.[^/]*)?$' | sort; }
@@ -166,10 +183,12 @@ install)
     BEFORE=$(cd /work && npm view "$NAME@$VERSION" time --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const t=JSON.parse(s)[process.argv[1]]||"";process.stdout.write(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(t)?t:"")}catch(e){}})' "$VERSION" || true)
     # The pnpm the repository names (packageManager), else the one that writes its lockfile's version
     PNPMV=$(node -p 'const m=/^pnpm@(\d+\.\d+\.\d+)(\+|$)/.exec(require("/work/src/package.json").packageManager||"");m?m[1]:""' 2>/dev/null || true)
+    PNPM_GUESSED=
     if [ -z "$PNPMV" ] && [ -f pnpm-lock.yaml ]; then
       case "$(sed -n 's/^lockfileVersion: *.\{0,1\}\([0-9.]*\).*/\1/p' pnpm-lock.yaml | head -1)" in 9*) PNPMV=9;; 6*) PNPMV=8;; 5.4*|5.3*) PNPMV=7;; *) PNPMV=6;; esac
+      PNPM_GUESSED=$PNPMV
     fi
-    if [ -f pnpm-lock.yaml ]; then echo "== pnpm@$PNPMV install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts "pnpm@$PNPMV" >/dev/null 2>&1); pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+    if [ -f pnpm-lock.yaml ]; then pnpm_install
     elif [ -f yarn.lock ] && YARNV=$(manifest yarn /work/src) && [ -n "$YARNV" ]; then yarn_install
     elif [ -f yarn.lock ]; then echo "== yarn install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts yarn@1 >/dev/null 2>&1); yarn install --frozen-lockfile --ignore-scripts
     elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then echo "== npm ci --ignore-scripts"; npm ci --ignore-scripts || npm install --ignore-scripts
