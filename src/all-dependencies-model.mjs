@@ -1,0 +1,63 @@
+// /dependencies/: every package version our dependency rebuilder tried (the rows of
+// dependencyRows, from rebuilds.json), found by name, narrowed to one verdict and sorted.
+
+export const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name) || compareVersions(a.version, b.version),
+  wallets: (a, b) => (b.wallets ?? 0) - (a.wallets ?? 0) || SORTS.name(a, b),
+  newest: (a, b) => b.date - a.date || SORTS.name(a, b),
+};
+export const DEFAULT_SORT = 'name';
+
+/** 1.10.0 after 1.9.0: numeric parts compared as numbers, the rest as text. */
+export function compareVersions(a, b) {
+  return a.localeCompare(b, 'en', { numeric: true });
+}
+
+/** The search box's text split into words, lower case; "name@1.2" is a name and a version. */
+function terms(query) {
+  return String(query ?? '').toLowerCase().split(/[\s@]+/).filter(Boolean);
+}
+
+/** Does the row's package name or version contain every word of the search, a scoped name's "@" left out? */
+function matches(row, words) {
+  const text = `${row.name.toLowerCase()} ${row.version.toLowerCase()}`;
+  return words.every(word => text.includes(word));
+}
+
+/**
+ * The rows for the page's search ([query]), status ([verdict], '' for all) and [sort], plus
+ * the versions per verdict among the search's matches, so each status shows what picking it gives.
+ */
+export function filterDependencies(rows, { query = '', verdict = '', sort = DEFAULT_SORT } = {}) {
+  const words = terms(query);
+  const found = words.length ? rows.filter(row => matches(row, words)) : rows;
+  const counts = {};
+  for (const row of found) {
+    counts[row.verdict] = (counts[row.verdict] ?? 0) + 1;
+  }
+  const shown = verdict ? found.filter(row => row.verdict === verdict) : [...found];
+  shown.sort(SORTS[sort] ?? SORTS[DEFAULT_SORT]);
+  return { rows: shown, counts, matched: found.length };
+}
+
+/** The page state in its URL (?q=&status=&sort=), anything unknown left at its default. */
+export function stateFromSearch(search, verdicts) {
+  const params = new URLSearchParams(search);
+  const verdict = params.get('status') ?? '';
+  const sort = params.get('sort') ?? DEFAULT_SORT;
+  return {
+    query: params.get('q') ?? '',
+    verdict: verdicts.includes(verdict) ? verdict : '',
+    sort: Object.hasOwn(SORTS, sort) ? sort : DEFAULT_SORT,
+  };
+}
+
+/** The URL's query for a state, defaults left out ('' when all are defaults). */
+export function searchFromState({ query, verdict, sort }) {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set('q', query.trim());
+  if (verdict) params.set('status', verdict);
+  if (sort !== DEFAULT_SORT) params.set('sort', sort);
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}

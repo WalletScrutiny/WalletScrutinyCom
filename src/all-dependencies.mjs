@@ -1,0 +1,137 @@
+// /dependencies/: every package version our dependency rebuilder tried, from the same
+// rebuilds.json as the Dependencies tab of /reproduced/, with a search box, a status
+// filter and a sort. The page state lives in its URL (?q=&status=&sort=) so a view can be linked.
+
+import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
+import { filterDependencies, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
+import { FEED_URL, VERDICT_WORDS, verdictBadge, usedByNote } from './reproduced-wallets.mjs';
+import { loadTip } from './source-analysis-export.mjs';
+import { el } from './html-utils.mjs';
+
+const PAGE_ROWS = 100;
+const VERDICTS = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS];
+const SORT_LABELS = { name: 'Name', wallets: 'Most wallets', newest: 'Newest tried' };
+
+function dayLabel(timestamp) {
+  return new Date(timestamp * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function rowNode(row, tip) {
+  const name = row.url
+    ? el('a', { href: row.url, target: '_blank', rel: 'noopener noreferrer' }, row.name)
+    : el('span', {}, row.name);
+  return el('li', { className: 'all-deps__row' },
+    el('span', { className: 'all-deps__package' }, name, ' ', el('span', { className: 'reproduced__version' }, row.version), ' ', verdictBadge(row.verdict)),
+    el('span', { className: 'all-deps__used' }, usedByNote(row, tip)),
+    el('time', { className: 'all-deps__date', datetime: new Date(row.date * 1000).toISOString(), title: 'When we tried it' }, row.date ? dayLabel(row.date) : ''),
+    row.note ? el('span', { className: 'all-deps__note' }, row.note) : null);
+}
+
+/** Builds the controls and the list in [root] and keeps them in step with the URL. */
+export function renderAllDependencies(root, result, tip = null, { location = window.location, history = window.history } = {}) {
+  if (!result) {
+    root.replaceChildren(el('p', { className: 'reproduced__status' }, 'The rebuild results could not be read.'));
+    return;
+  }
+  if (!result.rows.length) {
+    root.replaceChildren(el('p', { className: 'reproduced__status' }, 'No dependency has been rebuilt yet.'));
+    return;
+  }
+  const state = stateFromSearch(location.search, VERDICTS);
+  let shown = PAGE_ROWS;
+
+  const search = el('input', {
+    type: 'search', className: 'all-deps__search', placeholder: 'Find a package, e.g. react or lodash@4.17.21',
+    'aria-label': 'Find a package by name or version', value: state.query,
+  });
+  const sort = el('select', { className: 'all-deps__sort', 'aria-label': 'Sort by' },
+    ...Object.entries(SORT_LABELS).map(([value, label]) => el('option', { value, ...(value === state.sort ? { selected: '' } : {}) }, label)));
+  const statuses = el('div', { className: 'all-deps__statuses', role: 'group', 'aria-label': 'Show only one status' });
+  const count = el('p', { className: 'all-deps__count', 'aria-live': 'polite' });
+  const list = el('ul', { className: 'all-deps__list' });
+  const more = el('button', { type: 'button', className: 'btn btn--primary reproduced__more' });
+
+  const statusButton = (verdict, label, n) => {
+    const button = el('button', {
+      type: 'button', className: `all-deps__status${verdict ? ` all-deps__status--${verdict}` : ''}`,
+      'aria-pressed': String(state.verdict === verdict), title: verdict ? VERDICT_WORDS[verdict][1] : 'Every status',
+    }, label, ' ', el('span', { className: 'all-deps__status-count' }, n.toLocaleString('en-US')));
+    button.addEventListener('click', () => {
+      state.verdict = verdict;
+      update();
+    });
+    return button;
+  };
+
+  function update({ keepShown = false } = {}) {
+    if (!keepShown) {
+      shown = PAGE_ROWS;
+    }
+    const { rows, counts, matched } = filterDependencies(result.rows, state);
+    statuses.replaceChildren(statusButton('', 'All', matched),
+      ...VERDICTS.filter(v => counts[v] || v === state.verdict).map(v => statusButton(v, VERDICT_WORDS[v][0], counts[v] ?? 0)));
+    count.textContent = rows.length === result.rows.length
+      ? `${rows.length.toLocaleString('en-US')} package versions tried.`
+      : `${rows.length.toLocaleString('en-US')} of ${result.rows.length.toLocaleString('en-US')} package versions tried.`;
+    list.replaceChildren(...rows.slice(0, shown).map(row => rowNode(row, tip)));
+    more.hidden = rows.length <= shown;
+    more.textContent = `Show more (${(rows.length - shown).toLocaleString('en-US')} left)`;
+    if (!rows.length) {
+      list.append(el('li', { className: 'reproduced__status' }, 'No package version matches.'));
+    }
+    const query = searchFromState(state);
+    if (query !== location.search && !(query === '' && location.search === '?')) {
+      history.replaceState(null, '', `${location.pathname}${query}${location.hash}`);
+    }
+  }
+
+  let timer = null;
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      state.query = search.value;
+      update();
+    }, 150);
+  });
+  sort.addEventListener('change', () => {
+    state.sort = sort.value;
+    update();
+  });
+  more.addEventListener('click', () => {
+    shown += PAGE_ROWS;
+    update({ keepShown: true });
+  });
+
+  root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, sort), statuses, count, list, more);
+  update();
+}
+
+let loaded = false;
+
+export async function loadAllDependencies(fetchImpl = fetch, tipLoader = loadTip) {
+  const root = document.getElementById('allDependencies');
+  if (!root || loaded) {
+    return;
+  }
+  loaded = true;
+  const tip = tipLoader();
+  try {
+    const response = await fetchImpl(FEED_URL, { cache: 'no-cache' });
+    if (response.status === 404) {
+      root.replaceChildren(el('p', { className: 'reproduced__status' }, 'No dependency has been rebuilt yet.'));
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    renderAllDependencies(root, dependencyRows(await response.json()), await tip);
+  } catch (error) {
+    console.warn('Rebuilt dependencies not available', error);
+    loaded = false;
+    renderAllDependencies(root, null);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('verificationsUILoaded', () => { void loadAllDependencies(); }, { once: true });
+}

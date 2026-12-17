@@ -55,6 +55,7 @@ module.exports = (env, argv) => {
           './src/assets-table-hash.mjs',
           './src/build-verifications.mjs',
           './src/reproduced-wallets.mjs',
+          './src/all-dependencies.mjs',
           './src/source-analysis-export.mjs',
           './src/assets-table.js',
           './src/preview-button.js',

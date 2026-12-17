@@ -124,12 +124,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('verificationsUILoaded', () => { if (window.allAssetInformation) { void paint(); } });
 }
 
-const FEED_URL = `${(typeof window !== 'undefined' && window.WS_DEP_REBUILDER_BASE) || '/api/dep-rebuilder'}/rebuilds.json`;
+export const FEED_URL = `${(typeof window !== 'undefined' && window.WS_DEP_REBUILDER_BASE) || '/api/dep-rebuilder'}/rebuilds.json`;
 
 // "used by 3 wallets", with the info icon of the wallet page's Used by that lists them in the
 // panel's tip when the row names them and [tip] (loadTip) is there. One entry per listing,
 // by name; built when it opens, so it names the wallets allWallets.js brought in meanwhile.
-function usedByNote(row, tip) {
+export function usedByNote(row, tip) {
   if (!row.wallets) {
     return '';
   }
@@ -153,7 +153,7 @@ function usedByNote(row, tip) {
 }
 
 // Each status with what it means, for the info tip next to it
-const VERDICT_WORDS = {
+export const VERDICT_WORDS = {
   reproduced: ['Reproduced', 'Our build from source gave the same file the registry serves, byte for byte.'],
   almost: ['Almost reproduced', 'Only documentation or development-only package.json fields differ.'],
   'not-reproducible': ['Not reproducible', "Built with the publisher's own release steps, and the file still differs."],
@@ -168,7 +168,7 @@ const VERDICT_SHORT = {
   'unknown-command': 'Build steps unknown', 'unknown-no-output': 'Build did not finish', 'unknown-unsupported': 'Cannot rebuild yet',
 };
 
-function verdictBadge(verdict) {
+export function verdictBadge(verdict) {
   return el('span', { className: `reproduced__verdict reproduced__verdict--${verdict}`, title: VERDICT_WORDS[verdict][1] }, VERDICT_SHORT[verdict]);
 }
 

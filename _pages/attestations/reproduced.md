@@ -54,18 +54,7 @@ permalink: /reproduced/
   .reproduced__avatar .profile-circle-container { display: block; }
   .reproduced__avatar .profile-circle { display: block; width: 22px; height: 22px; margin: 0; }
   .reproduced__avatar:last-of-type { margin-right: .3em; }
-  .reproduced__version { font-variant-numeric: tabular-nums; opacity: .8; }
-  /* clear gaps between name, version and tag, wider than the plain spaces in the text */
-  .reproduced__version, .reproduced__platform, .reproduced__verdict { margin-left: .5em; }
-  .reproduced__more { display: block; margin: 1em auto 0; }
-  /* a row's verdict on a filled background, white text, like the wallet verdict badges (all >= 4.5:1 against white) */
-  .reproduced__verdict { display: inline-block; padding: 0 .6em; border-radius: 999px; font-size: .75em; font-weight: 600; line-height: 1.5; color: #fff; background: var(--badge-wip, #5c6670); cursor: help; }
-  .reproduced__verdict--reproduced { background: #1e8449; }
-  .reproduced__verdict--almost { background: var(--badge-source-available, #0f766e); }
-  .reproduced__verdict--not-reproducible { background: #c0392b; }
-  .reproduced__verdict--unknown-command { background: #b45309; }
-  .reproduced__verdict--unknown-no-output { background: var(--badge-wip, #5c6670); }
-  .reproduced__verdict--unknown-unsupported { background: var(--badge-indifferent, #3d506d); }
+  {% include reproduced-verdicts.css %}
   @media (max-width: 600px) {
     .reproduced__row { grid-template-columns: 1fr; }
   }

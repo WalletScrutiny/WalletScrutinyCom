@@ -1,0 +1,65 @@
+import './setup.mjs';
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { filterDependencies, stateFromSearch, searchFromState, compareVersions } from '../../src/all-dependencies-model.mjs';
+
+const VERDICTS = ['reproduced', 'almost', 'unknown-command'];
+const row = (name, version, verdict, date = 0, wallets = null) => ({ ecosystem: 'npm', name, version, verdict, date, wallets });
+const rows = [
+  row('react', '18.2.0', 'reproduced', 30, 2),
+  row('react', '18.10.0', 'almost', 20, 5),
+  row('@babel/core', '7.0.0', 'unknown-command', 10, 9),
+  row('react-dom', '18.2.0', 'reproduced', 40, 1),
+];
+const names = r => r.rows.map(x => `${x.name}@${x.version}`);
+
+describe('filterDependencies', () => {
+  test('by name with 1.10 after 1.9, all statuses, counts per verdict', () => {
+    const r = filterDependencies(rows);
+    assert.deepEqual(names(r), ['@babel/core@7.0.0', 'react@18.2.0', 'react@18.10.0', 'react-dom@18.2.0']);
+    assert.deepEqual(r.counts, { reproduced: 2, almost: 1, 'unknown-command': 1 });
+    assert.equal(r.matched, 4);
+  });
+
+  test('the search narrows the counts; the status narrows only the rows', () => {
+    const r = filterDependencies(rows, { query: 'React', verdict: 'reproduced' });
+    assert.deepEqual(names(r), ['react@18.2.0', 'react-dom@18.2.0']);
+    assert.deepEqual(r.counts, { reproduced: 2, almost: 1 });
+    assert.equal(r.matched, 3);
+  });
+
+  test('name@version and a scoped name are found', () => {
+    assert.deepEqual(names(filterDependencies(rows, { query: 'react@18.10' })), ['react@18.10.0']);
+    assert.deepEqual(names(filterDependencies(rows, { query: '@babel/core' })), ['@babel/core@7.0.0']);
+    assert.deepEqual(names(filterDependencies(rows, { query: 'vue' })), []);
+  });
+
+  test('most wallets and newest first', () => {
+    assert.deepEqual(names(filterDependencies(rows, { sort: 'wallets' })), ['@babel/core@7.0.0', 'react@18.10.0', 'react@18.2.0', 'react-dom@18.2.0']);
+    assert.deepEqual(names(filterDependencies(rows, { sort: 'newest' })), ['react-dom@18.2.0', 'react@18.2.0', 'react@18.10.0', '@babel/core@7.0.0']);
+  });
+
+  test('does not reorder the rows it was given', () => {
+    const before = rows.map(x => x.name);
+    filterDependencies(rows, { sort: 'name' });
+    assert.deepEqual(rows.map(x => x.name), before);
+  });
+});
+
+describe('page state in the URL', () => {
+  test('round trip, defaults left out', () => {
+    const state = { query: ' lodash ', verdict: 'almost', sort: 'wallets' };
+    assert.equal(searchFromState(state), '?q=lodash&status=almost&sort=wallets');
+    assert.deepEqual(stateFromSearch('?q=lodash&status=almost&sort=wallets', VERDICTS), { query: 'lodash', verdict: 'almost', sort: 'wallets' });
+    assert.equal(searchFromState({ query: '', verdict: '', sort: 'name' }), '');
+  });
+
+  test('an unknown status or sort falls back to the default', () => {
+    assert.deepEqual(stateFromSearch('?status=constructor&sort=__proto__', VERDICTS), { query: '', verdict: '', sort: 'name' });
+  });
+});
+
+test('compareVersions', () => {
+  assert.ok(compareVersions('1.9.0', '1.10.0') < 0);
+});
