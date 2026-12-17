@@ -151,7 +151,7 @@ One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`):
 | Phase | Network | What runs |
 |---|---|---|
 | clone | yes | `git clone` and checkout; no repository code |
-| install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open. Without a lockfile, `npm install --before=<publish time>`: the dependencies as the publisher got them. pnpm in the version `packageManager` names, else the one that writes the lockfile's version |
+| install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open. Without a lockfile, `npm install --before=<publish time>`: the dependencies as the publisher got them. pnpm in the version `packageManager` names, else the one that writes the lockfile's version. Yarn 3 and newer in the version `packageManager` names, with `--immutable --mode=skip-build`; without that field, or for Yarn 2, Yarn 1 as before |
 | build | **none** | the package's own `prepare` / `prepublishOnly` (when that fails, as tests or lint do offline: `build`), then `npm pack --offline` |
 | after-build | **none** | only when that is not the published package: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again |
 
@@ -167,10 +167,17 @@ running it against the sandbox:
 | `.npmrc` with `onload-script=` | npm 6 and older load that module at start | `npm_config_onload_script=false` |
 | a dependency on a git repository | npm clones it and runs its `prepare` script, with or without `--ignore-scripts` (npm 6 and 10 both) | the package is not installed and fails (`manifest-check.js`) |
 | a directory named `package.json` | Node loads its `index.js` when the manifest is `require`d | the manifest is read as data |
+| Yarn 3 and newer: `preinstall` / `install` / `postinstall` in the repository's own `package.json` or a workspace member's | yarn runs them on install, also with `enableScripts: false`, which only covers other packages | `--mode=skip-build` |
+| Yarn 3 and newer: `.yarnrc.yml` with `plugins` | yarn loads those files at start | for the install, `.yarnrc.yml` holds only the settings `manifest-check.js` knows (linker, hoisting, package extensions, registry, catalogs); the repository's file is put back for the build step |
+| Yarn 4: `.yarnrc.yml` with `enableConstraintsChecks` | yarn runs `yarn.config.cjs` after the install | same: the setting is not on the list |
+| Yarn 3 and newer: a git repository in `yarn.lock` | yarn clones it and packs it, which runs its `prepack` and `postinstall`, also with `--mode=skip-build` (3.8.7, 4.0.2) | the package is not installed and fails (`manifest-check.js` reads every `resolution:` line) |
+| Yarn 3 and newer: an `exec:` dependency, also inside a `patch:` | yarn runs the script it names when it fetches | same |
 
 What the registry says is the publisher's word and is checked before it is used:
 the npm version must be a plain version (it goes into `npm install -g npm@…`),
-the package directory a plain path, a commit a full commit id.
+the package directory a plain path, a commit a full commit id. The same for the
+Yarn version in the repository's `packageManager` (it goes into
+`npm install -g @yarnpkg/cli-dist@…`).
 
 `manifest-check.js` reads the manifests (the package's, the repository's, every
 member's in a workspace: dependencies, peer and optional ones, overrides and
@@ -178,6 +185,10 @@ resolutions) and the lockfiles before the install. A dependency passes only in a
 form known to be a registry version or a path in the repository; a git URL in
 any spelling, `user/repo`, a remote tarball or a form the check does not know is
 named in the log and the package fails.
+The check of a Yarn 3 `yarn.lock` reads lines, and relies on one thing it does
+not do itself: `yarn install --immutable` stops at a lockfile that is not written
+the way Yarn writes it, before it fetches anything (run against 3.0.0, 3.8.7,
+4.0.2 and 4.14.1).
 
 This list is what was found, not a proof that there is no other way. One gap is
 known: without a lockfile, a registry package that itself depends on a git
