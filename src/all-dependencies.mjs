@@ -21,19 +21,16 @@ function link(url, text) {
   return url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : el('span', {}, text);
 }
 
-/** One row: a package with one version, or with several (mergeVersions) that share everything but the note. */
+/** One row: a package with one version, or with several (mergeVersions) that share everything but the note; each version links to its registry page. */
 function rowNode(row, tip) {
   const { versions } = row;
-  const many = versions.length > 1;
-  const versionNodes = many
-    ? versions.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.version)])
-    : [versions[0].version];
+  const versionNodes = versions.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.version)]);
   const notes = new Set(versions.map(v => v.note));
   const noteNodes = notes.size === 1
     ? (versions[0].note ? [el('span', { className: 'all-deps__note' }, versions[0].note)] : [])
     : versions.filter(v => v.note).map(v => el('span', { className: 'all-deps__note' }, `${v.version}: ${v.note}`));
   return el('li', { className: 'all-deps__row' },
-    el('span', { className: 'all-deps__package' }, link(versions[0].url, row.name), ' ',
+    el('span', { className: 'all-deps__package' }, row.name, ' ',
       el('span', { className: 'reproduced__version' }, ...versionNodes), ' ', verdictBadge(row.verdict)),
     el('span', { className: 'all-deps__used' }, usedByNote({ ...row, version: versions.map(v => v.version).join(', ') }, tip)),
     el('time', { className: 'all-deps__date', datetime: new Date(row.date * 1000).toISOString(), title: 'When we tried it' }, row.date ? dayLabel(row.date) : ''),

@@ -29,6 +29,7 @@ permalink: /dependencies/
   .all-deps__list { list-style: none; margin: 0; padding: 0; }
   .all-deps__row { display: grid; grid-template-columns: 1fr auto 7.5em; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
   .all-deps__package { overflow-wrap: anywhere; }
+  .all-deps__package .reproduced__version { font-size: .85em; }
   .all-deps__used, .all-deps__date, .all-deps__note { color: var(--neutral-3); font-size: .9em; }
   .all-deps__date { text-align: right; }
   .all-deps__note { grid-column: 1 / -1; font-size: .8em; }
