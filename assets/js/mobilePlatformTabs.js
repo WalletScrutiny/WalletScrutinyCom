@@ -154,7 +154,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
   document.querySelectorAll('[data-mobile-tab]').forEach(function (tab) {
     tab.addEventListener('click', function () {
-      selectMobileTab(tab.getAttribute('data-mobile-tab'));
+      const platform = tab.getAttribute('data-mobile-tab');
+      selectMobileTab(platform);
+      // Keep the URL shareable: copying it opens the same tab. replaceState
+      // neither scrolls nor adds a Back step per click.
+      history.replaceState(null, '', '#' + platform);
     });
   });
 
