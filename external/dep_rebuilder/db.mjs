@@ -97,6 +97,11 @@ export function openDb(file = DB_PATH) {
       WHERE result = 'failed' AND note LIKE 'Rebuilt tarball differs%' AND note LIKE '%; all explained: line endings only';
       INSERT INTO meta (key, value) VALUES ('line_endings_reproduced', datetime('now'));`);
   }
+  if (!db.prepare(`SELECT 1 FROM meta WHERE key = 'build_must_run'`).get()) {
+    // From here on a package with a build script is reproduced only after that script ran (rebuild.mjs).
+    // The results of before are built once more (UNCONFIRMED below); until then they stay as they are.
+    db.exec(`INSERT INTO meta (key, value) VALUES ('build_must_run', datetime('now'))`);
+  }
   return db;
 }
 
@@ -121,9 +126,16 @@ const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase,
 // would try the version again, so the generic build takes it back.
 const ORPHANED = `r.result != 'reproduced' AND r.recipe IS NOT NULL AND r.recipe NOT IN (SELECT value FROM json_each(@keys))`;
 
+// Reproduced by the generic build before the rule that a build script has to run, in the one step that
+// then ran none for a package whose source already packed to the published one. The note says " after …"
+// when the later step, which runs the build script, gave the result: those stand. The others are built
+// once more; most have no build script and come out the same.
+const UNCONFIRMED = `r.result = 'reproduced' AND r.recipe IS NULL AND IFNULL(r.note, '') NOT LIKE '% after %'
+  AND r.finished_at < IFNULL((SELECT value FROM meta WHERE key = 'build_must_run'), '')`; // (IFNULL: no such key must compare as "no")
+
 /**
  * Versions still to build: most wallets first, then name and version. Google's and earlier results are
- * skipped unless retry. `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
+ * skipped unless retry (a result of before the build rule, UNCONFIRMED, is not skipped). `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
  * that is the failure of any other recipe then counts as not tried. `match`: only names that contain this text.
  */
 export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scope = 'app', minWallets = 1, recipeKeys = null, match = '' } = {}) {
@@ -134,7 +146,7 @@ export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scop
     WHERE c.ecosystem = @ecosystem AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
       AND NOT EXISTS (SELECT 1 FROM google g WHERE g.ecosystem = c.ecosystem AND g.name = c.name AND g.version = c.version)
       AND NOT EXISTS (SELECT 1 FROM rebuilds r WHERE r.ecosystem = c.ecosystem AND r.name = c.name AND r.version = c.version
-        AND ${retry ? `r.result = 'reproduced'` : tried})
+        AND ${retry ? `r.result = 'reproduced'` : tried} AND NOT (${UNCONFIRMED}))
     ORDER BY c.${col} DESC, c.name, c.version LIMIT @limit`).all({ ecosystem, minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
 }
 

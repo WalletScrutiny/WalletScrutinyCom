@@ -14,6 +14,7 @@ import { sandboxArgs, runPhase, removeTree, CONTAINER_CLI, LIMITS } from './sand
 const LOG_LIMIT = 200000;
 const MAX_TARBALL_BYTES = 256 * 2 ** 20; // the host reads the rebuilt tarball into memory to compare it
 const AFTER_BUILD = 'after-build.tgz'; // npm-sandbox.sh: the package packed again after the steps publishers run before `npm publish` (build, clean-publish)
+const BUILD_FAILED = 'build-failed'; // npm-sandbox.sh leaves this in the output directory when the package's hooks and its build script failed and the source was packed as it is
 // how close a comparison is to the published package, lower is closer: reproduced, then only harmless-looking differences, then the number of differing files
 const distance = (cmp) => [reproducedNote(cmp) ? 0 : cmp.explainedOnly ? 1 : 2, cmp.missing.length + cmp.extra.length + cmp.changed.length];
 const closer = (a, b) => { const [x, y] = [distance(a), distance(b)]; return x[0] < y[0] || (x[0] === y[0] && x[1] <= y[1]); };
@@ -137,10 +138,10 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
     const name2 = `${cname}-${p.phase}`;
     return runPhase({
       cli, name: name2, logFile, workDir, outDir: p.out ? outDir : null, limits,
-      args: sandboxArgs({ image: p.image, name: name2, workDir, outDir: p.out ? outDir : null, env: { ...env, PHASE: p.phase }, network: p.network, cli, limits }),
+      args: sandboxArgs({ image: p.image, name: name2, workDir, outDir: p.out ? outDir : null, env: { ...env, ...p.env, PHASE: p.phase }, network: p.network, cli, limits }),
     });
   };
-  let run = { code: 0 }, failedPhase = null, workspaceMember = false;
+  let run = { code: 0 }, failedPhase = null, workspaceMember = false, unhookedBuild = false;
   for (const p of phases) {
     run = await runIn(p);
     if (run.code !== 0 || run.timedOut || run.tooBig) { failedPhase = p.phase; break; }
@@ -150,6 +151,7 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
       // at \n only, and the last of each: the script prints them after git's own output.
       const said = (what) => boundedLog(logFile).split('\n').filter(l => l.startsWith(what)).pop()?.slice(what.length);
       workspaceMember = said('== workspace member: ') != null;
+      unhookedBuild = said('== build script: ') != null; // a "build" script that nothing npm runs at pack calls
       const cloned = /^[0-9a-f]{40}(?= |$)/.exec(said('commit ') || '')?.[0]; // the commit that was checked out
       if (cloned) row.commit = cloned;
       // where the package is, when that is not where the registry says
@@ -190,21 +192,36 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
   // after it is judged instead when it is closer to the published package. A step that fails,
   // runs out of time, leaves nothing readable or differs in more files changes nothing: the
   // first comparison stands.
-  if (!reproducedNote(cmp)) {
+  //
+  // The published package, but the package's build script has not run (no publish hook calls
+  // it, or it failed and the source was packed as it is): then the files in git are the
+  // published ones, built files included, and nothing yet shows that the build makes them.
+  // The step runs for these too, the build script has to finish in it, and what is packed
+  // after it is judged, whatever it is. No build, no "reproduced".
+  const sourceIsPublished = Boolean(reproducedNote(cmp));
+  const mustBuild = sourceIsPublished && (unhookedBuild || fs.existsSync(path.join(outDir, BUILD_FAILED)));
+  let unconfirmed = '';
+  if (!sourceIsPublished || mustBuild) {
     removeTree(path.join(outDir, AFTER_BUILD)); // whatever the build step left under that name
-    const again = await runIn({ phase: 'after-build', image, network: 'none', out: true });
+    const again = await runIn({ phase: 'after-build', image, network: 'none', out: true, env: mustBuild ? { MUST_BUILD: '1' } : {} });
     const builtFile = path.join(outDir, AFTER_BUILD);
+    let after = null;
     if (again.code === 0 && !again.timedOut && !again.tooBig && fs.readdirSync(outDir).includes(AFTER_BUILD) && !unreadable(builtFile)) {
-      try {
-        const after = compareTarballs(registryBuf, fs.readFileSync(builtFile));
-        if (closer(after, cmp)) { cmp = after; how = ' after its pre-publish steps'; }
-      } catch (e) { /* the first comparison stands */ }
+      try { after = compareTarballs(registryBuf, fs.readFileSync(builtFile)); } catch (e) { /* the first comparison stands */ }
     }
-    boundedLog(logFile);
+    const afterLog = boundedLog(logFile);
+    if (mustBuild) {
+      unconfirmed = 'the tagged source as it is packs to the published package';
+      if (!after) {
+        const why = again.timedOut ? `did not finish in ${limits.phaseMs / 60000} minutes` : `failed: ${failureLine(afterLog).slice(0, 160)}`;
+        return done('failed', `Not confirmed by a build: ${unconfirmed}, but its build script ${why}`.slice(0, 400), 'build');
+      }
+      cmp = after; how = ' after its pre-publish steps';
+    } else if (after && closer(after, cmp)) { cmp = after; how = ' after its pre-publish steps'; }
   }
   // (cut: file names are the build's, and as long as it likes)
   fs.appendFileSync(logFile, `== comparison${how} ${JSON.stringify({ ...cmp, missing: cmp.missing.slice(0, 50), extra: cmp.extra.slice(0, 50), changed: cmp.changed.slice(0, 50) }).slice(0, 20000)}\n`);
   if (reproducedNote(cmp)) return done('reproduced', `${reproducedNote(cmp)}${how}`);
   if (workspaceMember) return notBuilt(diffNote(cmp));
-  return done('failed', `Rebuilt tarball differs${how}: ${diffNote(cmp)}`.slice(0, 400), 'compare');
+  return done('failed', `Rebuilt tarball differs${how}: ${diffNote(cmp)}${unconfirmed ? ` (${unconfirmed})` : ''}`.slice(0, 400), 'compare');
 }

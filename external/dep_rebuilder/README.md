@@ -153,7 +153,7 @@ One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`):
 | clone | yes | `git clone` and checkout; no repository code |
 | install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open. Without a lockfile, `npm install --before=<publish time>`: the dependencies as the publisher got them. pnpm in the version `packageManager` names, else the one that writes the lockfile's version. Yarn 3 and newer in the version `packageManager` names, with `--immutable --mode=skip-build`; without that field, or for Yarn 2, Yarn 1 as before |
 | build | **none** | the package's own `prepare` / `prepublishOnly` (when that fails, as tests or lint do offline: `build`), then `npm pack --offline` |
-| after-build | **none** | only when that is not the published package: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again |
+| after-build | **none** | when that is not the published package, or is but the package's `build` script has not run: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again |
 
 `--ignore-scripts` alone does not keep a repository's code from running during
 install. These ways are closed (`npm-sandbox.sh`, "no_repo_code"), each found by
@@ -393,6 +393,26 @@ harmless-looking differences, else fewer differing files), and the note says
 "after its pre-publish steps". A step that fails changes nothing. (Results
 before 2026-12 say "after `npm run build`": then only a `build` script no
 publish hook calls was run.)
+
+**No build, no "reproduced".** Many packages commit their built files
+(`@adraffy/ens-normalize`: `dist/` is in git). Their source packs to the
+published package without any script running, which shows that npm has what git
+has, not that `dist/` comes from `src/`. So when the first package is the
+published one and the package has a `build` script that did not run (no publish
+hook calls it, or the hooks and the script failed in the build step), the
+further step runs for it too, the script has to finish there, and what is packed
+after it is judged, whatever it is:
+
+| The build script | Result |
+|---|---|
+| makes the published package again | reproduced, "after its pre-publish steps" |
+| makes something else | failed, "Rebuilt tarball differs after its pre-publish steps: … (the tagged source as it is packs to the published package)" |
+| fails or does not finish | failed in the build step, "Not confirmed by a build: …" |
+
+A package with no build script and no publish hook has nothing to run and is
+reproduced as packed. The results of before this rule (reproduced by the
+generic build, no "after …" in the note) are built once more, most shared
+first; each stays as it is until its new result is in.
 
 A version of `0.0.0-development` or similar in the repository is the
 placeholder of semantic-release and its kind, which write the version into
