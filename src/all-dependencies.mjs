@@ -1,6 +1,7 @@
 // /dependencies/: every package version our dependency rebuilder tried, from the same
-// rebuilds.json as the Dependencies tab of /reproduced/, with a search box, a status
-// filter and a sort. The page state lives in its URL (?q=&status=&sort=) so a view can be linked.
+// rebuilds.json as the Dependencies tab of /reproduced/, with a search box, a type filter
+// (shown once there is more than one), a status filter and a sort. The page state lives in its
+// URL (?q=&type=&status=&sort=) so a view can be linked.
 
 import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { filterDependencies, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
@@ -38,6 +39,10 @@ export function renderAllDependencies(root, result, tip = null, { location = win
     return;
   }
   const state = stateFromSearch(location.search, VERDICTS);
+  const allEcosystems = [...new Set(result.rows.map(row => row.ecosystem))].sort();
+  if (!allEcosystems.includes(state.ecosystem)) {
+    state.ecosystem = '';
+  }
   let shown = PAGE_ROWS;
 
   const search = el('input', {
@@ -46,6 +51,8 @@ export function renderAllDependencies(root, result, tip = null, { location = win
   });
   const sort = el('select', { className: 'all-deps__sort', 'aria-label': 'Sort by' },
     ...Object.entries(SORT_LABELS).map(([value, label]) => el('option', { value, ...(value === state.sort ? { selected: '' } : {}) }, label)));
+  const type = el('select', { className: 'all-deps__sort all-deps__type', 'aria-label': 'Type of package' });
+  type.hidden = allEcosystems.length < 2;
   const statuses = el('div', { className: 'all-deps__statuses', role: 'group', 'aria-label': 'Show only one status' });
   const count = el('p', { className: 'all-deps__count', 'aria-live': 'polite' });
   const list = el('ul', { className: 'all-deps__list' });
@@ -67,14 +74,19 @@ export function renderAllDependencies(root, result, tip = null, { location = win
     if (!keepShown) {
       shown = PAGE_ROWS;
     }
-    const { rows, counts, matched } = filterDependencies(result.rows, state);
+    const { rows, counts, ecosystems, matched } = filterDependencies(result.rows, state);
+    const searched = Object.values(ecosystems).reduce((sum, n) => sum + n, 0);
+    type.replaceChildren(el('option', { value: '' }, `All types (${searched.toLocaleString('en-US')})`),
+      ...allEcosystems.map(eco => el('option', { value: eco }, `${eco} (${(ecosystems[eco] ?? 0).toLocaleString('en-US')})`)));
+    type.value = state.ecosystem;
     statuses.replaceChildren(statusButton('', 'All', matched),
       ...VERDICTS.filter(v => counts[v] || v === state.verdict).map(v => statusButton(v, VERDICT_WORDS[v][0], counts[v] ?? 0)));
     count.textContent = rows.length === result.rows.length
       ? `${rows.length.toLocaleString('en-US')} package versions tried.`
       : `${rows.length.toLocaleString('en-US')} of ${result.rows.length.toLocaleString('en-US')} package versions tried.`;
     list.replaceChildren(...rows.slice(0, shown).map(row => rowNode(row, tip)));
-    more.hidden = rows.length <= shown;
+    // the theme's .btn sets display, which wins over the hidden attribute
+    more.style.display = rows.length > shown ? '' : 'none';
     more.textContent = `Show more (${(rows.length - shown).toLocaleString('en-US')} left)`;
     if (!rows.length) {
       list.append(el('li', { className: 'reproduced__status' }, 'No package version matches.'));
@@ -93,6 +105,10 @@ export function renderAllDependencies(root, result, tip = null, { location = win
       update();
     }, 150);
   });
+  type.addEventListener('change', () => {
+    state.ecosystem = type.value;
+    update();
+  });
   sort.addEventListener('change', () => {
     state.sort = sort.value;
     update();
@@ -102,7 +118,7 @@ export function renderAllDependencies(root, result, tip = null, { location = win
     update({ keepShown: true });
   });
 
-  root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, sort), statuses, count, list, more);
+  root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, type, sort), statuses, count, list, more);
   update();
 }
 

@@ -47,16 +47,25 @@ describe('filterDependencies', () => {
   });
 });
 
+test('the type narrows the statuses; each type counts the search matches', () => {
+  const mixed = [...rows, { ...row('serde', '1.0.0', 'reproduced', 5, 3), ecosystem: 'cargo' }];
+  const r = filterDependencies(mixed, { ecosystem: 'cargo' });
+  assert.deepEqual(names(r), ['serde@1.0.0']);
+  assert.deepEqual(r.counts, { reproduced: 1 });
+  assert.deepEqual(r.ecosystems, { npm: 4, cargo: 1 });
+  assert.deepEqual(filterDependencies(mixed, { query: 'react', ecosystem: 'cargo' }).ecosystems, { npm: 3 });
+});
+
 describe('page state in the URL', () => {
   test('round trip, defaults left out', () => {
-    const state = { query: ' lodash ', verdict: 'almost', sort: 'wallets' };
-    assert.equal(searchFromState(state), '?q=lodash&status=almost&sort=wallets');
-    assert.deepEqual(stateFromSearch('?q=lodash&status=almost&sort=wallets', VERDICTS), { query: 'lodash', verdict: 'almost', sort: 'wallets' });
+    const state = { query: ' lodash ', ecosystem: 'npm', verdict: 'almost', sort: 'wallets' };
+    assert.equal(searchFromState(state), '?q=lodash&type=npm&status=almost&sort=wallets');
+    assert.deepEqual(stateFromSearch('?q=lodash&type=npm&status=almost&sort=wallets', VERDICTS), { query: 'lodash', ecosystem: 'npm', verdict: 'almost', sort: 'wallets' });
     assert.equal(searchFromState({ query: '', verdict: '', sort: 'name' }), '');
   });
 
   test('an unknown status or sort falls back to the default', () => {
-    assert.deepEqual(stateFromSearch('?status=constructor&sort=__proto__', VERDICTS), { query: '', verdict: '', sort: 'name' });
+    assert.deepEqual(stateFromSearch('?type=<b>&status=constructor&sort=__proto__', VERDICTS), { query: '', ecosystem: '', verdict: '', sort: 'name' });
   });
 });
 

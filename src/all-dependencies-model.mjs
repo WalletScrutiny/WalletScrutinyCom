@@ -1,5 +1,5 @@
 // /dependencies/: every package version our dependency rebuilder tried (the rows of
-// dependencyRows, from rebuilds.json), found by name, narrowed to one verdict and sorted.
+// dependencyRows, from rebuilds.json), found by name, narrowed to one type and one verdict, and sorted.
 
 export const SORTS = {
   name: (a, b) => a.name.localeCompare(b.name) || compareVersions(a.version, b.version),
@@ -25,37 +25,47 @@ function matches(row, words) {
 }
 
 /**
- * The rows for the page's search ([query]), status ([verdict], '' for all) and [sort], plus
- * the versions per verdict among the search's matches, so each status shows what picking it gives.
+ * The rows for the page's search ([query]), type ([ecosystem], '' for all), status ([verdict], '' for all)
+ * and [sort], plus the versions per type among the search's matches and per verdict among those of the
+ * type, so each choice shows what picking it gives.
  */
-export function filterDependencies(rows, { query = '', verdict = '', sort = DEFAULT_SORT } = {}) {
+export function filterDependencies(rows, { query = '', ecosystem = '', verdict = '', sort = DEFAULT_SORT } = {}) {
   const words = terms(query);
-  const found = words.length ? rows.filter(row => matches(row, words)) : rows;
+  const searched = words.length ? rows.filter(row => matches(row, words)) : rows;
+  const ecosystems = {};
+  for (const row of searched) {
+    ecosystems[row.ecosystem] = (ecosystems[row.ecosystem] ?? 0) + 1;
+  }
+  const found = ecosystem ? searched.filter(row => row.ecosystem === ecosystem) : searched;
   const counts = {};
   for (const row of found) {
     counts[row.verdict] = (counts[row.verdict] ?? 0) + 1;
   }
   const shown = verdict ? found.filter(row => row.verdict === verdict) : [...found];
   shown.sort(SORTS[sort] ?? SORTS[DEFAULT_SORT]);
-  return { rows: shown, counts, matched: found.length };
+  return { rows: shown, counts, ecosystems, matched: found.length };
 }
 
-/** The page state in its URL (?q=&status=&sort=), anything unknown left at its default. */
+/** The page state in its URL (?q=&type=&status=&sort=), anything unknown left at its default. */
 export function stateFromSearch(search, verdicts) {
   const params = new URLSearchParams(search);
+  const ecosystem = params.get('type') ?? '';
   const verdict = params.get('status') ?? '';
   const sort = params.get('sort') ?? DEFAULT_SORT;
   return {
     query: params.get('q') ?? '',
+    // which types there are is known only once the file is read: a type it lacks then shows nothing
+    ecosystem: /^[a-z0-9-]+$/.test(ecosystem) ? ecosystem : '',
     verdict: verdicts.includes(verdict) ? verdict : '',
     sort: Object.hasOwn(SORTS, sort) ? sort : DEFAULT_SORT,
   };
 }
 
 /** The URL's query for a state, defaults left out ('' when all are defaults). */
-export function searchFromState({ query, verdict, sort }) {
+export function searchFromState({ query, ecosystem = '', verdict, sort }) {
   const params = new URLSearchParams();
   if (query.trim()) params.set('q', query.trim());
+  if (ecosystem) params.set('type', ecosystem);
   if (verdict) params.set('status', verdict);
   if (sort !== DEFAULT_SORT) params.set('sort', sort);
   const text = params.toString();
