@@ -61,12 +61,13 @@ export async function fetchNpmVersion(name, version, fetchImpl = fetch) {
 /**
  * Node image for the publisher's Node version: its major (npm before 5 does
  * not run on Node 14 and later); Debian 12 from Node 18, the major's default
- * image below, which is all there is for the old ones. Node 0.x reads as 4.
+ * image below, which is all there is for the old ones and for Node 19 (it
+ * ended before Debian 12 came out: there is no node:19-bookworm). Node 0.x reads as 4.
  */
 export function nodeImage(nodeVersion) {
   const m = /^v?(\d+)/.exec(nodeVersion || '');
   const major = m ? Math.max(4, Number(m[1])) : DEFAULT_NODE_MAJOR;
-  return `docker.io/library/node:${major}${major >= 18 ? '-bookworm' : ''}`;
+  return `docker.io/library/node:${major}${major >= 18 && major !== 19 ? '-bookworm' : ''}`;
 }
 
 // Tar readers do not agree on an archive that is not well formed: one stops at a

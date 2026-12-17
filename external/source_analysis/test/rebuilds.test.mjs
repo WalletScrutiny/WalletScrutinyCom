@@ -450,6 +450,8 @@ describe('our npm rebuild: toolchain, event, container', () => {
   test('Node image from the publisher\'s Node major; Debian 12 from Node 18', () => {
     assert.equal(nodeImage('v20.11.1'), 'docker.io/library/node:20-bookworm');
     assert.equal(nodeImage('10.16.0'), 'docker.io/library/node:10');
+    assert.equal(nodeImage('19.9.0'), 'docker.io/library/node:19', 'the one major from 18 on without a bookworm image');
+    assert.equal(nodeImage('18.20.4'), 'docker.io/library/node:18-bookworm');
     assert.equal(nodeImage('0.12.7'), 'docker.io/library/node:4');
     assert.equal(nodeImage(null), 'docker.io/library/node:20-bookworm');
   });
