@@ -1142,8 +1142,10 @@ export async function showVerificationModal(sha256Hash, verificationId, appId, p
   setupVerificationModalCloseHandlers(modal, modalBackdrop, content);
   watchReportTableFit(content);
 
-  // Store original URL before changing hash
-  setOriginalUrlBeforeModal(window.location.pathname + window.location.search);
+  // Store original URL before changing hash. Keep a hash like #iphone, so
+  // closing the modal leaves the URL on the open tab.
+  const hashBeforeModal = window.location.hash.startsWith('#verificationId=') ? '' : window.location.hash;
+  setOriginalUrlBeforeModal(window.location.pathname + window.location.search + hashBeforeModal);
 
   // Update hash only if not already set by initial load check
   const currentHash = `#verificationId=${verificationId}`;
