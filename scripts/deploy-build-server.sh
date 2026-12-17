@@ -120,6 +120,17 @@ runuser -u "${SERVICE_USER}" -- npm ci --prefix "${TARGET_DIR}"
 echo "Installing npm dependencies (external/build_server)..."
 runuser -u "${SERVICE_USER}" -- npm ci --prefix "${TARGET_DIR}/external/build_server"
 
+# The folder the unit names in ABS_FAILED_OUTPUT_DIR (#1056): owned by ABS,
+# readable by the abs-output group, closed to everyone else. Add the people
+# who may read it with usermod -aG abs-output <user>.
+FAILED_OUTPUT_DIR=$(sed -n 's/^Environment=ABS_FAILED_OUTPUT_DIR=//p' \
+  "${UNIT_DIR}/walletscrutiny-build-server.service")
+if [ -n "${FAILED_OUTPUT_DIR}" ]; then
+  echo "Setting up ${FAILED_OUTPUT_DIR}..."
+  getent group abs-output >/dev/null || groupadd abs-output
+  install -d -o "${SERVICE_USER}" -g abs-output -m 2750 "${FAILED_OUTPUT_DIR}"
+fi
+
 echo "Refreshing systemd units from ${UNIT_DIR}..."
 cp "${UNIT_DIR}/walletscrutiny-build-server.service" /etc/systemd/system/
 cp "${UNIT_DIR}/walletscrutiny-build-server-builds-cleanup.service" /etc/systemd/system/
