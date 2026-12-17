@@ -8,6 +8,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.DEP_REBUILDER_DATA || path.join(here, 'data');
 export const DB_PATH = process.env.DEP_REBUILDER_DB || path.join(DATA_DIR, 'dep-rebuilder.db');
 export const WORK_DIR = process.env.DEP_REBUILDER_WORK || path.join(DATA_DIR, 'work');
+// The ecosystems there is a build for: rebuild.mjs (npm), rebuild-cargo.mjs (cargo).
+export const ECOSYSTEMS = ['npm', 'cargo'];
+/** What names one version in logs and lists: name@version, with the ecosystem in front when it is not npm. */
+export const labelOf = (c) => `${c.ecosystem && c.ecosystem !== 'npm' ? `${c.ecosystem}:` : ''}${c.name}@${c.version}`;
 
 export function openDb(file = DB_PATH) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -49,7 +53,7 @@ export function openDb(file = DB_PATH) {
       ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
       result TEXT NOT NULL, note TEXT, artifact TEXT, sha256 TEXT, repo_url TEXT, ref TEXT, commit_sha TEXT,
       toolchain TEXT, sandbox TEXT, log TEXT, seconds INTEGER, event TEXT, finished_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      phase TEXT,                      -- where a failure happened: source | clone | install | fetch | build | compare
+      phase TEXT,                      -- where a failure happened: source | clone | install | fetch | build | package | compare
       recipe TEXT,                     -- the recipe that built it (recipes.mjs: id@hash of what it runs); null = the generic build
       recipe_event TEXT,               -- the signed event the recipe came as (recipe-events.mjs); null = a file of recipes/
       PRIMARY KEY (ecosystem, name, version)
@@ -114,13 +118,13 @@ export function saveCandidates(db, rows) {
   })();
 }
 
-// A failure in a step that needs the network (listing the repository, clone, install) may be
+// A failure in a step that needs the network (listing the repository, clone, install, cargo's package) may be
 // the network's or the host's, not the package's: it gets one more try, a day later at the
 // earliest. A second failure stands.
 // (IFNULL: a failure without a phase must compare as "no", not as SQL's unknown, which NOT leaves unknown.)
 // (r.recipe IS NULL, and attempts without a recipe: a recipe's failure is the recipe's to try again, below,
 // and its tries do not use up this one.)
-const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') IN ('source', 'clone', 'install') AND r.finished_at < datetime('now', '-1 day')
+const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') IN ('source', 'clone', 'install', 'package') AND r.finished_at < datetime('now', '-1 day')
   AND (SELECT COUNT(*) FROM attempts a WHERE a.ecosystem = r.ecosystem AND a.name = r.name AND a.version = r.version AND a.recipe IS NULL) < 2`;
 // A failure of a recipe that is no longer in use (changed, narrowed, removed, its author off the list): nobody
 // would try the version again, so the generic build takes it back.
@@ -137,17 +141,18 @@ const UNCONFIRMED = `r.result = 'reproduced' AND r.recipe IS NULL AND IFNULL(r.n
  * Versions still to build: most wallets first, then name and version. Google's and earlier results are
  * skipped unless retry (a result of before the build rule, UNCONFIRMED, is not skipped). `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
  * that is the failure of any other recipe then counts as not tried. `match`: only names that contain this text.
+ * `ecosystem`: one, or a list (ECOSYSTEMS for all that can be built); each row says its own.
  */
 export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scope = 'app', minWallets = 1, recipeKeys = null, match = '' } = {}) {
   const col = scope === 'any' ? 'wallets_any' : 'wallets';
   const tried = recipeKeys ? `NOT (${SECOND_TRY}) AND NOT (${ORPHANED})` : `NOT (${SECOND_TRY})`;
   return db.prepare(`
     SELECT c.ecosystem, c.name, c.version, c.${col} AS wallets FROM candidates c
-    WHERE c.ecosystem = @ecosystem AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
+    WHERE c.ecosystem IN (SELECT value FROM json_each(@ecosystems)) AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
       AND NOT EXISTS (SELECT 1 FROM google g WHERE g.ecosystem = c.ecosystem AND g.name = c.name AND g.version = c.version)
       AND NOT EXISTS (SELECT 1 FROM rebuilds r WHERE r.ecosystem = c.ecosystem AND r.name = c.name AND r.version = c.version
         AND ${retry ? `r.result = 'reproduced'` : tried} AND NOT (${UNCONFIRMED}))
-    ORDER BY c.${col} DESC, c.name, c.version LIMIT @limit`).all({ ecosystem, minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
+    ORDER BY c.${col} DESC, c.name, c.version, c.ecosystem LIMIT @limit`).all({ ecosystems: JSON.stringify([].concat(ecosystem)), minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
 }
 
 // The same for a recipe's steps with a network, counted per recipe: what the generic build tried before does not use up the second try.
@@ -216,7 +221,7 @@ export const VERDICT_SQL = `CASE
 
 /** Results with their verdict, most wallets first; `verdict` narrows to one. */
 export function verdicts(db, { verdict = null, limit = 50 } = {}) {
-  return db.prepare(`SELECT * FROM (SELECT r.name, r.version, ${VERDICT_SQL} AS verdict, r.phase, r.recipe, r.note, IFNULL(c.wallets, 0) AS wallets
+  return db.prepare(`SELECT * FROM (SELECT r.ecosystem, r.name, r.version, ${VERDICT_SQL} AS verdict, r.phase, r.recipe, r.note, IFNULL(c.wallets, 0) AS wallets
       FROM rebuilds r LEFT JOIN candidates c ON c.ecosystem = r.ecosystem AND c.name = r.name AND c.version = r.version)
     WHERE @verdict IS NULL OR verdict = @verdict ORDER BY wallets DESC, name, version LIMIT @limit`).all({ verdict, limit });
 }

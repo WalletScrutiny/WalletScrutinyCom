@@ -125,9 +125,10 @@ const paxSparse = (records) => Object.keys(records).some(k => k.startsWith('GNU.
  * Regular files of a .tgz as Map path → sha256, the first path component
  * (`package/`) dropped. Parsed here rather than extracted, so nothing from a
  * tarball touches the host's file system. Throws on an archive that is not
- * plain (above).
+ * plain (above). `links: false` also on any link entry (a crate has none: cargo
+ * packs none and refuses to unpack one; they are not compared here).
  */
-export function tgzFiles(buf, { bodies = false } = {}) {
+export function tgzFiles(buf, { bodies = false, links = true } = {}) {
   // A tarball built by untrusted code can be a gzip bomb: cap the unpacked size.
   const tar = zlib.gunzipSync(buf, { maxOutputLength: MAX_UNPACKED_BYTES });
   const files = new Map(), dirs = new Set(), others = new Set(); // others: the paths of links and whatever else is neither file nor directory
@@ -163,6 +164,7 @@ export function tgzFiles(buf, { bodies = false } = {}) {
       pax = records;
       continue;
     }
+    if (!links && 'K12'.includes(type)) notPlain('a link');
     if (type === 'K') continue; // GNU: the next entry's link target; links are not compared
     // Whether a link, a directory or something unknown has a body is another thing readers differ on.
     if (!isFile && size) notPlain(`an entry of type ${JSON.stringify(type)} with a size`);
