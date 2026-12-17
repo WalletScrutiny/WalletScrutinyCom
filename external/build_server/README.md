@@ -273,21 +273,12 @@ Whenever a build's last script ends in `error` and no other script is left for i
 
 ABS writes the copy, for a `[no usable result]` or a `[no verdict]` alert, into the folder named by `ABS_FAILED_OUTPUT_DIR` (`failed-output.mjs`, #1056), never to Blossom. Without that setting no copies are made. Each copy is named after the app, version, attempt row and time (`<appId>_<version>_row<row>_<UTC time>.output.txt`) and is never overwritten. ABS deletes copies older than 30 days (`FAILED_OUTPUT_KEEP_DAYS`) at start and before writing a new one; it deletes no other files there.
 
-Only a small group may read the copies. Set up once, as root (folder and group name are examples):
+Only a small group may read the copies. The unit sets `ABS_FAILED_OUTPUT_DIR=/srv/abs-failed-output`, and `scripts/deploy-build-server.sh` creates the `abs-output` group and that folder if they are missing: owned by ABS, mode 2750, so readable by the group and closed to everyone else. The setgid bit gives each copy the folder's group. Adding the people who may read the copies stays manual, as root:
 
 ```sh
-groupadd abs-output
-# Each person who may read them; never the build users abs-runner and abs-token.
+# Never the build users abs-runner and abs-token. bob-rb runs third-party
+# builds, so adding it lets those builds read the copies too.
 usermod -aG abs-output <user>
-# Luis decides: bob-rb runs third-party builds, so adding it to the group
-# lets those builds read the copies too.
-# Owned by ABS, readable by the group, closed to everyone else. The setgid
-# bit gives each copy the folder's group.
-install -d -o build-server -g abs-output -m 2750 /srv/abs-failed-output
-systemctl edit walletscrutiny-build-server
-#   [Service]
-#   Environment=ABS_FAILED_OUTPUT_DIR=/srv/abs-failed-output
-systemctl restart walletscrutiny-build-server
 ```
 
 ABS writes each copy with mode 0640 and refuses a folder that other users can read or write. A user added to the group reads the copies after logging in again.

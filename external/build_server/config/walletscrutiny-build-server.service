@@ -35,6 +35,9 @@ Environment=GITHUB_PUBLIC_TOKEN_FILE=%d/build-server-gh-public-token
 Environment=GITHUB_PACKAGES_TOKEN_FILE=%d/build-server-gh-packages-token
 Environment=ALERT_NOSTR_NSEC_FILE=%d/source-analysis-alert-nsec
 Environment=BUILD_SERVER_DB_PATH=/var/lib/walletscrutiny-build-server/verifications.db
+# Full output of failed builds (#1056). scripts/deploy-build-server.sh
+# creates this folder, readable by the abs-output group only.
+Environment=ABS_FAILED_OUTPUT_DIR=/srv/abs-failed-output
 
 ExecStart=/usr/bin/node index.mjs
 Restart=always
