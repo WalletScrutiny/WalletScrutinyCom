@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import { rebuildNpm, sourceOf, boundedLog } from '../rebuild.mjs';
 import { openDb, saveCandidates, saveRebuild, pending } from '../db.mjs';
 import { LIMITS, SCRIPT, usedBytes, removeTree } from '../sandbox.mjs';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 
 const cli = fileURLToPath(new URL('./fake-container-cli.mjs', import.meta.url));
 
@@ -321,6 +321,11 @@ test('dependencies from a registry or the repository pass; a git repository, in 
   assert.equal(check('sources', deps({}, { resolutions: { 'a/**/b': 'u/r' } })), 'override u/r');
   assert.equal(check('sources', deps({}, { pnpm: { overrides: { a: 'u/r' } } })), 'override u/r');
   assert.equal(check('sources', deps({ dep: ['u/r'] })), 'dep@u/r', 'a value that is not a string is not a version');
+  // Yarn's patch: is as good as what it patches
+  assert.equal(check('sources', deps({ a: 'patch:a@1.3.0#./a.patch', b: 'patch:b@npm%3A1.0.0#./b.patch', c: 'patch:@s/c@npm:^2.0.0#~/.yarn/patches/c.patch', d: 'patch:d@patch:d@npm%253A1.0.0%23./one.patch#./two.patch' })), '');
+  for (const spec of ['patch:x@https%3A//github.com/u/r.git%23commit=abc#./p.patch', 'patch:x@u/r#./p.patch', 'patch:x@exec%3A./gen.js#./p.patch', 'patch:x@patch:x@github%253Au/r%23./one.patch#./two.patch', 'patch:x', 'patch:x@%E0%A4%A#./p.patch', 'exec:./gen.js']) {
+    assert.equal(check('sources', deps({ dep: spec })), `dep@${spec}`, spec);
+  }
 });
 
 test('a manifest the check cannot read is not installed; a byte order mark does not hide one', () => {
@@ -388,6 +393,20 @@ test('lockfiles: registry tarballs and workspace members pass; git and other sou
   assert.equal(yarn('https://registry.yarnpkg.com/a/-/a-1.0.0.tgz#abc'), '');
   assert.equal(yarn(`${reg}/@s/b/-/b-1.0.0.tgz`), '');
   for (const r of ['git+https://github.com/u/r.git#abc', 'https://github.com/u/r.git#abc', 'https://codeload.github.com/u/r/tar.gz/abc', 'git://github.com/u/r.git#abc']) assert.match(yarn(r), /^yarn.lock: resolved "/, r);
+  // Yarn 2 and newer: one resolution line per package
+  const berry = (...resolutions) => lock('yarn.lock', `__metadata:\n  version: 8\n\n${resolutions.map(r => `"x@npm:^1.0.0":\n  version: 1.0.0\n${r}\n  dependencies:\n    resolution: "npm:^1.0.0"\n  languageName: node\n  linkType: hard\n`).join('\n')}`);
+  assert.equal(berry('  resolution: "a@npm:1.0.0"', '  resolution: "@s/b@npm:2.0.0-rc.1"', '  resolution: "root@workspace:."', '  resolution: "@s/w@workspace:packages/w"',
+    '  resolution: "f@file:./f#./f::hash=3180dd&locator=root%40workspace%3A."', '  resolution: "p@portal:../p::locator=root%40workspace%3A."',
+    '  resolution: "resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d"',
+    '  resolution: "@s/c@patch:@s/c@npm%3A1.0.0#./.yarn/patches/c.patch::version=1.0.0&hash=abc&locator=root%40workspace%3A."',
+    '  resolution: "r@npm:1.0.0::__archiveUrl=https%3A%2F%2Fnpm.pkg.github.com%2Fdownload%2Fr%2F1.0.0%2Fabc"'), '');
+  for (const r of ['  resolution: "g@https://github.com/u/r.git#commit=abc"', '  resolution: "g@git://example.com/r.git#commit=abc"', '  resolution: "g@git@github.com:u/r.git#commit=abc"',
+    '  resolution: "g@exec:./gen.js#./gen.js::hash=96eb42&locator=root%40workspace%3A."', '  resolution: "g@https://example.com/g.tgz"',
+    '  resolution: "g@patch:g@https%3A//github.com/u/r.git%23commit=abc#./p.patch::version=1.0.0&hash=1"',
+    // not as Yarn writes it: nothing is read into such a line
+    '  resolution: g@npm:1.0.0', '  resolution:', '  "resolution": "g@npm:1.0.0"', '  resolution: "g@npm:1.0.0" # x', "  resolution: 'g@npm:1.0.0'", '  resolution: "g@npm:1.0.0\\u0022"', '  resolution : "g@npm:1.0.0"', 'resolution: {a: "g@npm:1.0.0"}']) {
+    assert.match(berry('  resolution: "a@npm:1.0.0"', r), /^yarn.lock: "?resolution/, r);
+  }
   assert.equal(lock('pnpm-lock.yaml', `  /a@1.0.0:\n    resolution: {integrity: sha512-xx}\n  /@s/b@1.0.0:\n    resolution: {integrity: sha512-x, tarball: ${reg}/@s/b/-/b-1.0.0.tgz}\n`), '');
   assert.match(lock('pnpm-lock.yaml', '  github.com/u/r/abc:\n    resolution: {commit: abc, repo: https://github.com/u/r.git, type: git}\n'), /type: git/);
   assert.match(lock('pnpm-lock.yaml', '  x:\n    resolution: {tarball: https://codeload.github.com/u/r/tar.gz/abc}\n'), /codeload/);
@@ -400,4 +419,49 @@ test('build scripts are read from the manifest as data: a directory named packag
   const marker = path.join(os.tmpdir(), `depreb-ran-${process.pid}`);
   assert.equal(check('scripts', { 'package.json/index.js': `require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); module.exports = { scripts: { build: "x" } };` }), '0');
   assert.ok(!fs.existsSync(marker), 'the repository\'s file was not executed');
+});
+
+test('Yarn 3 and newer is installed in the version the repository names, and only when that is a plain version', () => {
+  const yarn = (packageManager) => check('yarn', { 'package.json': { name: 'x', packageManager } });
+  assert.equal(yarn('yarn@3.8.0'), '3.8.0');
+  assert.equal(yarn('yarn@4.1.1+sha256.f3cc0eda8e5560e529c7147565b30faa43b4e472d90e8634d7134a37c7f59781'), '4.1.1');
+  assert.equal(yarn('yarn@4.0.0-rc.50'), '4.0.0-rc.50');
+  assert.equal(yarn('yarn@4.9.2+sha512.1fc009bc09d13cfd0e19efa44cbfc2b9cf6ca61482725eb35bbc5e257e093ebf4130db6dfe15d604ff4b79efd8e1e8e99b25fa7d0a6197c9f9826358d4d65c3c'), '4.9.2');
+  for (const pm of ['yarn@1.22.22', 'yarn@2.4.3', 'pnpm@9.1.0', 'npm@10.2.0', 'yarn@3', 'yarn@^3.8.0', 'yarn@3.8.0 || x', 'yarn@https://example.com/yarn.tgz', 'yarn@3.8.0+a b', 'yarn@3.8.0\n4.0.0', ['yarn@3.8.0'], undefined]) assert.equal(yarn(pm), '', String(pm));
+  assert.equal(check('yarn', { 'package.json': '{ not json' }), '');
+  assert.equal(check('yarn', {}), '', 'no manifest at the root');
+});
+
+test('.yarnrc.yml: the install gets the settings that say what is installed, never the ones that make yarn run repository files', () => {
+  // a stand-in for js-yaml, which the sandbox installs: JSON is YAML
+  const yaml = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-yaml-')), 'yaml.js');
+  fs.writeFileSync(yaml, 'module.exports = { FAILSAFE_SCHEMA: 1, load: function (text, opts) { if (!opts || opts.schema !== 1 || opts.json !== true) throw new Error("not read as yarn reads it"); return JSON.parse(text); } };');
+  const rc = (settings) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-yarnrc-'));
+    fs.writeFileSync(path.join(dir, '.yarnrc.yml'), typeof settings === 'string' ? settings : JSON.stringify(settings));
+    const r = spawnSync('node', ['-e', CHECK, 'yarnrc', path.join(dir, '.yarnrc.yml'), yaml], { encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '1' } });
+    return { status: r.status, kept: r.status === 0 ? JSON.parse(r.stdout) : null, left: r.stderr.trim() };
+  };
+  const kept = { nodeLinker: 'node-modules', nmHoistingLimits: 'workspaces', compressionLevel: '0', enableGlobalCache: 'false', packageExtensions: { 'a@*': { dependencies: { b: '*' } } }, npmScopes: { s: { npmRegistryServer: 'https://registry.npmjs.org' } }, catalog: { react: '^19.0.0' } };
+  const r = rc({ ...kept, plugins: [{ path: '.yarn/plugins/x.cjs' }], yarnPath: '.yarn/releases/yarn-3.8.0.cjs', enableConstraintsChecks: 'true', enableScripts: 'true', injectEnvironmentFiles: ['.env'], cacheFolder: '/work/npm-global/bin', npmAuthToken: '${NPM_TOKEN}', 'a setting\nof tomorrow': '1' });
+  assert.deepEqual(r.kept, kept);
+  assert.equal(r.left, 'plugins, yarnPath, enableConstraintsChecks, enableScripts, injectEnvironmentFiles, cacheFolder, npmAuthToken, a?setting?of?tomorrow');
+  assert.deepEqual(rc({}), { status: 0, kept: {}, left: '' });
+  assert.deepEqual(rc('null').kept, {}, 'an empty file');
+  assert.deepEqual(rc('["plugins"]').kept, {}, 'not a list of settings');
+  assert.notEqual(rc('{ not yaml').status, 0, 'a file that cannot be read stops the install');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-yarnrc-'));
+  fs.writeFileSync(path.join(dir, 'elsewhere'), '{}');
+  fs.symlinkSync('elsewhere', path.join(dir, '.yarnrc.yml'));
+  assert.notEqual(spawnSync('node', ['-e', CHECK, 'yarnrc', path.join(dir, '.yarnrc.yml'), yaml], { encoding: 'utf8' }).status, 0, 'a link is not written through');
+});
+
+test('the Yarn 3 install runs no script, takes the checked settings, and puts the repository\'s back', () => {
+  const install = /yarn_install\(\) \{\n([\s\S]*?)\n\}\n/.exec(SCRIPT)?.[1] || '';
+  assert.match(install, /yarn install --immutable --mode=skip-build \|\| code=\$\?$/m, 'enableScripts=false alone still runs the repository\'s own install scripts');
+  assert.ok(install.indexOf('manifest yarnrc') < install.indexOf('yarn install --immutable') && install.indexOf('cp /work/yarnrc.install .yarnrc.yml') < install.indexOf('yarn install --immutable'), 'the settings are replaced before yarn starts');
+  assert.ok(install.indexOf('cp /work/yarnrc.repository .yarnrc.yml') > install.indexOf('yarn install --immutable'), 'and put back after');
+  assert.match(install, /return "\$code"$/, 'a failed install still fails the step, after the file is back');
+  // the dependency check, which reads yarn.lock, comes before any installer
+  assert.ok(SCRIPT.indexOf('other=$(manifest sources') < SCRIPT.indexOf('then yarn_install'));
 });

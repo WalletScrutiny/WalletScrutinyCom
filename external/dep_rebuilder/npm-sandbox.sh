@@ -26,6 +26,13 @@ export PATH="/work/npm-global/bin:$PATH"
 #   .pnpmfile.cjs          hooks pnpm loads on install                 -> --ignore-pnpmfile
 #   a git dependency       npm clones it and runs its prepare script,
 #                          whatever --ignore-scripts says                -> not installed (manifest-check.js)
+# Yarn 3 and newer (yarn_install below):
+#   package.json scripts   of the repository and its workspace members run on install,
+#                          also with enableScripts=false                 -> --mode=skip-build
+#   .yarnrc.yml            plugins: files yarn loads at start; enableConstraintsChecks:
+#                          yarn.config.cjs runs after the install        -> only known settings are kept (manifest-check.js)
+#   yarn.lock              a git repository is cloned and packed with its scripts,
+#                          an exec: dependency is a script that runs     -> not installed (manifest-check.js)
 # The environment outranks the repository's .npmrc. npm itself is asked for its
 # version and updated from /work, where there is no .npmrc of the repository.
 export YARN_IGNORE_PATH=1 npm_config_git=git
@@ -53,6 +60,29 @@ pack_to() {
   fi
   echo "== packed $tgz"
   mv "$tgz" "$1"
+}
+
+# Yarn 3 and newer, in the version the repository names; Yarn 1 cannot install from their
+# lockfile. For the install the repository's .yarnrc.yml is replaced by the settings
+# manifest-check.js keeps, read with a YAML parser, not by pattern. It is put back after:
+# the build step, which has no network, runs with the repository's own.
+yarn_install() {
+  echo "== yarn@$YARNV install --immutable --mode=skip-build"
+  (cd /work && npm install -g --ignore-scripts "@yarnpkg/cli-dist@$YARNV" js-yaml@4.1.1 >/dev/null 2>&1) || { echo "Error: could not install yarn $YARNV"; exit 1; }
+  rm -f /work/yarnrc.repository
+  if [ -e .yarnrc.yml ] || [ -L .yarnrc.yml ]; then
+    if ! manifest yarnrc .yarnrc.yml /work/npm-global/lib/node_modules/js-yaml > /work/yarnrc.install 2> /work/yarnrc.left; then
+      echo "Error: .yarnrc.yml cannot be read: $(grep -m 1 -E '^[A-Za-z]*(Error|Exception)' /work/yarnrc.left | cut -c 1-200)"; exit 3
+    fi
+    if [ -s /work/yarnrc.left ]; then echo "== .yarnrc.yml settings left out for the install: $(cat /work/yarnrc.left)"; fi
+    cp .yarnrc.yml /work/yarnrc.repository
+    cp /work/yarnrc.install .yarnrc.yml
+  fi
+  code=0
+  YARN_ENABLE_SCRIPTS=false YARN_ENABLE_TELEMETRY=0 yarn install --immutable --mode=skip-build || code=$?
+  # put back also after a failed install: nothing later may depend on the install having worked
+  if [ -f /work/yarnrc.repository ]; then cp /work/yarnrc.repository .yarnrc.yml; fi
+  return "$code"
 }
 
 # 1 when the package.json of the current directory has that script
@@ -101,6 +131,7 @@ install)
       case "$(sed -n 's/^lockfileVersion: *.\{0,1\}\([0-9.]*\).*/\1/p' pnpm-lock.yaml | head -1)" in 9*) PNPMV=9;; 6*) PNPMV=8;; 5.4*|5.3*) PNPMV=7;; *) PNPMV=6;; esac
     fi
     if [ -f pnpm-lock.yaml ]; then echo "== pnpm@$PNPMV install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts "pnpm@$PNPMV" >/dev/null 2>&1); pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+    elif [ -f yarn.lock ] && YARNV=$(manifest yarn /work/src) && [ -n "$YARNV" ]; then yarn_install
     elif [ -f yarn.lock ]; then echo "== yarn install --ignore-scripts"; (cd /work && npm install -g --ignore-scripts yarn@1 >/dev/null 2>&1); yarn install --frozen-lockfile --ignore-scripts
     elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then echo "== npm ci --ignore-scripts"; npm ci --ignore-scripts || npm install --ignore-scripts
     else echo "== npm install --ignore-scripts (no lockfile) --before=${BEFORE:-unknown}"; npm install --ignore-scripts ${BEFORE:+--before="$BEFORE"} || npm install --ignore-scripts; fi

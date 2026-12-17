@@ -13,6 +13,10 @@
 //                                    from a registry or from the repository
 //   workspace <repository> <package> prints 1 when the package is a member of a
 //                                    workspace (a directory below a root that declares one), else 0
+//   yarn <repository>                prints the Yarn version the repository names (packageManager)
+//                                    when that is Yarn 3 or newer, else nothing
+//   yarnrc <file> <js-yaml>          prints the settings of a .yarnrc.yml that the install may
+//                                    keep, as JSON (which is YAML); what it leaves out on stderr
 //   locate-all <repository>          for a recipe, which builds many packages of one repository:
 //                                    reads lines "<n> <name>" from WANTED and prints, per line,
 //                                    "== package <n> <directory>", with ? for the directory when
@@ -32,7 +36,13 @@ function readJson(file) {
 function fromRegistryOrRepository(spec) {
   if (typeof spec !== "string") return false;
   var s = spec.trim();
-  if (/^(npm|workspace|file|link|portal|patch|catalog):/.test(s)) return true;
+  // Yarn: "patch:name@<what is patched>#<patch file>", and what is patched can be a git repository
+  if (/^patch:/.test(s)) {
+    var patched;
+    try { patched = /^(?:@[^@\/]+\/)?[^@\/]+@(.+)$/.exec(decodeURIComponent(s.slice(6).split("#")[0])); } catch (e) { return false; }
+    return Boolean(patched) && fromRegistryOrRepository(patched[1]);
+  }
+  if (/^(npm|workspace|file|link|portal|catalog):/.test(s)) return true;
   if (/^[.~\/]/.test(s)) return true;      // a path
   return !/[:\/]/.test(s);                 // a version, range or tag
 }
@@ -69,12 +79,30 @@ var LOCKS = {
   "pnpm-lock.yaml": [/^.*\btype: git\b.*$/m, /^.*\btarball: https?:\/\/(?:codeload\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/.*$/m]
 };
 
+// Yarn 2 and newer write another yarn.lock: one line per package,  resolution: "name@protocol:…".
+// Yarn clones a git repository named there and packs it, which runs its scripts, and runs the
+// script an exec: dependency names, both with builds switched off (Yarn 3.8 and 4.0). Every such
+// line must be in the form Yarn writes and name a registry version or a path. (A lockfile in
+// another form than Yarn writes is refused by `yarn install --immutable` before it fetches.)
+function yarnLockProblem(text) {
+  var hit = null;
+  text.split("\n").forEach(function (line) {
+    if (hit || !/^\s*"?resolution"?\s*:/.test(line)) return;
+    var m = /^\s+resolution: "([^"\\]+)"\s*$/.exec(line);
+    var locator = m && /^(?:@[^@\/]+\/)?[^@\/]+@(.+)$/.exec(m[1]);
+    // (a dependency that is itself called "resolution" has a range here, not a name@…)
+    if (!m || !fromRegistryOrRepository(locator ? locator[1] : m[1])) hit = line.trim();
+  });
+  return hit;
+}
+
 function lockProblem(dir) {
   var hit = null;
   Object.keys(LOCKS).forEach(function (name) {
     var text;
     try { text = fs.readFileSync(path.join(dir, name), "utf8"); } catch (e) { return; }
     LOCKS[name].forEach(function (re) { var m = re.exec(text); if (!hit && m) hit = name + ": " + m[0].trim(); });
+    if (!hit && name === "yarn.lock" && yarnLockProblem(text)) hit = name + ": " + yarnLockProblem(text);
   });
   return hit;
 }
@@ -169,6 +197,34 @@ function locateAll(repo, wanted) {
   });
 }
 
+// Yarn 3 and newer cannot be told apart from Yarn 1 by the name of the lockfile, and Yarn 1
+// cannot install from theirs. Only a plain version is taken: it goes into `npm install -g`.
+function yarnVersion(repo) {
+  var pm;
+  try { pm = readJson(path.join(repo, "package.json")).packageManager; } catch (e) { return ""; }
+  var m = /^yarn@(\d+)(\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?:\+[0-9A-Za-z.=\/+-]+)?$/.exec(typeof pm === "string" ? pm : "");
+  return m && Number(m[1]) >= 3 ? m[1] + m[2] : "";
+}
+
+// .yarnrc.yml can make Yarn run files of the repository while the network is open: plugins,
+// yarnPath, and (Yarn 4) enableConstraintsChecks, which runs yarn.config.cjs after the install.
+// The install gets only the settings that say what is installed and how it is laid out; a
+// setting this list does not know is left out, so a new one cannot bring a new way in.
+var YARNRC_KEEP = ["nodeLinker", "nmHoistingLimits", "nmMode", "nmSelfReferences", "pnpMode", "pnpFallbackMode", "pnpEnableEsmLoader",
+  "pnpEnableInlining", "pnpIgnorePatterns", "packageExtensions", "defaultSemverRangePrefix", "enableTransparentWorkspaces",
+  "supportedArchitectures", "compressionLevel", "enableGlobalCache", "npmRegistryServer", "npmScopes", "catalog", "catalogs"];
+
+function yarnrc(file, yamlModule) {
+  if (!fs.lstatSync(file).isFile()) throw new Error(".yarnrc.yml is not a file");
+  var yaml = require(yamlModule);
+  // read as Yarn reads it: every value a string, the last of two equal keys
+  var all = yaml.load(fs.readFileSync(file, "utf8"), { schema: yaml.FAILSAFE_SCHEMA, json: true }), kept = {}, left = [];
+  if (all && typeof all === "object" && !Array.isArray(all)) Object.keys(all).forEach(function (k) {
+    if (YARNRC_KEEP.indexOf(k) >= 0) kept[k] = all[k]; else left.push(k);
+  });
+  return { kept: kept, left: left };
+}
+
 var mode = process.argv[1];
 if (mode === "scripts") {
   var s = scriptsOf(process.argv[2]);
@@ -186,6 +242,12 @@ if (mode === "scripts") {
     return m && { n: m[1], name: m[2] };
   }).filter(Boolean);
   locateAll(process.argv[2], wanted).forEach(function (r) { console.log("== package " + r.n + " " + r.dir); });
+} else if (mode === "yarn") {
+  console.log(yarnVersion(process.argv[2]));
+} else if (mode === "yarnrc") {
+  var rc = yarnrc(process.argv[2], process.argv[3]);
+  if (rc.left.length) console.error(rc.left.map(function (k) { return String(k).replace(/[^\w.-]/g, "?").slice(0, 40); }).slice(0, 30).join(", "));
+  console.log(JSON.stringify(rc.kept, null, 2));
 } else if (mode === "workspace") {
   console.log(workspaceMember(process.argv[2], process.argv[3]) ? "1" : "0");
 }
