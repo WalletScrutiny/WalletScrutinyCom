@@ -67,6 +67,8 @@ if (env.PACK !== undefined) {
   if (mode.startsWith('after-build')) fs.copyFileSync(process.env.FAKE_FIRST === 'published' ? process.env.FAKE_TGZ : { 'after-build:first-is-published': process.env.FAKE_TGZ, 'after-build:farther': process.env.FAKE_OTHER_TGZ }[mode] || process.env.FAKE_SOURCE_TGZ, out);
   if (process.env.FAKE_UNHOOKED === 'build') console.log('== build script: says the build about itself');
   if (process.env.FAKE_BUILD_FAILED) fs.writeFileSync(path.join(mount('/out'), 'build-failed'), '');
+  // left by the build step, where nobody asked for them
+  if (process.env.FAKE_AS_PNPM === 'build') for (const name of ['as-pnpm.tgz', 'with-licence.tgz']) fs.copyFileSync(process.env.FAKE_TGZ, path.join(mount('/out'), name));
   if (mode === 'no-tarball') { console.log('npm error Missing script: "build"'); process.exit(1); }
   if (mode === 'ok') fs.copyFileSync(process.env.FAKE_TGZ, out);
   if (mode === 'pipe') execFileSync('mkfifo', [out]);
@@ -78,6 +80,14 @@ if (env.PACK !== undefined) {
   // what publishers run before `npm publish` (a build script, clean-publish): the package packed again after it
   const again = path.join(mount('/out'), 'after-build.tgz');
   if (mode === 'after-build:hangs') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  // the same once more, packed the way lerna (FAKE_WITH_LICENCE) and pnpm (FAKE_AS_PNPM) do when they publish
+  for (const [how, name] of [[process.env.FAKE_WITH_LICENCE, 'with-licence.tgz'], [process.env.FAKE_AS_PNPM, 'as-pnpm.tgz']]) {
+    const file = path.join(mount('/out'), name);
+    if (how === 'published') fs.copyFileSync(process.env.FAKE_TGZ, file);
+    if (how === 'other') fs.copyFileSync(process.env.FAKE_OTHER_TGZ, file);
+    if (how === 'link') fs.symlinkSync(process.env.FAKE_TGZ, file);
+    if (how === 'garbage') fs.writeFileSync(file, 'not a tarball');
+  }
   if (mode === 'after-build') fs.copyFileSync(process.env.FAKE_TGZ, again);
   if (mode === 'after-build:differs') fs.copyFileSync(process.env.FAKE_OTHER_TGZ, again);
   if (mode === 'after-build:farther') fs.copyFileSync(process.env.FAKE_FAR_TGZ, again);

@@ -14,6 +14,9 @@ import { sandboxArgs, runPhase, removeTree, CONTAINER_CLI, LIMITS } from './sand
 const LOG_LIMIT = 200000;
 const MAX_TARBALL_BYTES = 256 * 2 ** 20; // the host reads the rebuilt tarball into memory to compare it
 const AFTER_BUILD = 'after-build.tgz'; // npm-sandbox.sh: the package packed again after the steps publishers run before `npm publish` (build, clean-publish)
+// npm-sandbox.sh (pack_as_published): the same once more, packed the way lerna and pnpm do when they publish, and what the note says then
+const PACKED_AS = [['with-licence.tgz', ', with the root\'s licence file'], ['as-pnpm.tgz', ', packed with pnpm']];
+const AFTER_BUILD_FILES = [AFTER_BUILD, ...PACKED_AS.map(([name]) => name)];
 const BUILD_FAILED = 'build-failed'; // npm-sandbox.sh leaves this in the output directory when the package's hooks and its build script failed and the source was packed as it is
 // how close a comparison is to the published package, lower is closer: reproduced, then only harmless-looking differences, then the number of differing files
 const distance = (cmp) => [reproducedNote(cmp) ? 0 : cmp.explainedOnly ? 1 : 2, cmp.missing.length + cmp.extra.length + cmp.changed.length];
@@ -172,7 +175,7 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
   // regular file is read (a link would be followed out of the directory, a pipe or device
   // never ends), and only up to the size limit.
   const tarballs = fs.readdirSync(outDir).filter(f => f.endsWith('.tgz'));
-  const packed = tarballs.filter(f => f !== AFTER_BUILD);
+  const packed = tarballs.filter(f => !AFTER_BUILD_FILES.includes(f));
   if (run.code !== 0 || packed.length !== 1) {
     const why = `${failedPhase || 'build'} failed: ${failureLine(logText).slice(0, 160)}`;
     return workspaceMember && (failedPhase || 'build') === 'build' ? notBuilt(why) : done('failed', why, failedPhase || 'build');
@@ -202,12 +205,20 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
   const mustBuild = sourceIsPublished && (unhookedBuild || fs.existsSync(path.join(outDir, BUILD_FAILED)));
   let unconfirmed = '';
   if (!sourceIsPublished || mustBuild) {
-    removeTree(path.join(outDir, AFTER_BUILD)); // whatever the build step left under that name
+    for (const name of AFTER_BUILD_FILES) removeTree(path.join(outDir, name)); // whatever the build step left under these names
     const again = await runIn({ phase: 'after-build', image, network: 'none', out: true, env: mustBuild ? { MUST_BUILD: '1' } : {} });
-    const builtFile = path.join(outDir, AFTER_BUILD);
-    let after = null;
-    if (again.code === 0 && !again.timedOut && !again.tooBig && fs.readdirSync(outDir).includes(AFTER_BUILD) && !unreadable(builtFile)) {
-      try { after = compareTarballs(registryBuf, fs.readFileSync(builtFile)); } catch (e) { /* the first comparison stands */ }
+    const finished = again.code === 0 && !again.timedOut && !again.tooBig;
+    const comparedAfter = (name) => {
+      const file = path.join(outDir, name);
+      if (!finished || !fs.readdirSync(outDir).includes(name) || unreadable(file)) return null;
+      try { return compareTarballs(registryBuf, fs.readFileSync(file)); } catch (e) { return null; /* the comparison before stands */ }
+    };
+    let after = comparedAfter(AFTER_BUILD), packedAs = '';
+    // lerna and pnpm do not pack as npm does (npm-sandbox.sh, pack_as_published): such a package is judged when it
+    // is closer than the ones before it. A publisher who ran npm in such a repository published the first.
+    for (const [name, saying] of PACKED_AS) {
+      const packedThatWay = comparedAfter(name);
+      if (packedThatWay && (!after || !closer(after, packedThatWay))) { after = packedThatWay; packedAs = saying; }
     }
     const afterLog = boundedLog(logFile);
     if (mustBuild) {
@@ -216,8 +227,8 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
         const why = again.timedOut ? `did not finish in ${limits.phaseMs / 60000} minutes` : `failed: ${failureLine(afterLog).slice(0, 160)}`;
         return done('failed', `Not confirmed by a build: ${unconfirmed}, but its build script ${why}`.slice(0, 400), 'build');
       }
-      cmp = after; how = ' after its pre-publish steps';
-    } else if (after && closer(after, cmp)) { cmp = after; how = ' after its pre-publish steps'; }
+      cmp = after; how = ` after its pre-publish steps${packedAs}`;
+    } else if (after && closer(after, cmp)) { cmp = after; how = ` after its pre-publish steps${packedAs}`; }
   }
   // (cut: file names are the build's, and as long as it likes)
   fs.appendFileSync(logFile, `== comparison${how} ${JSON.stringify({ ...cmp, missing: cmp.missing.slice(0, 50), extra: cmp.extra.slice(0, 50), changed: cmp.changed.slice(0, 50) }).slice(0, 20000)}\n`);

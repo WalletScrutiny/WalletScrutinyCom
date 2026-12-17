@@ -153,7 +153,7 @@ One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`):
 | clone | yes | `git clone` and checkout; no repository code |
 | install | yes | the lockfile's dependencies with `--ignore-scripts`: no package's lifecycle script runs while the network is open. Without a lockfile, `npm install --before=<publish time>`: the dependencies as the publisher got them. pnpm in the version `packageManager` names, else the one that writes the lockfile's version. Yarn 3 and newer in the version `packageManager` names, with `--immutable --mode=skip-build`; without that field, or for Yarn 2, Yarn 1 as before |
 | build | **none** | the package's own `prepare` / `prepublishOnly` (when that fails, as tests or lint do offline: `build`), then `npm pack --offline` |
-| after-build | **none** | when that is not the published package, or is but the package's `build` script has not run: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again |
+| after-build | **none** | when that is not the published package, or is but the package's `build` script has not run: in a workspace the root's `build` (or `prepare`), then `npm run build` (again with `--openssl-legacy-provider` when old hashing code needs it), then `clean-publish` when the package uses it, then `npm pack --offline` again, and once more the way pnpm and lerna pack when they publish |
 
 `--ignore-scripts` alone does not keep a repository's code from running during
 install. These ways are closed (`npm-sandbox.sh`, "no_repo_code"), each found by
@@ -393,6 +393,24 @@ harmless-looking differences, else fewer differing files), and the note says
 "after its pre-publish steps". A step that fails changes nothing. (Results
 before 2026-12 say "after `npm run build`": then only a `build` script no
 publish hook calls was run.)
+
+**Packed as lerna or pnpm does.** Two publish tools do not pack as `npm pack`
+does, and the same step packs once more their way:
+
+- For a workspace member without a licence file: with the root's `LICENSE` (or
+  `LICENCE`, any case, any extension) copied in, then `npm pack`. lerna does
+  that when it publishes (`@svgr/*`, `@taquito/*`, `snake-case`). The note
+  ends in ", with the root's licence file".
+- In a repository with a `pnpm-lock.yaml`: with `pnpm pack`. pnpm writes the
+  real versions in place of `workspace:*` and `catalog:` references, leaves out
+  `packageManager` and the publish hooks, puts `scripts` last, and gives a
+  member without a licence file the root's (`@tanstack/react-query`, `moment`,
+  `pkg-types`). The note ends in ", packed with pnpm".
+
+All of them are compared, and npm's is judged unless a later one is closer:
+many publishers run `npm publish` in a pnpm repository (`@ecies/ciphers`), and
+their package is npm's. Packing these ways cannot fail the step: when it gives
+nothing, npm's package stands.
 
 **No build, no "reproduced".** Many packages commit their built files
 (`@adraffy/ens-normalize`: `dist/` is in git). Their source packs to the
