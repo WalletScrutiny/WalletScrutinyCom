@@ -30,14 +30,14 @@ function tgz(files) {
   return zlib.gzipSync(Buffer.concat(blocks));
 }
 
-async function build(mode, { doc = {}, source = { repoUrl: 'https://github.com/x/x', ref: 'v1.0.0', commit: null }, workspace = '', directory = '', unhooked = '', first = '', buildFailed = '', phaseMs = 20000 } = {}) {
+async function build(mode, { doc = {}, source = { repoUrl: 'https://github.com/x/x', ref: 'v1.0.0', commit: null }, workspace = '', directory = '', unhooked = '', first = '', buildFailed = '', asPnpm = '', withLicence = '', phaseMs = 20000 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-build-'));
   const registry = tgz({ 'index.js': 'module.exports = 1;\n', 'package.json': '{"name":"x","version":"1.0.0"}' });
   fs.writeFileSync(path.join(root, 'registry.tgz'), registry);
   fs.writeFileSync(path.join(root, 'source.tgz'), tgz({ 'package.json': '{"name":"x","version":"1.0.0"}' }));
   fs.writeFileSync(path.join(root, 'other.tgz'), tgz({ 'index.js': 'module.exports = 2;\n', 'package.json': '{"name":"x","version":"1.0.0"}' }));
   fs.writeFileSync(path.join(root, 'far.tgz'), tgz({ 'package.json': '{"name":"x","version":"0.0.0"}', 'junk.js': '' }));
-  Object.assign(process.env, { FAKE_FAR_TGZ: path.join(root, 'far.tgz'), FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory, FAKE_UNHOOKED: unhooked, FAKE_FIRST: first, FAKE_BUILD_FAILED: buildFailed });
+  Object.assign(process.env, { FAKE_FAR_TGZ: path.join(root, 'far.tgz'), FAKE_BUILD: mode, FAKE_TGZ: path.join(root, 'registry.tgz'), FAKE_SOURCE_TGZ: path.join(root, 'source.tgz'), FAKE_OTHER_TGZ: path.join(root, 'other.tgz'), FAKE_CALLS: path.join(root, 'calls'), FAKE_WORKSPACE: workspace, FAKE_DIRECTORY: directory, FAKE_UNHOOKED: unhooked, FAKE_FIRST: first, FAKE_BUILD_FAILED: buildFailed, FAKE_AS_PNPM: asPnpm, FAKE_WITH_LICENCE: withLicence });
   const fetchImpl = async (url) => (String(url).endsWith('.tgz')
     ? { ok: true, arrayBuffer: async () => registry }
     : { ok: true, json: async () => ({ dist: { tarball: 'https://registry.npmjs.org/x/-/x-1.0.0.tgz' }, _nodeVersion: '20.1.0', _npmVersion: '10.0.0', ...doc }) });
@@ -103,6 +103,41 @@ test('what publishers run before npm publish: the package packed after it is jud
     assert.equal(r.result, 'failed', mode);
     assert.match(r.note, /^Rebuilt tarball differs: 1 missing \(index\.js\)/, `${mode}: a second step that fails or leaves nothing readable changes nothing`);
   }
+});
+
+test('the package packed as lerna and pnpm publish it is judged when it is the closer one', async () => {
+  const pnpm = ', packed with pnpm', licence = ', with the root\'s licence file';
+  // npm's pack differs, pnpm's is the published package
+  const a = await build('after-build:differs', { asPnpm: 'published' });
+  assert.equal(a.r.result, 'reproduced');
+  assert.equal(a.r.note, `Byte-identical tarball after its pre-publish steps${pnpm}`);
+  assert.deepEqual(a.calls.map(c => `${c.PHASE} ${c.network}`), ['clone default', 'install default', 'build none', 'after-build none'], 'no step more, and none with a network');
+  assert.match(fs.readFileSync(a.r.log, 'utf8'), /^== comparison after its pre-publish steps, packed with pnpm \{/m);
+  // the same for npm's pack with the root's licence file
+  assert.equal((await build('after-build:differs', { withLicence: 'published' })).r.note, `Byte-identical tarball after its pre-publish steps${licence}`);
+  assert.equal((await build('after-build:differs', { withLicence: 'other', asPnpm: 'published' })).r.note, `Byte-identical tarball after its pre-publish steps${pnpm}`);
+  // a publisher who ran npm in such a repository: npm's pack is the published package, and stays the one that is judged
+  assert.equal((await build('after-build', { asPnpm: 'other', withLicence: 'other' })).r.note, 'Byte-identical tarball after its pre-publish steps');
+  assert.equal((await build('after-build', { asPnpm: 'published', withLicence: 'published' })).r.note, 'Byte-identical tarball after its pre-publish steps', 'npm\'s pack wins a tie');
+  assert.equal((await build('after-build:differs', { asPnpm: 'published', withLicence: 'published' })).r.note, `Byte-identical tarball after its pre-publish steps${licence}`, 'then npm\'s pack with the licence file');
+  // the step packed nothing with npm (no build script), only the other way
+  assert.equal((await build('after-build:none', { asPnpm: 'published' })).r.note, `Byte-identical tarball after its pre-publish steps${pnpm}`);
+  // all differ: the closest one, and a tie is npm's
+  assert.match((await build('after-build:farther', { asPnpm: 'other' })).r.note, /^Rebuilt tarball differs after its pre-publish steps, packed with pnpm: 1 of 2 files differ \(index\.js\)/);
+  assert.match((await build('after-build:differs', { asPnpm: 'other', withLicence: 'other' })).r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\)/);
+  // nothing readable, or a step that failed: as if it was not there
+  for (const how of ['link', 'garbage']) {
+    assert.match((await build('after-build:differs', { asPnpm: how, withLicence: how })).r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\)/, how);
+    assert.equal((await build('after-build', { asPnpm: how, withLicence: how })).r.note, 'Byte-identical tarball after its pre-publish steps', how);
+  }
+  assert.match((await build('after-build:fails', { asPnpm: 'published', withLicence: 'published' })).r.note, /^Rebuilt tarball differs: 1 missing \(index\.js\)/, 'a step that fails changes nothing');
+  // files of these names left by the build step are not what the step after it packed
+  assert.equal((await build('ok', { asPnpm: 'build' })).r.note, 'Byte-identical tarball', 'and are no second package of the build step');
+  assert.match((await build('after-build:differs', { asPnpm: 'build' })).r.note, /^Rebuilt tarball differs after its pre-publish steps: 1 of 2 files differ \(index\.js\)/);
+  // built files in git: the build script has to finish here too, and then the closest package is judged
+  const git = { unhooked: 'clone', first: 'published' };
+  assert.equal((await build('after-build:differs', { ...git, asPnpm: 'published' })).r.note, `Byte-identical tarball after its pre-publish steps${pnpm}`);
+  assert.match((await build('after-build:fails', { ...git, asPnpm: 'published' })).r.note, /^Not confirmed by a build: /);
 });
 
 test('built files in git are not reproduced until the build script made them again', async () => {

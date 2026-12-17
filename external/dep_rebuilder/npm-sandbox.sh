@@ -12,7 +12,8 @@
 #            at this point, it cannot reach out or fetch a second stage.
 #   after-build  NO network. What publishers run before `npm publish` and npm
 #            does not: a workspace root's build, `npm run build`, clean-publish.
-#            Then npm pack again. Also when the first package is the published
+#            Then npm pack again, and once more the way pnpm and lerna pack when
+#            they publish (pack_as_published). Also when the first package is the published
 #            one but its build script has not run: built files in git are only
 #            reproduced when the build makes them again.
 # Inputs: REPO, REF, NAME (the package), VERSION, DIR (its directory in the repo), NPMV (publisher's npm).
@@ -63,6 +64,39 @@ pack_to() {
   fi
   echo "== packed $tgz"
   mv "$tgz" "$1"
+}
+
+# The licence files of a directory, as lerna and pnpm look for them: LICENSE or LICENCE in any
+# case, with or without an extension. Regular files only, never a link.
+licences() { find "$1" -maxdepth 1 -type f -iname 'licen[sc]e*' | sed 's|.*/||' | grep -i -E '^licen[sc]e(\.[^/]*)?$' | sort; }
+
+# The package once more, packed the way the publisher's tool does when that is not npm's way.
+# rebuild.mjs compares these too and judges the one that is closest to the published package.
+#   lerna  adds the root's licence file to a member without one, then packs with npm   -> /out/with-licence.tgz
+#   pnpm   writes the real versions in place of workspace: and catalog: references, leaves out
+#          packageManager and the publish hooks, and adds the root's licence file itself   -> /out/as-pnpm.tgz
+# Called as "pack_as_published || ...": it never fails the step, what was packed before stands.
+pack_as_published() {
+  if [ "${workspace:-}" = 1 ] && [ -z "$(find . -maxdepth 1 -iname 'licen[sc]e*' | sed 's|.*/||' | grep -i -E '^licen[sc]e(\.[^/]*)?$' | head -n 1)" ] && [ -n "$(licences /work/src)" ]; then
+    added=$(licences /work/src)
+    echo "== packing with the root's licence file too: $(echo "$added" | tr '\n' ' ')"
+    echo "$added" | while IFS= read -r l; do cp "/work/src/$l" "./$l"; done
+    touch /work/pack-start
+    timeout 600 npm pack --offline 2>&1 | tail -n 5
+    keep_packed /out/with-licence.tgz
+    echo "$added" | while IFS= read -r l; do rm -f "./$l"; done
+  fi
+  if [ -f /work/src/pnpm-lock.yaml ] && command -v pnpm >/dev/null 2>&1; then
+    echo "== packing with pnpm $(pnpm -v) too"
+    touch /work/pack-start
+    timeout 600 pnpm pack 2>&1 | tail -n 5
+    keep_packed /out/as-pnpm.tgz
+  fi
+  return 0
+}
+keep_packed() {
+  tgz=$(find . -maxdepth 1 -type f -name '*.tgz' -newer /work/pack-start | head -n 1)
+  if [ -n "$tgz" ]; then mv "$tgz" "$1" && echo "== packed $tgz as $1"; else echo "== nothing packed that way"; fi
 }
 
 # Yarn 3 and newer, in the version the repository names; Yarn 1 cannot install from their
@@ -178,7 +212,11 @@ after-build)
   cd "$PKG"
   cleaner=""
   for c in node_modules/.bin/clean-publish /work/src/node_modules/.bin/clean-publish; do [ -x "$c" ] && { cleaner="$c"; break; }; done
-  if ! has_script build && [ -z "$cleaner" ] && [ "$workspace" != 1 ]; then echo "== no build script, no clean-publish, no workspace"; exit 0; fi
+  if ! has_script build && [ -z "$cleaner" ] && [ "$workspace" != 1 ]; then
+    echo "== no build script, no clean-publish, no workspace"
+    pack_as_published || echo "== packing as published failed"
+    exit 0
+  fi
   if has_script build; then
     echo "== npm run build"
     if ! npm run build > /work/after-build.log 2>&1; then
@@ -193,6 +231,7 @@ after-build)
   if [ -n "$cleaner" ]; then echo "== clean-publish --without-publish"; rm -rf /work/clean-publish; "$cleaner" --without-publish --temp-dir /work/clean-publish; cd /work/clean-publish; fi
   set_release_version
   pack_to /out/after-build.tgz
+  pack_as_published || echo "== packing as published failed"
   ;;
 *) echo "unknown phase $PHASE"; exit 2;;
 esac
