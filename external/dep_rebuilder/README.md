@@ -7,7 +7,9 @@ not touch `source_analysis`'s.
 
 Today: **npm**, with a generic build for packages that build in their own
 directory and [recipes](#recipes) for repositories that build many packages at
-once. Cargo, PyPI and Maven are not built yet.
+once, and **cargo** (crates.io), where every crate is packed again with
+`cargo package` from the commit it names ([Crates](#crates)). PyPI and Maven
+are not built yet.
 
 ## Run it
 
@@ -30,7 +32,7 @@ commits, `--retry` also what failed with the recipe as it is). `try` is for
 writing a recipe, see [Recipes](#recipes).
 
 `run` options: `--scope app|any` (default `app`: only versions that end up in a wallet's app, not build
-tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--package name@version` (explicit, repeatable).
+tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--ecosystem npm|cargo` (only that one; without it both, in one queue; `list` takes it too), `--package name@version` (explicit, repeatable; a crate is `--package cargo:name@version`). In lists and logs a crate is written `cargo:name@version`, an npm package `name@version`.
 
 Order: wallets shipping that exact version, descending, then name and version.
 Versions Google's OSS Rebuild already attests are never rebuilt (`sync` lists
@@ -146,7 +148,8 @@ site's webroot, which `deploy:prod` empties.
 
 ## The sandbox
 
-One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`):
+One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`; for crates
+see [Crates](#crates)):
 
 | Phase | Network | What runs |
 |---|---|---|
@@ -218,6 +221,97 @@ What this does not give: a build that needs its dependencies' install scripts
 git dependency fails, and is recorded as failed, not retried with a network. The
 container boundary is rootless podman's; for a hard boundary run the whole
 utility inside a VM.
+
+### Crates
+
+A crate is not compiled when it is published: `cargo publish` packs the files
+of the repository as they are, writes a normalised `Cargo.toml` (the original
+stays in the crate as `Cargo.toml.orig`), a `Cargo.lock`, and
+`.cargo_vcs_info.json` with the commit it packed. Rebuilding a crate is
+running that step again, on that commit (`cargo-sandbox.sh`,
+`rebuild-cargo.mjs`):
+
+| Phase | Network | What runs |
+|---|---|---|
+| clone | yes | git only: the commit of the crate's `.cargo_vcs_info.json` (for a crate without one, the tag of the version), as a shallow repository, with its submodules. The repository is the one crates.io names. |
+| package | yes | the cargo of the day the crate was published, downloaded from `static.rust-lang.org` and checked against the hash of that release's manifest; then `cargo package --no-verify --package NAME` (only this crate: at the root of a workspace cargo would pack the other members too) |
+
+Both steps have the network, and no code of the repository runs in either:
+
+- `--no-verify` compiles nothing, so no build script and no proc macro runs,
+  and the image (the one the npm builds clone with) has no Rust compiler.
+  Newer cargo asks the compiler for its version when it chooses the
+  dependency versions of `Cargo.lock`; `RUSTC` is a script of ours that
+  answers `-vV` with the cargo's own version and fails on anything else.
+- cargo is started from an empty directory with `--manifest-path`. It looks
+  for `.cargo/config.toml` and `rust-toolchain.toml` from the directory it is
+  started in, not from the manifest, so the repository's own settings (which
+  can name a compiler, a wrapper, a linker, a credential provider) are not
+  read. The script's own files are in `/work/dr`, made by the clone step
+  before anything is checked out, and the checkout is never linked under a
+  name the script uses.
+- Tested with a repository that sets all of these to a program that leaves a
+  marker, with a build script and a proc macro, on cargo 1.31, 1.45, 1.56,
+  1.68, 1.75, 1.84 and 1.97 in the real sandbox, the second pack (below)
+  included: no marker. In the control, where cargo starts inside the checkout,
+  cargo from 1.45 on reports the repository's settings as read, and on 1.84
+  and 1.97 with a workspace of `resolver = "3"` the repository's program runs
+  (cargo puts it in front of the version question); as the rebuilder starts
+  cargo, neither.
+- What the host reads of the clone step's log (the commit, the crate's
+  directory) is printed by our script. git's own words about submodules stay
+  out of the log, and a directory is only printed when its path is plain
+  letters, digits and `. _ - @ /`: a repository chooses its file names, line
+  breaks included.
+
+A published crate without `.cargo_vcs_info.json` was packed where cargo saw no
+git repository, and cargo then also leaves out every file whose name starts
+with a dot. Such a crate is packed a second time with `.git` moved away, and
+the closer of the two is judged; the note then ends ", packed outside git as
+the published crate was".
+
+Which cargo the publisher ran is recorded nowhere. Rust releases every six
+weeks, so the publish day (from the crates.io API) gives the stable release of
+that day; when that cargo does not pack the published crate, the releases two
+after, two before, one after, one before and four before are tried (the beta
+and nightly of a day are the next two releases). What differs between them is
+how `Cargo.toml` is written, and that changes every few releases only. The
+result's `toolchain` names the cargo that was judged. Nothing older than 1.31
+(December 2018) is used.
+
+`reproduced` for a crate: every file is byte-identical, apart from
+
+- line endings (as for npm packages; the note says so), and
+- `Cargo.lock` and `.cargo_vcs_info.json`, which cargo writes itself and no
+  build of a dependant reads: cargo ignores the `Cargo.lock` of a dependency
+  (it matters to `cargo install --locked` of the crate itself only). When the
+  repository commits no `Cargo.lock`, the one in the crate holds the newest
+  dependency versions of the publish day and cannot be had again. The note
+  names the file that differs.
+
+`Cargo.toml`, `Cargo.toml.orig`, `build.rs` and every source file must be
+identical. Both crates must be what cargo unpacks: one gzip member with nothing
+after it (cargo reads the first member only) and plain files, no links;
+anything else is `failed`, not compared. A crate that differs gets the note "Rebuilt tarball differs: …" and
+with it the verdict `unknown-command`, like an npm package of the generic
+build: the commit and the cargo version are the publisher's word and our guess.
+`unsupported` with "Not on crates.io" for a git or path dependency.
+
+Measured 2026-12-17 on the crate versions wallets ship that Google's OSS
+Rebuild does not attest (479; 350 of them tried here, the rest is the
+service's): 305 reproduced (105 of them the same file byte for byte), 8 are
+not on crates.io, 37 are not reproduced:
+
+- 9 name no commit and the repository has no tag for the version,
+- 6 name a commit the repository does not have,
+- 5 cannot be packed (a git dependency that is gone, a path dependency
+  without a version),
+- 2 have no repository that can be read,
+- 8 differ in `Cargo.toml` only (written by a cargo that is none of those
+  tried, or from files that were not the commit's),
+- 2 were published by a cargo older than 1.31 (no `Cargo.toml.orig`),
+- 5 hold other files than the commit (files never committed, a submodule
+  whose files the publisher had and the commit does not name, or the reverse).
 
 ## Recipes
 

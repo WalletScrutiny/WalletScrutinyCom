@@ -5,8 +5,8 @@
 // export and never touches source_analysis's database.
 //
 //   node index.mjs sync   [--export URL|DIR] [--releases all|latest]   read the export, count wallets per package version
-//   node index.mjs list   [--top N] [--retry] [--scope app|any] [--match TEXT]   what would be built next
-//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--match TEXT] [--package name@version]...
+//   node index.mjs list   [--top N] [--retry] [--scope app|any] [--match TEXT] [--ecosystem npm|cargo]   what would be built next
+//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--match TEXT] [--ecosystem npm|cargo] [--package name@version | --package cargo:name@version]...
 //   node index.mjs serve  [--scope app|any] [--min-wallets N]         unattended: sync daily, rebuild one version at a time, forever (the systemd service)
 //   node index.mjs site   [--out DIR] [--publish]                      write rebuilds.json for the website; --publish also copies it (DEP_REBUILDER_PUBLISH_TARGET)
 //   node index.mjs status                                               tally of results and verdicts
@@ -18,7 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import minimist from 'minimist';
-import { openDb, saveCandidates, pending, saveRebuild, tally, verdicts, VERDICTS, WORK_DIR, DB_PATH, DATA_DIR } from './db.mjs';
+import { openDb, saveCandidates, pending, saveRebuild, tally, verdicts, VERDICTS, WORK_DIR, DB_PATH, DATA_DIR, ECOSYSTEMS, labelOf } from './db.mjs';
 import { loadRecipes, parseRecipe, covers, planJobs } from './recipes.mjs';
 import { nextRecipeJob, runRecipeJob } from './recipe-jobs.mjs';
 import { rebuildWithRecipe } from './rebuild-recipe.mjs';
@@ -30,6 +30,7 @@ import { writeFeed, publishFeed } from './site-export.mjs';
 import { collectCandidates, EXPORT_BASE } from './candidates.mjs';
 import { syncGoogle } from './google.mjs';
 import { rebuildNpm, sourceOf } from './rebuild.mjs';
+import { rebuildCargo, cargoSourceOf } from './rebuild-cargo.mjs';
 
 // Rootful podman would make a container escape a root compromise of this host.
 if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
@@ -38,8 +39,10 @@ if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
 }
 // A system service has no login session; rootless podman needs the user's runtime directory (lingering user, README).
 if (!process.env.XDG_RUNTIME_DIR) process.env.XDG_RUNTIME_DIR = `/run/user/${process.getuid()}`;
-const argv = minimist(process.argv.slice(2), { boolean: ['retry'], string: ['package', 'match', 'scope', 'export', 'releases', 'out', 'recipe', 'version', 'verdict'], default: { top: 10, scope: 'app', releases: 'all' } });
+const argv = minimist(process.argv.slice(2), { boolean: ['retry'], string: ['package', 'match', 'scope', 'export', 'releases', 'out', 'recipe', 'version', 'verdict', 'ecosystem'], default: { top: 10, scope: 'app', releases: 'all' } });
 const cmd = argv._[0];
+if (argv.ecosystem && !ECOSYSTEMS.includes(argv.ecosystem)) { console.error(`--ecosystem is one of ${ECOSYSTEMS.join(', ')}`); process.exit(1); }
+const ecosystem = argv.ecosystem ? [argv.ecosystem] : ECOSYSTEMS; // what list, run and serve take versions of
 const db = openDb();
 
 /**
@@ -49,11 +52,12 @@ const db = openDb();
  * package failing.
  */
 async function rebuildAndSave(c, { interrupted = () => false } = {}) {
-  const label = `${c.name}@${c.version}`;
+  const label = labelOf(c);
   fs.mkdirSync(path.join(WORK_DIR, 'logs'), { recursive: true });
-  const source = await sourceOf(db, c.name, c.version);
-  const r = await rebuildNpm({ name: c.name, version: c.version, source, workRoot: WORK_DIR });
-  const kept = path.join(WORK_DIR, 'logs', `${label.replace(/[^a-zA-Z0-9.@-]/g, '_')}.log`);
+  const r = c.ecosystem === 'cargo'
+    ? await rebuildCargo({ name: c.name, version: c.version, source: await cargoSourceOf(db, c.name, c.version), workRoot: WORK_DIR })
+    : await rebuildNpm({ name: c.name, version: c.version, source: await sourceOf(db, c.name, c.version), workRoot: WORK_DIR });
+  const kept = path.join(WORK_DIR, 'logs', `${label.replace(/^cargo:/, 'cargo+').replace(/[^a-zA-Z0-9.@+-]/g, '_')}.log`); // (+: no npm package's log has it before the @)
   if (r.log) { // none when nothing was built (not on the registry)
     const scratch = path.dirname(r.log);
     if (fs.existsSync(r.log)) { fs.copyFileSync(r.log, kept); r.log = kept; }
@@ -78,15 +82,21 @@ async function refreshRecipes({ maxAgeMs = 3600 * 1000 } = {}) {
 }
 const recipeKeys = () => recipes.map(r => r.key);
 const mark = (result) => ({ reproduced: '✓', unsupported: '–', 'not-covered': '–' }[result] || '✗');
-const named = (s) => { const at = s.lastIndexOf('@'); return { name: s.slice(0, at), version: s.slice(at + 1), wallets: null }; };
+// name@version is an npm package (or of --ecosystem), cargo:name@version a crate
+const named = (s) => {
+  const eco = ECOSYSTEMS.find(e => s.startsWith(`${e}:`));
+  const rest = eco ? s.slice(eco.length + 1) : s, at = rest.lastIndexOf('@');
+  return { ecosystem: eco || argv.ecosystem || 'npm', name: rest.slice(0, at), version: rest.slice(at + 1), wallets: null };
+};
 
 const nextJob = (deferred, more = {}) => nextRecipeJob({ db, recipes, listTags: lsRemoteTags, deferred, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), log: (m) => console.error(m), ...more });
 const runJob = (job, more = {}) => runRecipeJob({ db, job, build: rebuildWithRecipe, workRoot: WORK_DIR, ...more });
 
 async function syncAll() {
-  const rows = await collectCandidates({ base: argv.export || EXPORT_BASE, releases: argv.releases, log: console.error });
+  const rows = await collectCandidates({ base: argv.export || EXPORT_BASE, releases: argv.releases, ecosystems: ECOSYSTEMS, log: console.error });
   saveCandidates(db, rows);
-  const g = await syncGoogle(db, { log: console.error });
+  const g = { looked: 0, hits: 0 };
+  for (const eco of ECOSYSTEMS) { const one = await syncGoogle(db, { ecosystem: eco, log: console.error }); g.looked += one.looked; g.hits += one.hits; }
   return { candidates: rows.length, google: g, ...tally(db) };
 }
 
@@ -94,7 +104,7 @@ if (cmd === 'sync') {
   console.log(JSON.stringify({ db: DB_PATH, ...await syncAll() }));
 } else if (cmd === 'list') {
   await refreshRecipes();
-  for (const c of pending(db, { limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match })) console.log(`${c.wallets}\t${c.name}@${c.version}`);
+  for (const c of pending(db, { ecosystem, limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match })) console.log(`${c.wallets}\t${labelOf(c)}`);
 } else if (cmd === 'recipes') {
   await refreshRecipes();
   const authors = loadAuthors();
@@ -141,7 +151,7 @@ if (cmd === 'sync') {
 } else if (cmd === 'run') {
   const wanted = [].concat(argv.package || []).map(named);
   if (!wanted.length) await refreshRecipes();
-  const todo = wanted.length ? wanted : pending(db, { limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match });
+  const todo = wanted.length ? wanted : pending(db, { ecosystem, limit: Number(argv.top), retry: argv.retry, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), recipeKeys: recipeKeys(), match: argv.match });
   fs.mkdirSync(path.join(WORK_DIR, 'logs'), { recursive: true });
   let stop = false;
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { stop = true; console.error('stopping after this package'); });
@@ -149,7 +159,7 @@ if (cmd === 'sync') {
   for (const c of todo) {
     if (stop) break;
     try { const r = await rebuildAndSave(c, { interrupted: () => stop }); count[r.result] = (count[r.result] || 0) + 1; }
-    catch (e) { count.error = (count.error || 0) + 1; console.error(`! ${c.name}@${c.version}: ${e.message}`); }
+    catch (e) { count.error = (count.error || 0) + 1; console.error(`! ${labelOf(c)}: ${e.message}`); }
   }
   console.log(JSON.stringify(count));
 } else if (cmd === 'serve') {
@@ -159,9 +169,10 @@ if (cmd === 'sync') {
   if (removed) console.error(`removed ${removed} container(s) left by an earlier run`);
   await serveLoop({
     db, sync: syncAll, step: (c) => rebuildAndSave(c, { interrupted: () => stop }), log: (m) => console.error(m),
-    recipes: { next: async (deferred) => { await refreshRecipes(); return nextJob(deferred); }, run: (job) => runJob(job, { interrupted: () => stop }), keys: recipeKeys },
+    // (recipes are npm's)
+    recipes: ecosystem.includes('npm') ? { next: async (deferred) => { await refreshRecipes(); return nextJob(deferred); }, run: (job) => runJob(job, { interrupted: () => stop }), keys: recipeKeys } : null,
     publish: process.env.DEP_REBUILDER_PUBLISH_TARGET ? async () => publishFeed(db, path.join(DATA_DIR, 'site')) : null,
-    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1),
+    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), ecosystem,
     shouldStop: () => stop,
     sleep: (ms) => new Promise(res => { if (stop) return res(); const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; }),
   });
@@ -170,7 +181,7 @@ if (cmd === 'sync') {
   console.log(JSON.stringify(argv.publish ? publishFeed(db, dir) : { rows: writeFeed(db, dir), dir }));
 } else if (cmd === 'verdicts') {
   if (argv.verdict && !VERDICTS.includes(argv.verdict)) { console.error(`--verdict is one of ${VERDICTS.join(', ')}`); process.exit(1); }
-  for (const r of verdicts(db, { verdict: argv.verdict || null, limit: Number(argv.top) })) console.log(`${r.wallets}\t${r.verdict}\t${r.name}@${r.version}\t${r.note || ''}`);
+  for (const r of verdicts(db, { verdict: argv.verdict || null, limit: Number(argv.top) })) console.log(`${r.wallets}\t${r.verdict}\t${labelOf(r)}\t${r.note || ''}`);
 } else if (cmd === 'status') {
   console.log(JSON.stringify(tally(db), null, 2));
 } else {
