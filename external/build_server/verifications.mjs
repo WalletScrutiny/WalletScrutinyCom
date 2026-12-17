@@ -43,6 +43,7 @@ import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVe
 import { alertFailedBuild, alertIfRegression, alertManyWaiting, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import { FAILED_BUILD_TAIL_LINES, FAILED_BUILD_TAIL_MAX_CHARS, outputTail, redactedOutput } from './output-tail.mjs';
+import { saveFailedOutput } from './failed-output.mjs';
 import {
   getAssetFileEntries,
   pickScriptBinaryEntry,
@@ -846,7 +847,8 @@ export async function addJobToQueue({
   // With no other script left, the build is given up: every script of it
   // ended in error. Carol is alerted unless an alert for this run went out
   // already. iOS jobs report their failures themselves (#1044). The alert
-  // carries the end of the run's output, from its cast (#1056). Never throws:
+  // carries the end of the run's output, from its cast, and the path of a
+  // cleaned copy of all of it (#1056). Never throws:
   // it also runs in the job's last catch.
   const alertIfLastScript = async (reason, castFileName = null) => {
     try {
@@ -865,7 +867,7 @@ export async function addJobToQueue({
         scripts: countErroredScripts(verificationAttemptRow),
         reason,
         buildScriptEventId: buildShFileEvent?.id ?? null,
-        readTail: () => failedBuildTail(castFileName)
+        readTail: () => failedBuildTail(castFileName, { copyAs: { appId, version: newWalletVersion, rowId: dbVerificationRowId } })
       });
     } catch (error) {
       appLog.error(`[FAILED_BUILD_ALERT] rowId=${dbVerificationRowId}: not checked or not alerted: ${error?.message ?? error}`);
@@ -1012,10 +1014,12 @@ export function failureReason(result) {
  * note }. No tail and no note when there is nothing to read: no cast (the
  * script never started, or was stopped at the time limit), a cast too large
  * to read, or one that cannot be read. When cleaning it fails, a note that
- * says so. Never throws.
+ * says so. With `copyAs` ({ appId, version, rowId }) it also keeps a cleaned
+ * copy of the whole output, as saveFailedOutput returns it: `copyPath`, or
+ * `copyNote` when none was made. Never throws.
  */
-export function failedBuildTail(castFileName, { tailOf = outputTail } = {}) {
-  const none = { tail: null, note: null };
+export function failedBuildTail(castFileName, { tailOf = outputTail, copyAs = null, saveCopy = saveFailedOutput } = {}) {
+  const none = { tail: null, note: null, copyPath: null, copyNote: null };
   try {
     if (!castFileName || fs.statSync(castFileName).size > MAX_BUILD_FILE_BYTES) {
       return none;
@@ -1027,11 +1031,20 @@ export function failedBuildTail(castFileName, { tailOf = outputTail } = {}) {
   if (!output) {
     return none;
   }
+  let copy = {};
+  if (copyAs) {
+    try {
+      copy = saveCopy(output, copyAs) ?? {};
+    } catch {
+      copy = { note: 'writing it failed' };
+    }
+  }
+  const copied = { copyPath: copy.path ?? null, copyNote: copy.path ? null : (copy.note ?? null) };
   try {
     const { tail, note } = tailOf(output, { lines: FAILED_BUILD_TAIL_LINES, maxChars: FAILED_BUILD_TAIL_MAX_CHARS });
-    return { tail: tail ?? null, note: tail ? null : (note ?? null) };
+    return { tail: tail ?? null, note: tail ? null : (note ?? null), ...copied };
   } catch {
-    return { tail: null, note: 'redacting it failed' };
+    return { tail: null, note: 'redacting it failed', ...copied };
   }
 }
 

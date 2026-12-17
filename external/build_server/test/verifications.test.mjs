@@ -1123,20 +1123,51 @@ test('failedBuildTail: the redacted end of the cast, or nothing when there is no
   assert.match(lines[0], /^step 41 token=\[REDACTED\]$/);
 
   // A note from outputTail is passed on.
-  assert.deepEqual(failedBuildTail(cast, { tailOf: () => ({ tail: null, note: 'redacting it failed' }) }), { tail: null, note: 'redacting it failed' });
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => ({ tail: null, note: 'redacting it failed' }) }), { tail: null, note: 'redacting it failed', copyPath: null, copyNote: null });
   // No cast, a missing one, an empty one or one too large to read: nothing.
-  const none = { tail: null, note: null };
-  assert.deepEqual(failedBuildTail(null, { tailOf }), none);
-  assert.deepEqual(failedBuildTail(path.join(dir, 'missing.cast'), { tailOf }), none);
+  const none = { tail: null, note: null, copyPath: null, copyNote: null };
+  const copyAs = { appId: 'a.b', version: '1.0', rowId: 3 };
+  const saveCopy = () => assert.fail('must not copy without output');
+  assert.deepEqual(failedBuildTail(null, { tailOf, copyAs, saveCopy }), none);
+  assert.deepEqual(failedBuildTail(path.join(dir, 'missing.cast'), { tailOf, copyAs, saveCopy }), none);
   const empty = path.join(dir, 'empty.cast');
   fs.writeFileSync(empty, JSON.stringify({ version: 2 }) + '\n');
-  assert.deepEqual(failedBuildTail(empty, { tailOf }), none);
+  assert.deepEqual(failedBuildTail(empty, { tailOf, copyAs, saveCopy }), none);
   const big = path.join(dir, 'big.cast');
   fs.closeSync(fs.openSync(big, 'w'));
   fs.truncateSync(big, MAX_BUILD_FILE_BYTES + 1);
-  assert.deepEqual(failedBuildTail(big, { tailOf: () => assert.fail('must not read a cast too large') }), none);
+  assert.deepEqual(failedBuildTail(big, { tailOf: () => assert.fail('must not read a cast too large'), copyAs, saveCopy }), none);
   // It never throws, and says when cleaning failed.
-  assert.deepEqual(failedBuildTail(cast, { tailOf: () => { throw new Error('boom'); } }), { tail: null, note: 'redacting it failed' });
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => { throw new Error('boom'); } }), { tail: null, note: 'redacting it failed', copyPath: null, copyNote: null });
+});
+
+test('failedBuildTail: keeps a cleaned copy of the whole output, and says when it could not (#1056)', async () => {
+  const { failedBuildTail } = await import('../verifications.mjs');
+  const { outputTail, redactedOutput } = await import('../output-tail.mjs');
+  const { saveFailedOutput } = await import('../failed-output.mjs');
+  const secret = 'ghp_' + 'C'.repeat(36);
+  const tailOf = (output, options) => outputTail(output, { ...options, loadSecrets: () => [secret] });
+  const dir = makeTempDir('failed-copy');
+  const out = path.join(dir, 'out');
+  fs.mkdirSync(out, { mode: 0o750 });
+  fs.chmodSync(out, 0o750);
+  const cast = path.join(dir, 'build.cast');
+  const frames = Array.from({ length: 200 }, (_, i) => JSON.stringify([i, 'o', `step ${i} token=${secret}\r\n`]));
+  fs.writeFileSync(cast, [JSON.stringify({ version: 2 }), ...frames].join('\n'));
+  const saveCopy = (output, as) => saveFailedOutput(output, as, { dir: out, clean: o => redactedOutput(o, { loadSecrets: () => [secret] }) });
+  const result = failedBuildTail(cast, { tailOf, copyAs: { appId: 'a.b', version: '1.0', rowId: 3 }, saveCopy });
+  assert.equal(result.tail.split('\n').length, 60);
+  assert.equal(result.copyNote, null);
+  assert.equal(path.dirname(result.copyPath), out);
+  const copy = fs.readFileSync(result.copyPath, 'utf8');
+  // All 200 lines, not only the tail, and no secret.
+  assert.match(copy, /step 0 token=\[REDACTED\]/);
+  assert.match(copy, /step 199 token=\[REDACTED\]/);
+  assert.ok(!copy.includes(secret));
+  // A failing copy does not cost the tail.
+  const failed = failedBuildTail(cast, { tailOf, copyAs: { appId: 'a.b', version: '1.0', rowId: 4 }, saveCopy: () => { throw new Error('disk'); } });
+  assert.equal(failed.tail, result.tail);
+  assert.deepEqual([failed.copyPath, failed.copyNote], [null, 'writing it failed']);
 });
 
 test('uploadCastWithRetry: tries again after each wait, and a shutdown ends the waiting (#1053)', async () => {

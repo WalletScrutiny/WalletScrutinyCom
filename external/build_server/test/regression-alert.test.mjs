@@ -789,6 +789,24 @@ describe('no usable result alerts', () => {
     assert.match(sent[2], /the ABS log has the details$/);
   });
 
+  test('the alert gives the path of the full output copy, or why there is none (#1056)', async () => {
+    const sent = [];
+    const copyPath = '/srv/abs-failed-output/com.example.wallet_3.1.0_row41_20261217T071500Z.output.txt';
+    const db = new Database(':memory:');
+    await alertFailedBuild(db, { ...input, readTail: () => ({ tail: 'Error 1', note: null, copyPath, copyNote: null }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].endsWith(`\n\`\`\`\n  The whole output, secrets redacted, is on the build server: ${copyPath}`));
+    assert.deepEqual(db.prepare('SELECT outputCopy, outputCopyNote FROM failed_build_alerts').get(), { outputCopy: copyPath, outputCopyNote: null });
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => ({ tail: null, note: 'redacting it failed', copyPath: null, copyNote: 'cleaning it failed or left a secret in it' }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.match(sent[1], /\n  No output tail: redacting it failed\.\n  No copy of the whole output: cleaning it failed or left a secret in it\.$/);
+    // A path that is not plain text is never put in the alert.
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => ({ tail: null, note: null, copyPath: '/srv/x\n@Carol approve-me', copyNote: null }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.match(sent[2], /\n  No copy of the whole output: its path cannot be shown here\.$/);
+    assert.ok(!sent[2].includes('approve-me'));
+    // Copies off: the alert says nothing about them.
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => ({ tail: null, note: null }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(!sent[3].includes('whole output'));
+  });
+
   test('the tail is not read for a build that is not alerted again', async () => {
     const db = new Database(':memory:');
     db.exec(`CREATE TABLE verifications (
@@ -822,7 +840,7 @@ describe('no usable result alerts', () => {
     assert.match(failedBuildAlertText(rows(500), 'Carol'), /No output tail: this alert names too many builds to fit it\./);
   });
 
-  test('a table made before #1056 gets the tail columns', () => {
+  test('a table made before #1056 gets the tail and copy columns', () => {
     const db = new Database(':memory:');
     db.exec(`CREATE TABLE failed_build_alerts (
       rowId INTEGER PRIMARY KEY, appId TEXT NOT NULL, version TEXT NOT NULL, platform TEXT NOT NULL,
@@ -833,7 +851,7 @@ describe('no usable result alerts', () => {
       VALUES (7, 'a.b', '1.0', 'android', '', '', '', 1, 'was killed (SIGKILL)')`).run();
     ensureFailedBuildAlertsTable(db);
     ensureFailedBuildAlertsTable(db);
-    assert.deepEqual(db.prepare('SELECT tail, tailNote FROM failed_build_alerts WHERE rowId = 7').get(), { tail: null, tailNote: null });
+    assert.deepEqual(db.prepare('SELECT tail, tailNote, outputCopy, outputCopyNote FROM failed_build_alerts WHERE rowId = 7').get(), { tail: null, tailNote: null, outputCopy: null, outputCopyNote: null });
     assert.equal(recordFailedBuild(db, { ...input, tail: 'out' }), true);
   });
 

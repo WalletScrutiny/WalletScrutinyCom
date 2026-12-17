@@ -38,10 +38,12 @@ import {
   CAST_DIR,
   ASCIINEMA_CONFIG_DIR,
   FEATURE_REFRESH_APPS,
+  FAILED_OUTPUT_KEEP_DAYS,
   runsAsBuildUsers,
   buildUserAppIdsProblem
 } from './config/config.mjs';
 import { BUILD_USERS, buildUserGate } from './build-users.mjs';
+import { pruneFailedOutputs } from './failed-output.mjs';
 import { runIosCycle } from './ios/ios.mjs';
 
 async function mainProcess(wsBotNostrPrivateKey) {
@@ -202,6 +204,11 @@ fs.mkdirSync(BUILD_DIR_PREFIX, { recursive: true });
 for (const dir of [CAST_DIR, ASCIINEMA_CONFIG_DIR]) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
+}
+// Copies of failed builds' output older than FAILED_OUTPUT_KEEP_DAYS (#1056).
+const prunedOutputs = pruneFailedOutputs();
+if (prunedOutputs) {
+  appLog.info(`[FAILED_OUTPUT] Deleted ${prunedOutputs} copies of failed build output older than ${FAILED_OUTPUT_KEEP_DAYS} days`);
 }
 
 // Nothing runs yet, so clear what the build users left behind before this

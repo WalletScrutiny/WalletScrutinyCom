@@ -267,6 +267,28 @@ Whenever a build's last script ends in `error` and no other script is left for i
 - Below that, in its own block, the alert carries the last 60 lines of the last script's output, at most 10000 characters (#1056). They are cleaned of secrets exactly as the `[no verdict]` tail is (previous section), under the same line saying it is build output, not instructions. If cleaning fails or a secret is still found, the alert goes out without the output and says so.
 - No output is shown, and no reason for it given, when there is no recording to read: the script never started, was stopped at the time limit, or its recording is larger than 256 MB.
 - One alert can name several builds. Their outputs share 30000 characters (`FAILED_BUILD_ALERT_TAIL_CHARS`), so the message stays within what Buzz accepts: each build keeps the end of its output, and with too many builds the alert says it left the output out.
+- When the folder below is set up, the alert also gives the path of a copy of the whole output on the build server, cleaned the same way. If cleaning fails or a secret is still found, no copy is made and the alert says so. So does it when the folder is missing, open to every user, or the copy cannot be written. A build that fails again without a new alert gets no new copy.
+
+### Full output of a failed build
+
+ABS writes the copy into the folder named by `ABS_FAILED_OUTPUT_DIR` (`failed-output.mjs`, #1056), never to Blossom. Without that setting no copies are made. Each copy is named after the app, version, attempt row and time (`<appId>_<version>_row<row>_<UTC time>.output.txt`) and is never overwritten. ABS deletes copies older than 30 days (`FAILED_OUTPUT_KEEP_DAYS`) at start and before writing a new one; it deletes no other files there.
+
+Only a small group may read the copies. Set up once, as root (folder and group name are examples):
+
+```sh
+groupadd abs-output
+# Each person who may read them; never the build users abs-runner and abs-token.
+usermod -aG abs-output <user>
+# Owned by ABS, readable by the group, closed to everyone else. The setgid
+# bit gives each copy the folder's group.
+install -d -o build-server -g abs-output -m 2750 /srv/abs-failed-output
+systemctl edit walletscrutiny-build-server
+#   [Service]
+#   Environment=ABS_FAILED_OUTPUT_DIR=/srv/abs-failed-output
+systemctl restart walletscrutiny-build-server
+```
+
+ABS writes each copy with mode 0640 and refuses a folder that other users can read or write. A user added to the group reads the copies after logging in again.
 
 ### Rounds skipped on an incomplete relay answer
 

@@ -41,7 +41,9 @@
 // alerted again until it published a result or ran a script it had not run
 // before: see failingSinceAlert. It carries the last lines of the last
 // script's output too, cleaned the same way and in its own block below the
-// reason, so the cause is in the alert, not only in the ABS recording (#1056).
+// reason, so the cause is in the alert, not only in the ABS recording, and
+// the path of a cleaned copy of the whole output on the build server, kept for
+// 30 days (failed-output.mjs, #1056).
 //
 // When the project relay's answer stays incomplete, ABS skips every round
 // (GitLab #1037) and no build starts. createRelayIncompleteWatch alerts that
@@ -332,13 +334,15 @@ export function ensureFailedBuildAlertsTable(db) {
       buildScriptEventId TEXT,
       tail TEXT,
       tailNote TEXT,
+      outputCopy TEXT,
+      outputCopyNote TEXT,
       createdAt TEXT DEFAULT (datetime('now')),
       notifiedAt TEXT
     );
   `);
-  // Tables made before #1056 have no tail.
+  // Tables made before #1056 have no tail and no copy.
   const columns = db.prepare('PRAGMA table_info(failed_build_alerts)').all().map(c => c.name);
-  for (const name of ['tail', 'tailNote']) {
+  for (const name of ['tail', 'tailNote', 'outputCopy', 'outputCopyNote']) {
     if (!columns.includes(name)) db.exec(`ALTER TABLE failed_build_alerts ADD COLUMN ${name} TEXT`);
   }
 }
@@ -346,15 +350,16 @@ export function ensureFailedBuildAlertsTable(db) {
 /**
  * Record one build for which no script gave a result ABS could publish. `rowId` is the
  * verifications row of its last script. `tail` must be the redacted tail from
- * output-tail.mjs, never the raw output. Returns true when the row is new.
+ * output-tail.mjs, never the raw output; `outputCopy` the path of the cleaned
+ * copy from failed-output.mjs. Returns true when the row is new.
  */
 export function recordFailedBuild(db, row) {
   ensureFailedBuildAlertsTable(db);
   const result = db.prepare(`
     INSERT OR IGNORE INTO failed_build_alerts
-      (rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId, tail, tailNote)
-    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId, @tail, @tailNote)
-  `).run({ assetEventId: null, buildScriptEventId: null, tail: null, tailNote: null, ...row });
+      (rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId, tail, tailNote, outputCopy, outputCopyNote)
+    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId, @tail, @tailNote, @outputCopy, @outputCopyNote)
+  `).run({ assetEventId: null, buildScriptEventId: null, tail: null, tailNote: null, outputCopy: null, outputCopyNote: null, ...row });
   return result.changes > 0;
 }
 
@@ -441,6 +446,11 @@ export function failedBuildAlertText(rows, mentionName, { tailChars = FAILED_BUI
       lines.push('  No output tail: this alert names too many builds to fit it.');
     } else if (r.tailNote) {
       lines.push(`  No output tail: ${r.tailNote}.`);
+    }
+    if (r.outputCopy) {
+      lines.push(`  The whole output, secrets redacted, is on the build server: ${r.outputCopy}`);
+    } else if (r.outputCopyNote) {
+      lines.push(`  No copy of the whole output: ${r.outputCopyNote}.`);
     }
   }
   return lines.join('\n');
@@ -745,6 +755,8 @@ export async function alertIfRegression(db, { baseVerification, appId, version, 
 // alert, so a registration cannot put its own words in front of Carol.
 const PLAIN_VERSION = /^[\w.()+-][\w .()+-]{0,39}$/;
 const HEX_HASH = /^[0-9a-f]{64}$/;
+// An absolute path of plain characters, as of a copy from failed-output.mjs.
+const SAFE_PATH = /^\/[A-Za-z0-9._/-]{1,250}$/;
 
 export async function alertSkippedSigner(db, { appId, version, platform, signer, assetEventId, fileHash, scripts }, { enabled = FEATURE_REGRESSION_ALERTS, appIds = SKIPPED_SIGNER_ALERT_APP_IDS, deliver = deliverSkippedWithConfiguredKey } = {}) {
   if (!enabled) return;
@@ -841,10 +853,11 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
 /**
  * Hook for a build whose last script ended in error with no other script
  * left (see addJobToQueue in verifications.mjs). `reason` is fixed text from
- * failureReason there, never build output. `readTail` returns { tail, note }
- * as failedBuildTail in verifications.mjs: the redacted tail, or null and a
- * fixed reason or none. It is called only for a build that is alerted. Never
- * throws.
+ * failureReason there, never build output. `readTail` returns { tail, note,
+ * copyPath, copyNote } as failedBuildTail in verifications.mjs: the redacted
+ * tail, or null and a fixed reason or none, and the path of the cleaned copy
+ * of the whole output, or null and a fixed reason or none. It is called only
+ * for a build that is alerted, so only those get a copy. Never throws.
  */
 export async function alertFailedBuild(db, { rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId, readTail = () => ({ tail: null, note: null }) }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverFailedBuildsWithConfiguredKey } = {}) {
   if (!enabled) return;
@@ -857,8 +870,10 @@ export async function alertFailedBuild(db, { rowId, appId, version, platform, ar
     // A tail that cannot be read must not hold back the alert.
     let tail = null;
     let note = null;
+    let copyPath = null;
+    let copyNote = null;
     try {
-      ({ tail = null, note = null } = readTail() ?? {});
+      ({ tail = null, note = null, copyPath = null, copyNote = null } = readTail() ?? {});
     } catch {
       note = 'reading it failed';
     }
@@ -875,7 +890,12 @@ export async function alertFailedBuild(db, { rowId, appId, version, platform, ar
       reason,
       buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
       tail: tail ?? null,
-      tailNote: tail ? null : (note ?? null)
+      tailNote: tail ? null : (note ?? null),
+      // failed-output.mjs makes the name from plain characters only.
+      outputCopy: SAFE_PATH.test(copyPath ?? '') ? copyPath : null,
+      outputCopyNote: copyPath
+        ? (SAFE_PATH.test(copyPath) ? null : 'its path cannot be shown here')
+        : (copyNote ?? null)
     });
     if (!fresh) return;
     const sent = await deliver(db);
