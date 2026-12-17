@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForUser, resetBuildUser, run } from '../build-users.mjs';
+import { buildUserCommand, buildUserResetCommands, createBuildUserGate, lockBuildDir, prepareBuildDirForAbs, prepareBuildDirForUser, resetBuildUser, run } from '../build-users.mjs';
 import { buildUserFor, buildUserAppIdsProblem, BUILD_USER, TOKEN_BUILD_USER, BUILD_USER_APP_IDS, GITHUB_TOKEN_APP_IDS } from '../config/config.mjs';
 import { createVerificationQueue, startCompilationJob, readComparisonResults } from '../verifications.mjs';
 
@@ -347,6 +347,25 @@ describe('prepareBuildDirForUser', () => {
     if (hasSetfacl) {
       assert.doesNotMatch(execFileSync('getfacl', ['-p', buildDir], { encoding: 'utf8' }), /nobody|default:/);
     }
+  });
+});
+
+describe('prepareBuildDirForAbs', () => {
+  // As in the builds folder: setgid with a group that is not ABS's own. The
+  // test uses a supplementary group when the test user has one.
+  test('gives the folder ABS\'s own group and clears setgid, so new files get that group', () => {
+    const buildDir = makeTempDir('abs');
+    const otherGid = process.getgroups().find(g => g !== process.getgid());
+    if (otherGid !== undefined) fs.chownSync(buildDir, process.getuid(), otherGid);
+    fs.chmodSync(buildDir, 0o2775);
+    prepareBuildDirForAbs(buildDir);
+    const stat = fs.statSync(buildDir);
+    assert.equal(stat.gid, process.getgid());
+    assert.equal(stat.mode & 0o7777, 0o775);
+    fs.mkdirSync(path.join(buildDir, 'workspace'));
+    const sub = fs.statSync(path.join(buildDir, 'workspace'));
+    assert.equal(sub.gid, process.getgid());
+    assert.equal(sub.mode & 0o2000, 0);
   });
 });
 

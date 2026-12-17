@@ -48,6 +48,18 @@ export function prepareBuildDirForUser(buildDir, user, { gidOf = groupIdOf } = {
 }
 
 /**
+ * A build folder ABS runs itself (no build user): ABS's own group, setgid
+ * cleared. The builds folder is setgid with a shared group, and every file a
+ * build creates would inherit that group. Rootless podman has no mapping for
+ * it, so a chown inside a container fails with "Operation not permitted" (the
+ * last step of Trezor's build-docker.sh, after a good build).
+ */
+export function prepareBuildDirForAbs(buildDir) {
+  fs.chownSync(buildDir, process.getuid(), process.getgid());
+  fs.chmodSync(buildDir, fs.statSync(buildDir).mode & 0o5777);
+}
+
+/**
  * The command asciinema records: the script run as `user` through sudo, in the
  * build folder. sudo resets the environment, so only the variables in passEnv
  * are passed on (sudoers needs SETENV for that); PATH, with the user's own Nix
