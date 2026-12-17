@@ -281,4 +281,12 @@ const STATE_DIR = process.env.STATE_DIRECTORY
 export const CAST_DIR = isDebugEnv() ? path.join(BUILD_SERVER_ROOT, 'build_server_casts') : path.join(STATE_DIR, 'casts');
 export const ASCIINEMA_CONFIG_DIR = isDebugEnv() ? path.join(BUILD_SERVER_ROOT, 'build_server_asciinema_config') : path.join(STATE_DIR, 'asciinema-config');
 
+// A cleaned copy of the whole output of each build alerted as [no usable
+// result] is kept here, readable by a small group, and deleted after
+// FAILED_OUTPUT_KEEP_DAYS (failed-output.mjs, #1056). The folder is set up on
+// the server (README.md, "Full output of a failed build"); unset, no copies
+// are made and the alert has no path.
+export const FAILED_OUTPUT_DIR = process.env.ABS_FAILED_OUTPUT_DIR || null;
+export const FAILED_OUTPUT_KEEP_DAYS = 30;
+
 export const BLOSSOM_SERVER_URL = 'https://files.nostr.info';

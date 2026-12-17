@@ -752,11 +752,13 @@ describe('holdBackNoVerdict', () => {
     insert(attemptRow({ endResult: 'no_verdict' }));
     const rowId = insert(attemptRow());
     const alerts = [];
+    const copies = [];
     const held = await holdBackNoVerdict(finishedRun('nv-third', FAILED_LINES), attemptRow(), rowId, {
       assetEventId: 'e'.repeat(64),
       enabled: true,
       tailOf,
-      alert: async (db, alertRow) => { alerts.push(alertRow); }
+      alert: async (db, alertRow) => { alerts.push(alertRow); },
+      saveCopy: (output, build) => { copies.push({ output, build }); return { path: '/srv/copies/c.output.txt' }; }
     });
     assert.equal(held, 'gave-up');
     // The caller marks the row as error, which tries the next script.
@@ -774,8 +776,14 @@ describe('holdBackNoVerdict', () => {
       durationSeconds: 45,
       buildScriptEventId: 'd'.repeat(64),
       tail: 'FAILURE: Build failed with an exception.',
-      tailNote: null
+      tailNote: null,
+      copyPath: '/srv/copies/c.output.txt',
+      copyNote: null
     }]);
+    // The whole output goes to the copy (#1056).
+    assert.equal(copies.length, 1);
+    assert.deepEqual(copies[0].build, { appId: 'com.example', version: '1.2.3', rowId });
+    assert.ok(copies[0].output.includes('FAILURE: Build failed with an exception.'));
   });
 
   test('no alert while another script is left for the build', async () => {
@@ -1102,6 +1110,72 @@ test('unpublishedReason: names the verdict and why it was not published (#1044)'
   assert.equal(unpublishedReason('ftbfs', new Error('refusing to read /x.cast: it has 2 links')), 'wrote ftbfs, but ABS could not read its recording, so it could not publish it');
   // The script writes the verdict: only one ABS knows is repeated.
   assert.equal(unpublishedReason('ftbfs\n@Carol', 'no hash', null), 'wrote a verdict ABS does not know but no binary hash, so ABS could not publish it');
+});
+
+test('failedBuildTail: the redacted end of the cast, or nothing when there is none to read (#1056)', async () => {
+  const { failedBuildTail } = await import('../verifications.mjs');
+  const { outputTail } = await import('../output-tail.mjs');
+  const { MAX_BUILD_FILE_BYTES } = await import('../build-files.mjs');
+  const secret = 'ghp_' + 'S'.repeat(36);
+  const tailOf = (output, options) => outputTail(output, { ...options, loadSecrets: () => [secret] });
+  const dir = makeTempDir('failed-tail');
+  const cast = path.join(dir, 'build.cast');
+  const frames = Array.from({ length: 100 }, (_, i) => JSON.stringify([i, 'o', `step ${i} token=${secret}\r\n`]));
+  fs.writeFileSync(cast, [JSON.stringify({ version: 2 }), ...frames, JSON.stringify([100, 'o', 'ERROR: build-docker.sh failed\r\n'])].join('\n'));
+  const { tail, note } = failedBuildTail(cast, { tailOf });
+  const lines = tail.split('\n');
+  assert.equal(note, null);
+  assert.equal(lines.length, 60);
+  assert.equal(lines.at(-1), 'ERROR: build-docker.sh failed');
+  assert.ok(!tail.includes(secret));
+  assert.match(lines[0], /^step 41 token=\[REDACTED\]$/);
+
+  // A note from outputTail is passed on.
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => ({ tail: null, note: 'redacting it failed' }) }), { tail: null, note: 'redacting it failed', copyPath: null, copyNote: null });
+  // No cast, a missing one, an empty one or one too large to read: nothing.
+  const none = { tail: null, note: null, copyPath: null, copyNote: null };
+  const copyAs = { appId: 'a.b', version: '1.0', rowId: 3 };
+  const saveCopy = () => assert.fail('must not copy without output');
+  assert.deepEqual(failedBuildTail(null, { tailOf, copyAs, saveCopy }), none);
+  assert.deepEqual(failedBuildTail(path.join(dir, 'missing.cast'), { tailOf, copyAs, saveCopy }), none);
+  const empty = path.join(dir, 'empty.cast');
+  fs.writeFileSync(empty, JSON.stringify({ version: 2 }) + '\n');
+  assert.deepEqual(failedBuildTail(empty, { tailOf, copyAs, saveCopy }), none);
+  const big = path.join(dir, 'big.cast');
+  fs.closeSync(fs.openSync(big, 'w'));
+  fs.truncateSync(big, MAX_BUILD_FILE_BYTES + 1);
+  assert.deepEqual(failedBuildTail(big, { tailOf: () => assert.fail('must not read a cast too large'), copyAs, saveCopy }), none);
+  // It never throws, and says when cleaning failed.
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => { throw new Error('boom'); } }), { tail: null, note: 'redacting it failed', copyPath: null, copyNote: null });
+});
+
+test('failedBuildTail: keeps a cleaned copy of the whole output, and says when it could not (#1056)', async () => {
+  const { failedBuildTail } = await import('../verifications.mjs');
+  const { outputTail, redactedOutput } = await import('../output-tail.mjs');
+  const { saveFailedOutput } = await import('../failed-output.mjs');
+  const secret = 'ghp_' + 'C'.repeat(36);
+  const tailOf = (output, options) => outputTail(output, { ...options, loadSecrets: () => [secret] });
+  const dir = makeTempDir('failed-copy');
+  const out = path.join(dir, 'out');
+  fs.mkdirSync(out, { mode: 0o750 });
+  fs.chmodSync(out, 0o750);
+  const cast = path.join(dir, 'build.cast');
+  const frames = Array.from({ length: 200 }, (_, i) => JSON.stringify([i, 'o', `step ${i} token=${secret}\r\n`]));
+  fs.writeFileSync(cast, [JSON.stringify({ version: 2 }), ...frames].join('\n'));
+  const saveCopy = (output, as) => saveFailedOutput(output, as, { dir: out, clean: o => redactedOutput(o, { loadSecrets: () => [secret] }) });
+  const result = failedBuildTail(cast, { tailOf, copyAs: { appId: 'a.b', version: '1.0', rowId: 3 }, saveCopy });
+  assert.equal(result.tail.split('\n').length, 60);
+  assert.equal(result.copyNote, null);
+  assert.equal(path.dirname(result.copyPath), out);
+  const copy = fs.readFileSync(result.copyPath, 'utf8');
+  // All 200 lines, not only the tail, and no secret.
+  assert.match(copy, /step 0 token=\[REDACTED\]/);
+  assert.match(copy, /step 199 token=\[REDACTED\]/);
+  assert.ok(!copy.includes(secret));
+  // A failing copy does not cost the tail.
+  const failed = failedBuildTail(cast, { tailOf, copyAs: { appId: 'a.b', version: '1.0', rowId: 4 }, saveCopy: () => { throw new Error('disk'); } });
+  assert.equal(failed.tail, result.tail);
+  assert.deepEqual([failed.copyPath, failed.copyNote], [null, 'writing it failed']);
 });
 
 test('uploadCastWithRetry: tries again after each wait, and a shutdown ends the waiting (#1053)', async () => {

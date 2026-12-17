@@ -42,7 +42,8 @@ import { open as openZip } from 'yauzl';
 import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, hasFinishedAttemptForAsset, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
 import { alertFailedBuild, alertIfRegression, alertManyWaiting, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
-import { outputTail, redactedOutput } from './output-tail.mjs';
+import { FAILED_BUILD_TAIL_LINES, FAILED_BUILD_TAIL_MAX_CHARS, outputTail, redactedOutput } from './output-tail.mjs';
+import { saveFailedOutput } from './failed-output.mjs';
 import {
   getAssetFileEntries,
   pickScriptBinaryEntry,
@@ -845,9 +846,11 @@ export async function addJobToQueue({
   appLog.info(`[QUEUE_INFO] Add job to queue: architecture: ${architecture}, type: ${type}, new wallet version: ${newWalletVersion} - ${scriptPathForLog} ***`);
   // With no other script left, the build is given up: every script of it
   // ended in error. Carol is alerted unless an alert for this run went out
-  // already. iOS jobs report their failures themselves (#1044). Never throws:
+  // already. iOS jobs report their failures themselves (#1044). The alert
+  // carries the end of the run's output, from its cast, and the path of a
+  // cleaned copy of all of it (#1056). Never throws:
   // it also runs in the job's last catch.
-  const alertIfLastScript = async reason => {
+  const alertIfLastScript = async (reason, castFileName = null) => {
     try {
       if (prepareLaunch || hasNextScript()) {
         return;
@@ -863,20 +866,21 @@ export async function addJobToQueue({
         assetEventId: asset?.id ?? null,
         scripts: countErroredScripts(verificationAttemptRow),
         reason,
-        buildScriptEventId: buildShFileEvent?.id ?? null
+        buildScriptEventId: buildShFileEvent?.id ?? null,
+        readTail: () => failedBuildTail(castFileName, { copyAs: { appId, version: newWalletVersion, rowId: dbVerificationRowId } })
       });
     } catch (error) {
       appLog.error(`[FAILED_BUILD_ALERT] rowId=${dbVerificationRowId}: not checked or not alerted: ${error?.message ?? error}`);
     }
   };
-  const markVerificationAttemptAsError = async (reason, { alerted = false } = {}) => {
+  const markVerificationAttemptAsError = async (reason, { alerted = false, castFileName = null } = {}) => {
     updateVerificationRow(dbVerificationRowId, { endResult: 'error' });
     appLog.info(`[QUEUE_INFO] Updated verification row after compilation problem: rowId=${dbVerificationRowId}, endResult=error`);
     if (onCompilationProblem) {
       onCompilationProblem();
     }
     if (!alerted) {
-      await alertIfLastScript(reason);
+      await alertIfLastScript(reason, castFileName);
     }
   };
   // Set by the outage and no-verdict alerts: true when they recorded this run.
@@ -890,9 +894,11 @@ export async function addJobToQueue({
       appLog.error('Script execution job failed:', err);
       verificationsLog.info(`--- ${appId} ${newWalletVersion} | Script execution job failed: ${architecture ? architecture : ''} ${type ? type : ''} ${err?.message ?? String(err)}`);
       // A script that ran to its end leaves a cast, which holdBackOutage and
-      // holdBackNoVerdict read. A script stopped at the time limit did not: it
-      // stays an error, never retried or alerted as a run without a verdict.
-      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null, timedOut: Boolean(err?.timedOut), signal: err?.signal ?? null };
+      // holdBackNoVerdict read. A script stopped at the time limit did not
+      // finish its cast: it stays an error, never retried or alerted as a run
+      // without a verdict. Its cast, up to where it stopped, goes only to the
+      // [no usable result] alert (#1056).
+      return { failed: true, castFileName: err?.timedOut ? null : (err?.castFileName ?? null), timedOutCastFileName: err?.timedOut ? (err?.castFileName ?? null) : null, exitCode: err?.code ?? null, durationSeconds: err?.durationSeconds ?? null, timedOut: Boolean(err?.timedOut), signal: err?.signal ?? null };
     }),
     {
       appId,
@@ -926,12 +932,12 @@ export async function addJobToQueue({
     if (heldBack) {
       if (heldBack === 'gave-up') {
         const reason = outage ? 'showed a package-server outage in every try' : failureReason(returnParamsFromCompilationJob);
-        await markVerificationAttemptAsError(reason, { alerted: alertedForRun });
+        await markVerificationAttemptAsError(reason, { alerted: alertedForRun, castFileName: returnParamsFromCompilationJob.castFileName });
       }
       return;
     }
     if (!returnParamsFromCompilationJob || returnParamsFromCompilationJob.failed) {
-      await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob));
+      await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob), { castFileName: returnParamsFromCompilationJob?.castFileName ?? returnParamsFromCompilationJob?.timedOutCastFileName });
       return;
     }
     appLog.info('Script execution job completed. Creating verification...', returnParamsFromCompilationJob);
@@ -960,7 +966,7 @@ export async function addJobToQueue({
     // next script is queued then. A result whose recording upload failed is
     // 'upload_pending' instead: kept, and published by retryPendingUploads.
     if (getVerificationRow(dbVerificationRowId)?.endResult === 'error') {
-      await alertIfLastScript(published?.notPublished ?? 'ran, but ABS could not publish its result');
+      await alertIfLastScript(published?.notPublished ?? 'ran, but ABS could not publish its result', returnParamsFromCompilationJob.castFileName);
     }
     if (published?.uploadPending && asset?.id) {
       notePendingUploadAsset(initDb(), dbVerificationRowId, asset.id);
@@ -1002,6 +1008,46 @@ export function failureReason(result) {
     return 'failed before it ran (download, unpack or start)';
   }
   return 'ended without a verdict ABS knows';
+}
+
+/**
+ * The end of a run's output for the [no usable result] alert (#1056), as
+ * outputTail returns it: { tail } with secrets redacted, or { tail: null,
+ * note }. No tail and no note when there is nothing to read: no cast (the
+ * script never started), a cast too large to read, or one that cannot be
+ * read. A script stopped at the time limit has the cast up to its stop.
+ * When cleaning it fails, a note that says so. With `copyAs` ({ appId, version, rowId }) it also keeps a cleaned
+ * copy of the whole output, as saveFailedOutput returns it: `copyPath`, or
+ * `copyNote` when none was made. Never throws.
+ */
+export function failedBuildTail(castFileName, { tailOf = outputTail, copyAs = null, saveCopy = saveFailedOutput } = {}) {
+  const none = { tail: null, note: null, copyPath: null, copyNote: null };
+  try {
+    if (!castFileName || fs.statSync(castFileName).size > MAX_BUILD_FILE_BYTES) {
+      return none;
+    }
+  } catch {
+    return none;
+  }
+  const output = readCastOutput(castFileName);
+  if (!output) {
+    return none;
+  }
+  let copy = {};
+  if (copyAs) {
+    try {
+      copy = saveCopy(output, copyAs) ?? {};
+    } catch {
+      copy = { note: 'writing it failed' };
+    }
+  }
+  const copied = { copyPath: copy.path ?? null, copyNote: copy.path ? null : (copy.note ?? null) };
+  try {
+    const { tail, note } = tailOf(output, { lines: FAILED_BUILD_TAIL_LINES, maxChars: FAILED_BUILD_TAIL_MAX_CHARS });
+    return { tail: tail ?? null, note: tail ? null : (note ?? null), ...copied };
+  } catch {
+    return { tail: null, note: 'redacting it failed', ...copied };
+  }
 }
 
 /**
@@ -1106,10 +1152,11 @@ export async function holdBackOutage(result, attemptRow, dbVerificationRowId, { 
  * again after OUTAGE_RETRY_HOURS, 'gave-up' when this was the last try of
  * OUTAGE_MAX_TRIES, counted together with outage runs (the caller marks the
  * row as error; Carol is alerted with the redacted end of the output, unless
- * hasNextScript() says another script is still to be tried for the build),
- * and null for any other run.
+ * hasNextScript() says another script is still to be tried for the build,
+ * and with the path of a cleaned copy of the whole output, #1056), and null
+ * for any other run.
  */
-export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail } = {}) {
+export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId, { assetEventId = null, hasNextScript = () => false, enabled = FEATURE_NO_VERDICT_RETRY, maxTries = OUTAGE_MAX_TRIES, alert = alertNoVerdict, tailOf = outputTail, saveCopy = saveFailedOutput } = {}) {
   if (!enabled || !result?.castFileName) {
     return null;
   }
@@ -1139,8 +1186,16 @@ export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId,
   }
   appLog.warn(`[NO_VERDICT_RETRY] ${jobInfo}: no verdict (${ran}), try ${tries} of ${maxTries}; giving up`);
   verificationsLog.info(`--- ${appId} ${version} | No verdict (${ran}) in ${tries} tries; given up, nothing published`);
-  // Only the redacted tail leaves this function, and only to the alert.
-  const { tail, note } = tailOf(readCastOutput(result.castFileName));
+  // Only the redacted tail and the cleaned copy leave this function, and only
+  // to the alert.
+  const output = readCastOutput(result.castFileName);
+  const { tail, note } = tailOf(output);
+  let copy = {};
+  try {
+    copy = saveCopy(output, { appId, version, rowId: dbVerificationRowId }) ?? {};
+  } catch {
+    copy = { note: 'writing it failed' };
+  }
   await alert(initDb(), {
     appId,
     version,
@@ -1154,7 +1209,9 @@ export async function holdBackNoVerdict(result, attemptRow, dbVerificationRowId,
     durationSeconds: result.durationSeconds ?? null,
     buildScriptEventId: attemptRow.buildScriptEventId || null,
     tail,
-    tailNote: note ?? null
+    tailNote: note ?? null,
+    copyPath: copy.path ?? null,
+    copyNote: copy.path ? null : (copy.note ?? null)
   });
   return 'gave-up';
 }
@@ -1374,6 +1431,8 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
   fs.mkdirSync(castDirForThisBuild, { recursive: true, mode: 0o700 });
   fs.chmodSync(castDir, 0o700);
   fs.chmodSync(castDirForThisBuild, 0o700);
+  let castFileName = path.join(castDirForThisBuild, path.basename(script).replace(/\.sh$/, ''));
+  castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
   return new Promise((resolve, reject) => {
     const jobMark = randomUUID();
@@ -1383,7 +1442,8 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     let stopping = null;
     let exitWaitId = null;
     const limit = timeoutMs >= 60 * 60 * 1000 ? `${timeoutMs / (60 * 60 * 1000)}h` : `${timeoutMs / 1000}s`;
-    const timeoutError = () => Object.assign(new Error(`Build stopped at the time limit of ${limit}`), { code: null, signal: 'SIGKILL', timedOut: true });
+    // The cast holds the output up to the stop, for the alert only (#1056).
+    const timeoutError = () => Object.assign(new Error(`Build stopped at the time limit of ${limit}`), { code: null, signal: 'SIGKILL', timedOut: true, castFileName });
     const timeoutId = setTimeout(() => {
       timedOut = true;
       appLog.warn(`[QUEUE_INFO] Job timeout after ${limit} - stopping the build. ${jobInfo} Script: ${script}`);
@@ -1442,9 +1502,6 @@ export async function startCompilationJob(buildDirForThisVerification, script, n
     // Human-readable form used both in logs and in the verification content.
     // Not passed to any shell, so plain join is fine.
     const finalScriptExecutionCommand = [script, ...scriptArgv].join(' ');
-
-    let castFileName = path.join(castDirForThisBuild, path.basename(script).replace(/\.sh$/, ''));
-    castFileName += `${architecture ? `_${architecture}` : ''}${type ? `_${type}` : ''}.cast`;
 
     const env = buildScriptExecutionEnv({ appId });
     env[JOB_MARK_ENV] = jobMark;
@@ -1868,7 +1925,8 @@ export async function retryPendingUploads(db = initDb(), {
         assetEventId: p.assetEventId,
         scripts: countErroredScripts(row),
         reason: outcome?.notPublished ?? `wrote ${p.verdict}, but its recording upload failed and the result it left can no longer be published`,
-        buildScriptEventId: p.buildScriptEventId
+        buildScriptEventId: p.buildScriptEventId,
+        readTail: () => failedBuildTail(a.result?.castFileName, { copyAs: { appId: p.appId, version: p.version, rowId: p.rowId } })
       });
     } catch (error) {
       appLog.error(`[CAST_UPLOAD] rowId=${p.rowId}: not retried: ${error?.message ?? error}`);

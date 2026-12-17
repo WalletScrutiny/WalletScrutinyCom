@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 
 import { JOB_MARK_ENV, SHIM_DIR, killProcessTree, processTree, podmanContainersOfJob, removeJobContainers } from '../stop-build.mjs';
-import { startCompilationJob } from '../verifications.mjs';
+import { readCastOutput, startCompilationJob } from '../verifications.mjs';
 
 const tempDirs = [];
 const children = [];
@@ -176,17 +176,22 @@ describe('startCompilationJob at the time limit', { skip: !hasAsciinema && 'asci
     const pids = path.join(buildDir, 'pids');
     const script = path.join(buildDir, 'slow_build.sh');
     // Ignores SIGTERM and leaves a background child behind, as a build would.
-    fs.writeFileSync(script, `#!/bin/sh\ntrap "" TERM\nsleep 120 &\necho $! $$ > ${pids}\nwait\nprintf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml\n`, { mode: 0o755 });
+    fs.writeFileSync(script, `#!/bin/sh\ntrap "" TERM\necho "make: building wallet"\nsleep 120 &\necho $! $$ > ${pids}\nwait\nprintf "verdict: reproducible\\n" > COMPARISON_RESULTS.yaml\n`, { mode: 0o755 });
 
     const started = Date.now();
+    let castFileName = null;
     await assert.rejects(
       startCompilationJob(buildDir, script, '1.0.0', null, null, null, 'android', 'com.example', { castDir, timeoutMs: 4000 }),
       error => {
         assert.equal(error.timedOut, true);
         assert.match(error.message, /time limit/);
+        ({ castFileName } = error);
         return true;
       }
     );
+    // The cast holds the output up to the stop, for the alert (#1056).
+    assert.equal(path.dirname(path.dirname(castFileName)), castDir);
+    assert.match(readCastOutput(castFileName), /make: building wallet/);
     const ended = Date.now() - started;
 
     assert.ok(ended >= 4000, `the job ended at the limit, not before (${ended} ms)`);

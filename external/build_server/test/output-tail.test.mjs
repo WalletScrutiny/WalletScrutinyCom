@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { nip19 } from 'nostr-tools';
-import { holdsSecret, loadRunSecrets, OUTPUT_TAIL_LINE_CHARS, OUTPUT_TAIL_LINES, OUTPUT_TAIL_MAX_CHARS, outputTail, redactedOutput, secretForms } from '../output-tail.mjs';
+import { FAILED_BUILD_TAIL_LINES, FAILED_BUILD_TAIL_MAX_CHARS, holdsSecret, loadRunSecrets, OUTPUT_TAIL_LINE_CHARS, OUTPUT_TAIL_LINES, OUTPUT_TAIL_MAX_CHARS, outputTail, redactedOutput, secretForms } from '../output-tail.mjs';
 import { readCastOutput } from '../verifications.mjs';
 
 // Made-up secrets in the shapes ABS holds. None of them is real.
@@ -328,5 +328,15 @@ describe('outputTail is safe to put in front of Carol', () => {
     assert.equal(tail.length, OUTPUT_TAIL_LINE_CHARS);
     const big = tailOf(Array.from({ length: 25 }, () => 'y'.repeat(400)).join('\n'));
     assert.ok(big.length <= OUTPUT_TAIL_MAX_CHARS);
+  });
+
+  test('the no-usable-result alert gets 60 full lines, which 3000 characters would cut short (#1056)', () => {
+    const output = Array.from({ length: 100 }, (_, i) => `${i} ${'z'.repeat(400)}`).join('\n');
+    const options = { loadSecrets: () => [], lines: FAILED_BUILD_TAIL_LINES, maxChars: FAILED_BUILD_TAIL_MAX_CHARS };
+    const lines = outputTail(output, options).tail.split('\n');
+    assert.equal(lines.length, FAILED_BUILD_TAIL_LINES);
+    assert.ok(lines.every(line => line.length === OUTPUT_TAIL_LINE_CHARS));
+    assert.match(lines.at(-1), /^99 z/);
+    assert.ok(tailOf(output).length <= OUTPUT_TAIL_MAX_CHARS);
   });
 });

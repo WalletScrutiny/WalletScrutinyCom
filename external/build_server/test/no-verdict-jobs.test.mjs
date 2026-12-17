@@ -9,12 +9,14 @@ import { fileURLToPath } from 'url';
 import { nip19 } from 'nostr-tools';
 
 // Stand-in for `asciinema rec --overwrite -c <command> <castFile>`: runs the
-// command without its sleeps and records its output as one cast frame.
+// command without its sleeps and records its output as it comes, one cast
+// frame per chunk, so a build stopped at the time limit leaves its cast up to
+// the stop, as asciinema does.
 function installFakeAsciinema(binDir) {
   fs.writeFileSync(path.join(binDir, 'asciinema'), [
     '#!/bin/sh',
     'cmd=$(printf "%s" "$4" | sed -e "s/sleep [0-9]* *;//g")',
-    `sh -c "$cmd" 2>&1 | "${process.execPath}" -e 'let d = ""; process.stdin.on("data", c => { d += c; }).on("end", () => console.log(JSON.stringify({ version: 2 }) + "\\n" + JSON.stringify([0, "o", d])))' > "$5"`,
+    `sh -c "$cmd" 2>&1 | "${process.execPath}" -e 'const fs = require("fs"); const f = process.argv[1]; fs.writeFileSync(f, JSON.stringify({ version: 2 }) + "\\n"); process.stdin.on("data", c => { fs.appendFileSync(f, JSON.stringify([0, "o", String(c)]) + "\\n"); })' "$5"`,
     '',
   ].join('\n'), { mode: 0o755 });
 }
@@ -30,6 +32,9 @@ const PASSPHRASE = 'not a real passphrase 42';
 test('builds without a verdict are tried three times, then alerted with a redacted tail', () => {
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-noverdict-bin-'));
   const credDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-noverdict-cred-'));
+  // The folder for copies of the whole output, set up as the README says.
+  const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-noverdict-copies-'));
+  fs.chmodSync(copyDir, 0o2750);
   try {
     installFakeAsciinema(binDir);
     const cred = (name, value) => { fs.writeFileSync(path.join(credDir, name), `${value}\n`); return path.join(credDir, name); };
@@ -42,6 +47,7 @@ test('builds without a verdict are tried three times, then alerted with a redact
       GITHUB_PUBLIC_TOKEN_FILE: cred('build-server-gh-public-token', PUBLIC_TOKEN),
       WS_BOT_PK_FILE: cred('build-server-ws-bot-pk', WS_BOT_HEX),
       IPATOOL_PASSPHRASE_FILE: cred('build-server-ipatool-passphrase', PASSPHRASE),
+      ABS_FAILED_OUTPUT_DIR: copyDir,
     };
     // In the folder, but not named in the environment: the alert key must
     // stay unset here, so nothing is sent.
@@ -121,8 +127,8 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.equal(out.alerts.length, 1);
     const [alert] = out.alerts;
     assert.deepEqual(
-      { ...alert, tail: undefined, durationSeconds: undefined },
-      { version: '1.0.0', platform: 'linux', arch: 'x86_64', type: 'appimage', tries: 3, exitCode: 1, durationSeconds: undefined, tail: undefined, tailNote: null, notifiedAt: null }
+      { ...alert, tail: undefined, durationSeconds: undefined, outputCopy: undefined },
+      { version: '1.0.0', platform: 'linux', arch: 'x86_64', type: 'appimage', tries: 3, exitCode: 1, durationSeconds: undefined, tail: undefined, tailNote: null, outputCopy: undefined, outputCopyNote: null, notifiedAt: null }
     );
     assert.ok(Number.isInteger(alert.durationSeconds));
     // The script printed every secret; the tail keeps none of them.
@@ -132,8 +138,29 @@ test('builds without a verdict are tried three times, then alerted with a redact
       assert.ok(!alert.tail.includes(secret), `left in the tail: ${secret.slice(0, 8)}`);
     }
     assert.match(alert.tail, /GITHUB_TOKEN=\[REDACTED\]/);
+
+    // #1056: the [no verdict] alert names a cleaned copy of the whole output.
+    assert.equal(path.dirname(alert.outputCopy), copyDir);
+    const copy = fs.readFileSync(alert.outputCopy, 'utf8');
+    assert.match(copy, /Step 3\/9: docker build failed: permission denied/);
+    assert.match(copy, /GITHUB_TOKEN=\[REDACTED\]/);
+    for (const secret of [PUBLIC_TOKEN, GITHUB_TOKEN, ALERT_NSEC, ALERT_HEX, WS_BOT_HEX, PASSPHRASE, basic.slice(20, 60)]) {
+      assert.ok(!copy.includes(secret), `left in the copy: ${secret.slice(0, 8)}`);
+    }
+    // A build stopped at the time limit: its output up to the stop, in the
+    // alert and in the copy, though it is not retried as a run without a
+    // verdict (above).
+    const timedOutCopy = out.failedBuildCopies.find(r => r.version === '5.0.0');
+    assert.match(timedOutCopy.tail, /E: Failed to fetch https:\/\/snapshot\.ubuntu\.com\/x {2}503/);
+    assert.equal(timedOutCopy.outputCopyNote, null);
+    assert.match(fs.readFileSync(timedOutCopy.outputCopy, 'utf8'), /E: Failed to fetch/);
+    // A kept result that can no longer be published (retryPendingUploads).
+    const lostCopy = out.failedBuildCopies.find(r => r.version === '9.0.0');
+    assert.match(lostCopy.tail, /lost build output/);
+    assert.match(fs.readFileSync(lostCopy.outputCopy, 'utf8'), /lost build output/);
   } finally {
     fs.rmSync(binDir, { recursive: true, force: true });
     fs.rmSync(credDir, { recursive: true, force: true });
+    fs.rmSync(copyDir, { recursive: true, force: true });
   }
 });

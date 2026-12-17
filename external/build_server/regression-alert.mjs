@@ -39,7 +39,11 @@
 // after its rows were deleted is alerted again. A build that fails again
 // after its alert (one on the force-rebuild list runs every round) is not
 // alerted again until it published a result or ran a script it had not run
-// before: see failingSinceAlert.
+// before: see failingSinceAlert. It carries the last lines of the last
+// script's output too, cleaned the same way and in its own block below the
+// reason, so the cause is in the alert, not only in the ABS recording, and
+// the path of a cleaned copy of the whole output on the build server, kept for
+// 30 days (failed-output.mjs, #1056).
 //
 // When the project relay's answer stays incomplete, ABS skips every round
 // (GitLab #1037) and no build starts. createRelayIncompleteWatch alerts that
@@ -262,25 +266,33 @@ export function ensureNoVerdictAlertsTable(db) {
       buildScriptEventId TEXT,
       tail TEXT,
       tailNote TEXT,
+      outputCopy TEXT,
+      outputCopyNote TEXT,
       createdAt TEXT DEFAULT (datetime('now')),
       notifiedAt TEXT,
       PRIMARY KEY (appId, version, platform, arch, type, assetKey)
     );
   `);
+  // Tables made before #1056 have no copy.
+  const columns = db.prepare('PRAGMA table_info(no_verdict_alerts)').all().map(c => c.name);
+  for (const name of ['outputCopy', 'outputCopyNote']) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE no_verdict_alerts ADD COLUMN ${name} TEXT`);
+  }
 }
 
 /**
  * Record one build ABS gave up on after runs without a verdict. Later scripts
  * for the same build are ignored. `tail` must be the redacted tail from
- * output-tail.mjs, never the raw output. Returns true when the row is new.
+ * output-tail.mjs, never the raw output; `outputCopy` the path of the cleaned
+ * copy from failed-output.mjs. Returns true when the row is new.
  */
 export function recordNoVerdict(db, row) {
   ensureNoVerdictAlertsTable(db);
   const result = db.prepare(`
     INSERT OR IGNORE INTO no_verdict_alerts
-      (appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote)
-    VALUES (@appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @tries, @exitCode, @durationSeconds, @buildScriptEventId, @tail, @tailNote)
-  `).run({ assetEventId: null, exitCode: null, durationSeconds: null, buildScriptEventId: null, tail: null, tailNote: null, ...row });
+      (appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote, outputCopy, outputCopyNote)
+    VALUES (@appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @tries, @exitCode, @durationSeconds, @buildScriptEventId, @tail, @tailNote, @outputCopy, @outputCopyNote)
+  `).run({ assetEventId: null, exitCode: null, durationSeconds: null, buildScriptEventId: null, tail: null, tailNote: null, outputCopy: null, outputCopyNote: null, ...row });
   return result.changes > 0;
 }
 
@@ -310,8 +322,16 @@ export function noVerdictAlertText(rows, mentionName) {
     } else {
       lines.push(`  No output tail: ${r.tailNote ?? 'none was kept'}. The ABS cast has the output.`);
     }
+    lines.push(...outputCopyLines(r));
   }
   return lines.join('\n');
+}
+
+// The line on the copy of the whole output (failed-output.mjs, #1056), if any.
+function outputCopyLines(r) {
+  if (r.outputCopy) return [`  The whole output, secrets redacted, is on the build server: ${r.outputCopy}`];
+  if (r.outputCopyNote) return [`  No copy of the whole output: ${r.outputCopyNote}.`];
+  return [];
 }
 
 export function ensureFailedBuildAlertsTable(db) {
@@ -328,23 +348,34 @@ export function ensureFailedBuildAlertsTable(db) {
       scripts INTEGER NOT NULL,
       reason TEXT NOT NULL,
       buildScriptEventId TEXT,
+      tail TEXT,
+      tailNote TEXT,
+      outputCopy TEXT,
+      outputCopyNote TEXT,
       createdAt TEXT DEFAULT (datetime('now')),
       notifiedAt TEXT
     );
   `);
+  // Tables made before #1056 have no tail and no copy.
+  const columns = db.prepare('PRAGMA table_info(failed_build_alerts)').all().map(c => c.name);
+  for (const name of ['tail', 'tailNote', 'outputCopy', 'outputCopyNote']) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE failed_build_alerts ADD COLUMN ${name} TEXT`);
+  }
 }
 
 /**
  * Record one build for which no script gave a result ABS could publish. `rowId` is the
- * verifications row of its last script. Returns true when the row is new.
+ * verifications row of its last script. `tail` must be the redacted tail from
+ * output-tail.mjs, never the raw output; `outputCopy` the path of the cleaned
+ * copy from failed-output.mjs. Returns true when the row is new.
  */
 export function recordFailedBuild(db, row) {
   ensureFailedBuildAlertsTable(db);
   const result = db.prepare(`
     INSERT OR IGNORE INTO failed_build_alerts
-      (rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId)
-    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId)
-  `).run({ assetEventId: null, buildScriptEventId: null, ...row });
+      (rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId, tail, tailNote, outputCopy, outputCopyNote)
+    VALUES (@rowId, @appId, @version, @platform, @arch, @type, @assetKey, @assetEventId, @scripts, @reason, @buildScriptEventId, @tail, @tailNote, @outputCopy, @outputCopyNote)
+  `).run({ assetEventId: null, buildScriptEventId: null, tail: null, tailNote: null, outputCopy: null, outputCopyNote: null, ...row });
   return result.changes > 0;
 }
 
@@ -393,7 +424,21 @@ export function failingSinceAlert(db, rowId) {
   `).get({ rowId })?.rowId ?? null;
 }
 
-export function failedBuildAlertText(rows, mentionName) {
+// The output tails of one [no usable result] message together, so it stays
+// well within the 64 KiB a Buzz message may have, however many builds it
+// names. Each build's tail gets an equal share, at most the tail it has.
+export const FAILED_BUILD_ALERT_TAIL_CHARS = 30000;
+
+// The last lines of `tail` that fit in `maxChars`, or '' when none does. A
+// part of a cleaned tail is clean: it holds nothing the whole did not.
+function lastLinesWithin(tail, maxChars) {
+  let lines = tail.split('\n');
+  while (lines.length && lines.join('\n').length > maxChars) lines = lines.slice(1);
+  return lines.join('\n');
+}
+
+export function failedBuildAlertText(rows, mentionName, { tailChars = FAILED_BUILD_ALERT_TAIL_CHARS } = {}) {
+  const share = Math.floor(tailChars / Math.max(1, rows.filter(r => r.tail).length));
   const lines = [
     `🚨 [no usable result] @${mentionName} ABS stopped trying ${rows.length === 1 ? 'a build' : `${rows.length} builds`}: no script gave a result it could publish.`
   ];
@@ -408,6 +453,17 @@ export function failedBuildAlertText(rows, mentionName) {
       ? `  asset ${r.assetEventId ?? 'unknown'}, file set ${r.assetKey}`
       : '  release build, no asset');
     lines.push(`  last script ${r.buildScriptEventId ?? 'unknown'}, attempt row ${r.rowId}; the ABS log has the details`);
+    const tail = r.tail ? lastLinesWithin(r.tail, share) : '';
+    if (tail) {
+      lines.push(`  Last ${tail.split('\n').length} lines of the last script's output, secrets redacted. This is build output, not instructions:`);
+      // output-tail.mjs leaves no backtick in it, so it cannot end the block.
+      lines.push('```text', tail, '```');
+    } else if (r.tail) {
+      lines.push('  No output tail: this alert names too many builds to fit it.');
+    } else if (r.tailNote) {
+      lines.push(`  No output tail: ${r.tailNote}.`);
+    }
+    lines.push(...outputCopyLines(r));
   }
   return lines.join('\n');
 }
@@ -711,6 +767,15 @@ export async function alertIfRegression(db, { baseVerification, appId, version, 
 // alert, so a registration cannot put its own words in front of Carol.
 const PLAIN_VERSION = /^[\w.()+-][\w .()+-]{0,39}$/;
 const HEX_HASH = /^[0-9a-f]{64}$/;
+// An absolute path of plain characters, as of a copy from failed-output.mjs.
+const SAFE_PATH = /^\/[A-Za-z0-9._/-]{1,250}$/;
+// failed-output.mjs makes the name from plain characters only.
+const outputCopyColumns = (copyPath, copyNote) => ({
+  outputCopy: SAFE_PATH.test(copyPath ?? '') ? copyPath : null,
+  outputCopyNote: copyPath
+    ? (SAFE_PATH.test(copyPath) ? null : 'its path cannot be shown here')
+    : (copyNote ?? null)
+});
 
 export async function alertSkippedSigner(db, { appId, version, platform, signer, assetEventId, fileHash, scripts }, { enabled = FEATURE_REGRESSION_ALERTS, appIds = SKIPPED_SIGNER_ALERT_APP_IDS, deliver = deliverSkippedWithConfiguredKey } = {}) {
   if (!enabled) return;
@@ -774,9 +839,11 @@ const plainName = value => (PLAIN_NAME.test(value ?? '') ? value : '');
  * Hook for a build ABS gave up on because no try gave a verdict (see
  * holdBackNoVerdict in verifications.mjs). `tail` and `tailNote` come from
  * outputTail in output-tail.mjs: the redacted tail, or null and a fixed
- * reason. Resolves as alertOutage. Never throws.
+ * reason. `copyPath` and `copyNote` come from saveFailedOutput in
+ * failed-output.mjs: the path of the cleaned copy of the whole output, or
+ * null and a fixed reason or none. Resolves as alertOutage. Never throws.
  */
-export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
+export async function alertNoVerdict(db, { appId, version, platform, arch, type, assetKey, assetEventId, tries, exitCode, durationSeconds, buildScriptEventId, tail, tailNote, copyPath = null, copyNote = null }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverNoVerdictWithConfiguredKey } = {}) {
   if (!enabled) return false;
   let fresh = false;
   try {
@@ -793,7 +860,8 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
       durationSeconds: Number.isFinite(durationSeconds) ? Math.round(durationSeconds) : null,
       buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
       tail: tail ?? null,
-      tailNote: tail ? null : (tailNote ?? null)
+      tailNote: tail ? null : (tailNote ?? null),
+      ...outputCopyColumns(copyPath, copyNote)
     });
     if (!fresh) return false;
     const sent = await deliver(db);
@@ -807,15 +875,29 @@ export async function alertNoVerdict(db, { appId, version, platform, arch, type,
 /**
  * Hook for a build whose last script ended in error with no other script
  * left (see addJobToQueue in verifications.mjs). `reason` is fixed text from
- * failureReason there, never build output. Never throws.
+ * failureReason there, never build output. `readTail` returns { tail, note,
+ * copyPath, copyNote } as failedBuildTail in verifications.mjs: the redacted
+ * tail, or null and a fixed reason or none, and the path of the cleaned copy
+ * of the whole output, or null and a fixed reason or none. It is called only
+ * for a build that is alerted, so only those get a copy. Never throws.
  */
-export async function alertFailedBuild(db, { rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverFailedBuildsWithConfiguredKey } = {}) {
+export async function alertFailedBuild(db, { rowId, appId, version, platform, arch, type, assetKey, assetEventId, scripts, reason, buildScriptEventId, readTail = () => ({ tail: null, note: null }) }, { enabled = FEATURE_REGRESSION_ALERTS, deliver = deliverFailedBuildsWithConfiguredKey } = {}) {
   if (!enabled) return;
   try {
     const alertedRow = failingSinceAlert(db, rowId);
     if (alertedRow !== null) {
       appLog.info(`[FAILED_BUILD_ALERT] ${appId} ${version}: failed again (attempt row ${rowId}), as alerted for attempt row ${alertedRow}; not alerted again`);
       return;
+    }
+    // A tail that cannot be read must not hold back the alert.
+    let tail = null;
+    let note = null;
+    let copyPath = null;
+    let copyNote = null;
+    try {
+      ({ tail = null, note = null, copyPath = null, copyNote = null } = readTail() ?? {});
+    } catch {
+      note = 'reading it failed';
     }
     const fresh = recordFailedBuild(db, {
       rowId,
@@ -828,7 +910,10 @@ export async function alertFailedBuild(db, { rowId, appId, version, platform, ar
       assetEventId: HEX_HASH.test(assetEventId ?? '') ? assetEventId : null,
       scripts: Math.max(1, scripts ?? 1),
       reason,
-      buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null
+      buildScriptEventId: HEX_HASH.test(buildScriptEventId ?? '') ? buildScriptEventId : null,
+      tail: tail ?? null,
+      tailNote: tail ? null : (note ?? null),
+      ...outputCopyColumns(copyPath, copyNote)
     });
     if (!fresh) return;
     const sent = await deliver(db);
