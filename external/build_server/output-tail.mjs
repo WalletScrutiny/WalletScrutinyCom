@@ -1,4 +1,5 @@
-// Output tail: the last lines of a run's output, for the no-verdict alert.
+// Output tail: the last lines of a run's output, for the no-verdict and
+// no-usable-result alerts.
 //
 // The cast is the only place a failed run says why it failed, and only ABS can
 // read it (#1043). The alert carries its last lines instead, with every secret
@@ -29,6 +30,10 @@ import { IOS_BUILDS_TOKEN_FILE, IPATOOL_PASSPHRASE_FILE } from './ios/config.mjs
 export const OUTPUT_TAIL_LINES = 25;
 export const OUTPUT_TAIL_LINE_CHARS = 160;
 export const OUTPUT_TAIL_MAX_CHARS = 3000;
+// The no-usable-result alert shows more: a compile error is often followed by
+// many lines from make or Docker (#1056). 60 full lines fit in the size.
+export const FAILED_BUILD_TAIL_LINES = 60;
+export const FAILED_BUILD_TAIL_MAX_CHARS = 10000;
 export const REDACTED = '[REDACTED]';
 
 // Files that hold a secret ABS has, by the env var that names them. The unit
@@ -247,12 +252,12 @@ function safeLine(line) {
 }
 
 /**
- * The last OUTPUT_TAIL_LINES lines of a run's output with secrets removed,
- * as { tail }, or { tail: null, note } when there is none to send: the output
- * is empty, or cleaning it failed or left a secret. note is fixed text.
- * Never throws, and never returns the raw output.
+ * The last `lines` lines of a run's output with secrets removed, at most
+ * `maxChars` in all, as { tail }, or { tail: null, note } when there is none
+ * to send: the output is empty, or cleaning it failed or left a secret. note
+ * is fixed text. Never throws, and never returns the raw output.
  */
-export function outputTail(output, { loadSecrets = loadRunSecrets, lines = OUTPUT_TAIL_LINES } = {}) {
+export function outputTail(output, { loadSecrets = loadRunSecrets, lines = OUTPUT_TAIL_LINES, maxChars = OUTPUT_TAIL_MAX_CHARS } = {}) {
   try {
     if (!output?.trim()) return { tail: null, note: 'the run printed nothing' };
     const forms = secretForms(loadSecrets());
@@ -265,7 +270,7 @@ export function outputTail(output, { loadSecrets = loadRunSecrets, lines = OUTPU
     const shown = redacted.split('\n').map(shownLine).map(safeLine);
     while (shown.length && !shown[shown.length - 1].trim()) shown.pop();
     let tail = shown.slice(-lines);
-    while (tail.join('\n').length > OUTPUT_TAIL_MAX_CHARS) tail = tail.slice(1);
+    while (tail.join('\n').length > maxChars) tail = tail.slice(1);
     const text = tail.join('\n');
     // Cutting and cleaning the lines must not have made a secret appear.
     if (holdsSecret(text, forms)) return { tail: null, note: 'a secret was still in it after redaction' };

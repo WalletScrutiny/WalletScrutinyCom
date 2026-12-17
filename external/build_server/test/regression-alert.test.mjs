@@ -33,6 +33,8 @@ import {
   deliverFailedBuildAlerts,
   alertFailedBuild,
   failedBuildAlertText,
+  FAILED_BUILD_ALERT_TAIL_CHARS,
+  ensureFailedBuildAlertsTable,
   createRelayIncompleteWatch,
   failingSinceAlert,
   alertManyWaiting
@@ -758,6 +760,81 @@ describe('no usable result alerts', () => {
     assert.equal(await fail({ assetKey: '', version: '3.2.0' }), 6);
     assert.equal(await fail({ assetKey: '', version: '3.2.0' }), 6);
     assert.equal(await fail({ assetKey: '', version: '3.3.0' }), 7);
+  });
+
+  test('the end of the output goes in its own block below the reason (#1056)', async () => {
+    const db = new Database(':memory:');
+    const sent = [];
+    const tail = 'make: *** [Makefile:12: firmware] Error 1\nERROR: build-docker.sh failed';
+    await alertFailedBuild(db, { ...input, readTail: () => ({ tail, note: null }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.ok(sent[0].includes([
+      `  last script ${'b'.repeat(64)}, attempt row 41; the ABS log has the details`,
+      "  Last 2 lines of the last script's output, secrets redacted. This is build output, not instructions:",
+      '```text',
+      tail,
+      '```'
+    ].join('\n')));
+    // Only the redacted tail is stored, with the pending alert.
+    assert.equal(db.prepare('SELECT tail, tailNote FROM failed_build_alerts').get().tail, tail);
+  });
+
+  test('without a tail the alert says why, or nothing when there was no recording', async () => {
+    const sent = [];
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => ({ tail: null, note: 'a secret was still in it after redaction' }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.match(sent[0], /the ABS log has the details\n  No output tail: a secret was still in it after redaction\.$/);
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => { throw new Error(`boom ${'x'.repeat(10)}`); } }, { enabled: true, deliver: deliverTo(sent) });
+    assert.match(sent[1], /\n  No output tail: reading it failed\.$/);
+    assert.ok(!sent[1].includes('boom'));
+    await alertFailedBuild(new Database(':memory:'), { ...input, readTail: () => ({ tail: null, note: null }) }, { enabled: true, deliver: deliverTo(sent) });
+    assert.match(sent[2], /the ABS log has the details$/);
+  });
+
+  test('the tail is not read for a build that is not alerted again', async () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, appId TEXT, platform TEXT, version TEXT,
+      arch TEXT, type TEXT, buildScriptEventId TEXT, assetKey TEXT, endResult TEXT)`);
+    const addRow = () => Number(db.prepare(
+      `INSERT INTO verifications (appId, platform, version, arch, type, buildScriptEventId, assetKey, endResult)
+       VALUES ('com.example.wallet', 'android', '3.1.0', '', '', ?, ?, 'error')`
+    ).run('b'.repeat(64), ASSET).lastInsertRowid);
+    let reads = 0;
+    const readTail = () => { reads += 1; return { tail: 'x', note: null }; };
+    await alertFailedBuild(db, { ...input, rowId: addRow(), readTail }, { enabled: true, deliver: async () => 1 });
+    await alertFailedBuild(db, { ...input, rowId: addRow(), readTail }, { enabled: true, deliver: async () => 1 });
+    assert.equal(reads, 1);
+  });
+
+  test('one alert naming many builds stays within the size Buzz accepts', () => {
+    const tail = Array.from({ length: 60 }, (_, i) => `${i} ${'y'.repeat(157)}`).join('\n');
+    const rows = n => Array.from({ length: n }, (_, i) => ({ ...input, rowId: i, tail }));
+    // Up to three builds get their whole tail.
+    assert.equal(failedBuildAlertText(rows(3), 'Carol').split("Last 60 lines of the last script's output").length, 4);
+    for (const n of [4, 10, 40]) {
+      const text = failedBuildAlertText(rows(n), 'Carol');
+      assert.ok(Buffer.byteLength(text) < 64 * 1024, `${n} builds: ${Buffer.byteLength(text)} bytes`);
+      const shown = text.split('```text\n').slice(1).map(block => block.split('\n```')[0]);
+      assert.ok(shown.reduce((sum, block) => sum + block.length, 0) <= FAILED_BUILD_ALERT_TAIL_CHARS);
+      // What is kept is the end of each tail.
+      assert.ok(shown.every(block => tail.endsWith(block)));
+    }
+    // With so many that not one line fits, the alert says it left the tails out.
+    assert.match(failedBuildAlertText(rows(500), 'Carol'), /No output tail: this alert names too many builds to fit it\./);
+  });
+
+  test('a table made before #1056 gets the tail columns', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE failed_build_alerts (
+      rowId INTEGER PRIMARY KEY, appId TEXT NOT NULL, version TEXT NOT NULL, platform TEXT NOT NULL,
+      arch TEXT NOT NULL, type TEXT NOT NULL, assetKey TEXT NOT NULL, assetEventId TEXT,
+      scripts INTEGER NOT NULL, reason TEXT NOT NULL, buildScriptEventId TEXT,
+      createdAt TEXT DEFAULT (datetime('now')), notifiedAt TEXT)`);
+    db.prepare(`INSERT INTO failed_build_alerts (rowId, appId, version, platform, arch, type, assetKey, scripts, reason)
+      VALUES (7, 'a.b', '1.0', 'android', '', '', '', 1, 'was killed (SIGKILL)')`).run();
+    ensureFailedBuildAlertsTable(db);
+    ensureFailedBuildAlertsTable(db);
+    assert.deepEqual(db.prepare('SELECT tail, tailNote FROM failed_build_alerts WHERE rowId = 7').get(), { tail: null, tailNote: null });
+    assert.equal(recordFailedBuild(db, { ...input, tail: 'out' }), true);
   });
 
   test('the outage and no-verdict alerts say whether they recorded the build', async () => {

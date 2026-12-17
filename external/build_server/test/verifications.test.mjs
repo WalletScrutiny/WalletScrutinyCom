@@ -1104,6 +1104,41 @@ test('unpublishedReason: names the verdict and why it was not published (#1044)'
   assert.equal(unpublishedReason('ftbfs\n@Carol', 'no hash', null), 'wrote a verdict ABS does not know but no binary hash, so ABS could not publish it');
 });
 
+test('failedBuildTail: the redacted end of the cast, or nothing when there is none to read (#1056)', async () => {
+  const { failedBuildTail } = await import('../verifications.mjs');
+  const { outputTail } = await import('../output-tail.mjs');
+  const { MAX_BUILD_FILE_BYTES } = await import('../build-files.mjs');
+  const secret = 'ghp_' + 'S'.repeat(36);
+  const tailOf = (output, options) => outputTail(output, { ...options, loadSecrets: () => [secret] });
+  const dir = makeTempDir('failed-tail');
+  const cast = path.join(dir, 'build.cast');
+  const frames = Array.from({ length: 100 }, (_, i) => JSON.stringify([i, 'o', `step ${i} token=${secret}\r\n`]));
+  fs.writeFileSync(cast, [JSON.stringify({ version: 2 }), ...frames, JSON.stringify([100, 'o', 'ERROR: build-docker.sh failed\r\n'])].join('\n'));
+  const { tail, note } = failedBuildTail(cast, { tailOf });
+  const lines = tail.split('\n');
+  assert.equal(note, null);
+  assert.equal(lines.length, 60);
+  assert.equal(lines.at(-1), 'ERROR: build-docker.sh failed');
+  assert.ok(!tail.includes(secret));
+  assert.match(lines[0], /^step 41 token=\[REDACTED\]$/);
+
+  // A note from outputTail is passed on.
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => ({ tail: null, note: 'redacting it failed' }) }), { tail: null, note: 'redacting it failed' });
+  // No cast, a missing one, an empty one or one too large to read: nothing.
+  const none = { tail: null, note: null };
+  assert.deepEqual(failedBuildTail(null, { tailOf }), none);
+  assert.deepEqual(failedBuildTail(path.join(dir, 'missing.cast'), { tailOf }), none);
+  const empty = path.join(dir, 'empty.cast');
+  fs.writeFileSync(empty, JSON.stringify({ version: 2 }) + '\n');
+  assert.deepEqual(failedBuildTail(empty, { tailOf }), none);
+  const big = path.join(dir, 'big.cast');
+  fs.closeSync(fs.openSync(big, 'w'));
+  fs.truncateSync(big, MAX_BUILD_FILE_BYTES + 1);
+  assert.deepEqual(failedBuildTail(big, { tailOf: () => assert.fail('must not read a cast too large') }), none);
+  // It never throws, and says when cleaning failed.
+  assert.deepEqual(failedBuildTail(cast, { tailOf: () => { throw new Error('boom'); } }), { tail: null, note: 'redacting it failed' });
+});
+
 test('uploadCastWithRetry: tries again after each wait, and a shutdown ends the waiting (#1053)', async () => {
   const file = new File(['{}'], 'x.cast');
   let calls = 0;
