@@ -106,6 +106,11 @@ export function openDb(file = DB_PATH) {
     // The results of before are built once more (UNCONFIRMED below); until then they stay as they are.
     db.exec(`INSERT INTO meta (key, value) VALUES ('build_must_run', datetime('now'))`);
   }
+  if (!db.prepare(`SELECT 1 FROM meta WHERE key = 'cargo_manifest_as_data'`).get()) {
+    // From here on the Cargo.toml of a crate is compared as data, and the cargo a repository pins is tried
+    // first (rebuild-cargo.mjs). The crates that differed before are packed once more (CARGO_REJUDGE below).
+    db.exec(`INSERT INTO meta (key, value) VALUES ('cargo_manifest_as_data', datetime('now'))`);
+  }
   return db;
 }
 
@@ -137,9 +142,14 @@ const ORPHANED = `r.result != 'reproduced' AND r.recipe IS NOT NULL AND r.recipe
 const UNCONFIRMED = `r.result = 'reproduced' AND r.recipe IS NULL AND IFNULL(r.note, '') NOT LIKE '% after %'
   AND r.finished_at < IFNULL((SELECT value FROM meta WHERE key = 'build_must_run'), '')`; // (IFNULL: no such key must compare as "no")
 
+// A crate that was packed and differed, judged before its Cargo.toml was compared as data: packed and
+// judged once more, with the rule of today. Until then the result stays as it is; what differs after that stands.
+const CARGO_REJUDGE = `r.ecosystem = 'cargo' AND r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') = 'compare'
+  AND r.finished_at < IFNULL((SELECT value FROM meta WHERE key = 'cargo_manifest_as_data'), '')`;
+
 /**
  * Versions still to build: most wallets first, then name and version. Google's and earlier results are
- * skipped unless retry (a result of before the build rule, UNCONFIRMED, is not skipped). `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
+ * skipped unless retry (a result of before the build rule, UNCONFIRMED, is not skipped, nor a crate of before its manifest was compared as data, CARGO_REJUDGE). `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
  * that is the failure of any other recipe then counts as not tried. `match`: only names that contain this text.
  * `ecosystem`: one, or a list (ECOSYSTEMS for all that can be built); each row says its own.
  */
@@ -151,7 +161,7 @@ export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scop
     WHERE c.ecosystem IN (SELECT value FROM json_each(@ecosystems)) AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
       AND NOT EXISTS (SELECT 1 FROM google g WHERE g.ecosystem = c.ecosystem AND g.name = c.name AND g.version = c.version)
       AND NOT EXISTS (SELECT 1 FROM rebuilds r WHERE r.ecosystem = c.ecosystem AND r.name = c.name AND r.version = c.version
-        AND ${retry ? `r.result = 'reproduced'` : tried} AND NOT (${UNCONFIRMED}))
+        AND ${retry ? `r.result = 'reproduced'` : tried} AND NOT (${UNCONFIRMED}) AND NOT (${CARGO_REJUDGE}))
     ORDER BY c.${col} DESC, c.name, c.version, c.ecosystem LIMIT @limit`).all({ ecosystems: JSON.stringify([].concat(ecosystem)), minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
 }
 

@@ -11,6 +11,7 @@
 #              - cargo is started from an empty directory, and it looks for .cargo/config.toml
 #                and rust-toolchain.toml from where it is started, not from the manifest: the
 #                repository's own (which can name programs for cargo to run) are not read.
+#                (The clone step takes a release number out of rust-toolchain.toml, as text.)
 #            The network is for cargo itself (the official download, checked against the hash
 #            of the release manifest) and for the registry index cargo reads to write Cargo.lock.
 # Inputs: REPO, REF (commit or tag), NAME (the crate), VERSION, DIR (its directory in the
@@ -52,6 +53,24 @@ clone)
   # The crate is looked up by name when it is not where the crate's own record says.
   at=$(locate /work/src "${DIR:-.}" "$NAME")
   if [ -n "$at" ]; then echo "== package directory: $at"; fi
+  # The Rust release the repository pins for itself, when it does: rust-toolchain (the older
+  # name, which rustup prefers) or rust-toolchain.toml, in the crate's directory or the closest
+  # one above it, as rustup picks it for a cargo started there. A publisher who has that file
+  # packed with that cargo, however old. It is read as text, and only a plain release number
+  # is passed on (1.81 for 1.81 or 1.81.0): rebuild-cargo.mjs then packs with that cargo first.
+  d="${DIR:-.}"; case "$at" in ""|"?") ;; *) d="$at";; esac
+  while :; do
+    for f in "/work/src/$d/rust-toolchain" "/work/src/$d/rust-toolchain.toml"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      pin=$(head -c 65536 "$f" | tr -d '\r' | sed -n -E \
+        -e "s/^[[:space:]]*channel[[:space:]]*=[[:space:]]*[\"']1\.([0-9]{1,3})(\.[0-9]{1,3})?[\"'][[:space:]]*(#.*)?\$/1.\1/p" \
+        -e "s/^[[:space:]]*1\.([0-9]{1,3})(\.[0-9]{1,3})?[[:space:]]*\$/1.\1/p" | head -n 1)
+      if [ -n "$pin" ]; then echo "== toolchain file: $pin"; else echo "== toolchain file names no release"; fi
+      break 2
+    done
+    [ "$d" = "." ] && break
+    d=$(dirname "$d")
+  done
   ;;
 package)
   T=/work/dr

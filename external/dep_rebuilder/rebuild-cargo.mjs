@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { createHash } from 'crypto';
+import { parse as parseToml } from 'smol-toml';
 import { tgzFiles, failureLine, CLONE_IMAGE } from '../source_analysis/rebuildNpm.mjs';
 import { resolveRepo } from '../source_analysis/sourceRepos.mjs';
 import { lsRemoteTags, identityOf } from '../source_analysis/sourceIdentity.mjs';
@@ -66,10 +67,22 @@ export function rustMinorAt(when, now = Date.now()) {
 // ones. What differs between them is how the normalised Cargo.toml is written (the order of its
 // tables and keys), and that changes every few releases only: two steps each way first.
 const CARGO_TRIES = [0, 2, -2, 1, -1, -4];
-/** The cargo minors to package with, in order, for a crate published on a day. None that is not released yet. */
-export function cargoMinorsFor(published, now = Date.now()) {
+/**
+ * The cargo minors to package with, in order, for a crate published on a day. None that is not released yet.
+ * `pinned`: the release the repository names for itself (pinnedMinor), tried before the others.
+ */
+export function cargoMinorsFor(published, now = Date.now(), pinned = null) {
   const guess = rustMinorAt(published || now, now), newest = rustMinorAt(now, now);
-  return [...new Set(CARGO_TRIES.map(d => guess + d).filter(m => m >= OLDEST_CARGO && m <= newest))];
+  return [...new Set([pinned, ...CARGO_TRIES.map(d => guess + d)].filter(m => Number.isInteger(m) && m >= OLDEST_CARGO && m <= newest))];
+}
+/**
+ * The minor of the Rust release a repository pins in rust-toolchain.toml (81 for "1.81" or "1.81.0"),
+ * as the clone step reports it, else null. A publisher who keeps such a file packs with that cargo
+ * whatever the day: it can be years behind. A channel name or a nightly says no release, and is not used.
+ */
+export function pinnedMinor(said) {
+  const m = /^1\.(\d{1,3})(?:\.\d{1,3})?$/.exec(String(said ?? '').trim());
+  return m ? Number(m[1]) : null;
 }
 
 /**
@@ -114,6 +127,64 @@ export const NOT_READ = ['Cargo.lock', '.cargo_vcs_info.json'];
 
 const lf = (b) => b.toString('latin1').replace(/\r\n/g, '\n');
 
+// The Cargo.toml of a crate is written by cargo when it packs, and each cargo writes it its own
+// way: the comment at the top, the layout of arrays, how table names are quoted. So that file is
+// also compared as data. Two differences in the data are known not to change what a dependant
+// builds, and are let through (the note names them):
+//   - the order of the entries of a target list ([[bin]], [[example]], [[test]], [[bench]]): the
+//     nightly cargo of April and May 2024 listed the targets it found in the order the
+//     publisher's disk gave the files (rust-lang/cargo#13989 sorts them since). A target is
+//     known by its name; the same entries in another order are the same targets.
+//   - package.resolver: cargo takes the resolver of the top-level package only and ignores the
+//     one a dependency names (Cargo reference, "Resolver versions").
+// Everything else that differs in the data is a difference: dependencies, features, the build
+// script, the edition.
+const TARGET_LISTS = ['bin', 'example', 'test', 'bench'];
+const MAX_MANIFEST_BYTES = 2 ** 20;
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // bytes that are no text are no manifest
+// (a byte order mark stays in the text and is refused below: cargo writes none, and not every cargo reads past one)
+const manifestOf = (buf) => {
+  const text = utf8.decode(buf);
+  if (text.startsWith('\uFEFF')) throw new Error('byte order mark');
+  return parseToml(text, { integersAsBigInt: true });
+};
+
+// One spelling per value: the keys of a table sorted (a table has no order), an integer never the same as a float.
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v instanceof Date) return `date:${JSON.stringify(v.toISOString())}`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  if (typeof v === 'bigint') return `int:${v}`;
+  if (typeof v === 'number') return `float:${Object.is(v, -0) ? '-0' : v}`;
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'boolean') return String(v);
+  throw new Error('not a TOML value');
+}
+
+/**
+ * Whether two Cargo.toml files that differ as text say the same: null when they do not (or when
+ * one of them cannot be read as TOML), else the list of what differs in the data and builds the
+ * same, of 'target-order' and 'resolver'. An empty list: the same data, written differently.
+ */
+export function manifestSameData(want, got) {
+  if (want.length > MAX_MANIFEST_BYTES || got.length > MAX_MANIFEST_BYTES) return null;
+  try {
+    const [a, b] = [want, got].map(manifestOf);
+    const same = () => canonical(a) === canonical(b);
+    if (same()) return [];
+    const why = [];
+    const resolver = (doc) => (doc.package && typeof doc.package === 'object' && !Array.isArray(doc.package) && 'resolver' in doc.package ? canonical(doc.package.resolver) : null);
+    if (resolver(a) !== resolver(b)) {
+      why.push('resolver');
+      for (const doc of [a, b]) if (resolver(doc) !== null) delete doc.package.resolver;
+      if (same()) return why;
+    }
+    const sorted = (list) => list.map(e => [canonical(e), e]).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([, e]) => e);
+    for (const doc of [a, b]) for (const k of TARGET_LISTS) if (Array.isArray(doc[k])) doc[k] = sorted(doc[k]);
+    return same() ? ['target-order', ...why] : null;
+  } catch { return null; }
+}
+
 /**
  * Compare the registry's crate with ours, file by file. Throws when one of them is not a plain
  * archive. `lineEndings`: files that are equal once CRLF reads as LF (a Windows checkout was
@@ -127,13 +198,16 @@ export function compareCrates(registryBuf, rebuiltBuf) {
   const real = (f) => !NOT_READ.includes(f);
   const both = all.filter(f => real(f) && want.has(f) && got.has(f) && differs(f));
   const lineEndings = both.filter(f => lf(want.get(f)) === lf(got.get(f)));
+  // the crate's own manifest, when it differs by more than line endings: the same as data, or not (manifestSameData)
+  const manifest = both.includes('Cargo.toml') && !lineEndings.includes('Cargo.toml') ? manifestSameData(want.get('Cargo.toml'), got.get('Cargo.toml')) : null;
   return {
     identical: sha256(registryBuf) === sha256(rebuiltBuf),
     files: want.size,
     missing: all.filter(f => real(f) && want.has(f) && !got.has(f)),
     extra: all.filter(f => real(f) && !want.has(f) && got.has(f)),
-    changed: both.filter(f => !lineEndings.includes(f)),
+    changed: both.filter(f => !lineEndings.includes(f) && !(manifest && f === 'Cargo.toml')),
     lineEndings,
+    manifest, // null, or why Cargo.toml counts as the same although its text differs
     notRead: all.filter(f => !real(f) && differs(f)), // of NOT_READ, the ones that differ or are on one side only
   };
 }
@@ -144,8 +218,20 @@ export function crateReproducedNote(cmp) {
   if (cmp.identical) return 'Byte-identical crate';
   const n = cmp.lineEndings.length;
   const endings = n ? ` apart from line endings in ${n} ${n === 1 ? 'file' : 'files'}` : '';
-  if (!cmp.notRead.length) return n ? `All ${cmp.files} files identical${endings}` : `All ${cmp.files} files identical; archive metadata differs`;
-  return `All other files identical${endings}; ${cmp.notRead.join(' and ')} ${cmp.notRead.length === 1 ? 'differs' : 'differ'} (written by cargo, not read when the crate is a dependency)`;
+  if (!cmp.notRead.length && !cmp.manifest) return n ? `All ${cmp.files} files identical${endings}` : `All ${cmp.files} files identical; archive metadata differs`;
+  const manifest = cmp.manifest ? `; ${manifestNote(cmp.manifest)}` : '';
+  const notRead = cmp.notRead.length ? `; ${cmp.notRead.join(' and ')} ${cmp.notRead.length === 1 ? 'differs' : 'differ'} (written by cargo, not read when the crate is a dependency)` : '';
+  return `All other files identical${endings}${manifest}${notRead}`;
+}
+
+const MANIFEST_DIFFERENCE = {
+  'target-order': 'the order of a target list (the same targets)',
+  resolver: 'resolver (ignored when the crate is a dependency)',
+};
+/** What manifestSameData found, in words. */
+function manifestNote(why) {
+  if (!why.length) return 'Cargo.toml holds the same data, written as another cargo writes it';
+  return `Cargo.toml holds the same data apart from ${why.map(w => MANIFEST_DIFFERENCE[w]).join(' and ')}`;
 }
 
 /**
@@ -257,8 +343,7 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
     ref = tag.ref; row.commit = tag.commit;
   } else row.commit = vcs.commit;
   row.ref = ref;
-  const minors = cargoMinorsFor(facts.published, now());
-  fs.writeFileSync(logFile, `== ${name}@${version} registry sha256 ${x}\n== image ${CARGO_IMAGE}\n== published ${facts.published || 'unknown'}: cargo ${minors.map(m => `1.${m}`).join(', ')}\n`);
+  fs.writeFileSync(logFile, `== ${name}@${version} registry sha256 ${x}\n== image ${CARGO_IMAGE}\n== published ${facts.published || 'unknown'}\n`);
   // No commit record: the published crate was packed where cargo saw no git repository (cargo-sandbox.sh packs that way too).
   const outsideGit = !published.has('.cargo_vcs_info.json');
   const env = { REPO: source.repoUrl, REF: ref, NAME: name, VERSION: version, DIR: vcs.dir || '', NOGIT: outsideGit ? '1' : '' };
@@ -285,10 +370,18 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
   const at = said('== package directory: ');
   if (at != null && !plainPath(at)) return done('failed', 'The source repository does not have exactly one crate of this name at that commit');
   if (at) env.DIR = at === '.' ? '' : at;
+  // The cargo of the publish day and its neighbours; before them the release the repository pins, when it pins one.
+  const pinned = pinnedMinor(said('== toolchain file: '));
+  const minors = cargoMinorsFor(facts.published, now(), pinned);
+  fs.appendFileSync(logFile, `== cargo to try: ${minors.map(m => `1.${m}`).join(', ')}${minors[0] === pinned ? ` (1.${pinned} is the one the repository pins)` : ''}\n`);
 
   // Packaged with one cargo after the other until the crate is the published one. Else the
   // closest one is judged (fewest files that differ); when none packed, the first failure.
+  // A Cargo.toml that only says the same (manifestSameData) does not end the search: another
+  // cargo may write the very file, and that try is then the one judged.
   const differing = (c) => c.changed.length + c.missing.length + c.extra.length;
+  const distance = (c) => [differing(c), c.manifest ? 1 + c.manifest.length : 0];
+  const closer = (c, than) => { const [a, b] = [distance(c), distance(than)]; return a[0] !== b[0] ? a[0] < b[0] : a[1] < b[1]; };
   const packedFile = path.join(outDir, artifact), packedOutsideGit = path.join(outDir, `${name}-${version}.nogit.crate`);
   // Whatever is in the output directory: only a regular file is read, and only up to the size limit.
   const unreadable = (file) => {
@@ -319,12 +412,12 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
     if (outsideGit && !crateReproducedNote(c) && fs.readdirSync(outDir).includes(path.basename(packedOutsideGit)) && !unreadable(packedOutsideGit)) {
       try {
         const c2 = compareCrates(registryBuf, fs.readFileSync(packedOutsideGit));
-        if (differing(c2) < differing(c)) { c = c2; saying = ', packed outside git as the published crate was'; }
+        if (closer(c2, c)) { c = c2; saying = ', packed outside git as the published crate was'; }
       } catch { /* the first comparison stands */ }
     }
     fs.appendFileSync(logFile, `== comparison with ${cargoUsed}${saying} ${JSON.stringify({ ...c, missing: c.missing.slice(0, 50), extra: c.extra.slice(0, 50), changed: c.changed.slice(0, 50), lineEndings: c.lineEndings.slice(0, 50) }).slice(0, 20000)}\n`);
-    if (!cmp || differing(c) < differing(cmp)) { cmp = c; how = saying; row.toolchain = cargoUsed; }
-    if (crateReproducedNote(c)) break;
+    if (!cmp || closer(c, cmp)) { cmp = c; how = saying; row.toolchain = cargoUsed; }
+    if (crateReproducedNote(c) && !c.manifest) break;
   }
   if (!cmp) { row.toolchain = firstFailure.toolchain; return done('failed', firstFailure.note, firstFailure.phase); }
   const ok = crateReproducedNote(cmp);
