@@ -251,18 +251,21 @@ Both steps have the network, and no code of the repository runs in either:
   before anything is checked out, and the checkout is never linked under a
   name the script uses.
 - Tested with a repository that sets all of these to a program that leaves a
-  marker, with a build script and a proc macro, on cargo 1.31, 1.45, 1.56,
-  1.68, 1.75, 1.84 and 1.97 in the real sandbox, the second pack (below)
-  included: no marker. In the control, where cargo starts inside the checkout,
-  cargo from 1.45 on reports the repository's settings as read, and on 1.84
-  and 1.97 with a workspace of `resolver = "3"` the repository's program runs
-  (cargo puts it in front of the version question); as the rebuilder starts
-  cargo, neither.
+  marker, with a build script and a proc macro, in the real sandbox, the
+  second pack (below) included: first on seven releases, and on 2026-12-18
+  on every release from 1.31 to 1.100 (70 of them, each with and without a
+  workspace of `resolver = "3"`), since a repository that pins its release
+  chooses the cargo. No marker in any of the 140 runs. In the control, where
+  cargo starts inside the checkout, every cargo from 1.32 on reports the
+  repository's settings as read, and on 1.84 to 1.100 with `resolver = "3"`
+  the repository's program runs (cargo puts it in front of the version
+  question); as the rebuilder starts cargo, neither.
 - What the host reads of the clone step's log (the commit, the crate's
-  directory) is printed by our script. git's own words about submodules stay
-  out of the log, and a directory is only printed when its path is plain
-  letters, digits and `. _ - @ /`: a repository chooses its file names, line
-  breaks included.
+  directory, the release a toolchain file pins) is printed by our script.
+  git's own words about submodules stay out of the log, and a directory is
+  only printed when its path is plain letters, digits and `. _ - @ /`: a
+  repository chooses its file names, line breaks included. Of a toolchain
+  file only a release number is printed (`1.81`), never its text.
 
 A published crate without `.cargo_vcs_info.json` was packed where cargo saw no
 git repository, and cargo then also leaves out every file whose name starts
@@ -279,6 +282,16 @@ how `Cargo.toml` is written, and that changes every few releases only. The
 result's `toolchain` names the cargo that was judged. Nothing older than 1.31
 (December 2018) is used.
 
+A repository that pins its Rust release says more than the publish day does:
+with `rust-toolchain.toml` (or the older `rust-toolchain`) naming `1.81` or
+`1.81.0`, the publisher packed with that cargo, however old it was by then.
+The clone step looks for the file in the crate's directory and the ones above
+it, the closest first, as rustup does; the cargo of that release is then tried
+before the others. A channel name (`stable`) or a nightly names no release and
+changes nothing. (zcash_primitives 0.22.1, published when 1.88 was current,
+is byte-identical with the pinned 1.81 and with none of the six cargos tried
+from 1.84 to 1.90.)
+
 `reproduced` for a crate: every file is byte-identical, apart from
 
 - line endings (as for npm packages; the note says so), and
@@ -288,9 +301,45 @@ result's `toolchain` names the cargo that was judged. Nothing older than 1.31
   repository commits no `Cargo.lock`, the one in the crate holds the newest
   dependency versions of the publish day and cannot be had again. The note
   names the file that differs.
+- a `Cargo.toml` that holds the same data (below).
 
-`Cargo.toml`, `Cargo.toml.orig`, `build.rs` and every source file must be
-identical. Both crates must be what cargo unpacks: one gzip member with nothing
+`Cargo.toml.orig`, `build.rs` and every source file must be identical.
+`Cargo.toml` is written by cargo when it packs, and each cargo writes it its
+own way: the comment at the top, the layout of an array, the quotes around a
+table name. So when the two files differ, both are read as TOML (`smol-toml`,
+which refuses a key that is set twice) and compared as data: every table,
+key and value, an integer never equal to a float. Two differences in the data
+are let through, because neither changes what a dependant builds:
+
+- the order of the entries of a target list (`[[bin]]`, `[[example]]`,
+  `[[test]]`, `[[bench]]`). The nightly cargo of April and May 2024 listed
+  the targets it found in the order the publisher's disk returned the files
+  (sorted since rust-lang/cargo#13989), so no other machine packs that order
+  again. A target is known by its name; the same entries in another order
+  are the same targets.
+- `package.resolver`, on one side only or `"1"`, `"2"`, `"3"` against
+  another of them: cargo takes the resolver of the top-level package and
+  ignores the one of a dependency (Cargo reference, "Resolver versions").
+
+Anything else is a difference: a dependency, its version or features, a
+feature, the build script, the library path, the edition, one target more. A
+file that is no TOML, is not UTF-8, starts with a byte order mark or is larger
+than 1 MB is not compared this way. Nor is a file with a multi-line string
+(three quotes in a row anywhere in it): the comparison is only as good as the
+parser agrees with cargo's, and that is where `smol-toml` 1.9.1 does not (a
+closing `""""` after a line-ending backslash loses the quote that belongs
+to the value, so two files that name different build scripts read the same).
+None of the manifests that needed this comparison so far has such a string.
+For the same reason line endings in `Cargo.toml` only count as line endings
+when the file also reads the same as data: inside a string they are part of
+a value. Only the crate's own `Cargo.toml` is compared this way; a
+manifest deeper in the crate is a file like any other. The note says what was
+found: "Cargo.toml holds the same data, written as another cargo writes it",
+or "… the same data apart from resolver (ignored when the crate is a
+dependency)". Such a result does not end the search: the other cargos are
+still tried, and one that writes the very file is the one judged.
+
+Both crates must be what cargo unpacks: one gzip member with nothing
 after it (cargo reads the first member only) and plain files, no links;
 anything else is `failed`, not compared. A crate that differs gets the note "Rebuilt tarball differs: …" and
 with it the verdict `unknown-command`, like an npm package of the generic
@@ -312,6 +361,18 @@ not on crates.io, 37 are not reproduced:
 - 2 were published by a cargo older than 1.31 (no `Cargo.toml.orig`),
 - 5 hold other files than the commit (files never committed, a submodule
   whose files the publisher had and the commit does not name, or the reverse).
+
+Measured 2026-12-18, after the service's first day: of 422 crates tried, 23
+differed in `Cargo.toml` and no other file that is compared. Packed again here
+with the two rules above, 20 are reproduced: 3 byte-identical with the cargo
+their repository pins, 9 differ in `resolver` only, 6 in the order of a
+target list, 2 only in how the file is written. 3 stay as they were: 2
+published by a cargo older than 1.31, 1 that also lacks two files. Of 47
+crates that were reproduced before, taken across every kind of note, 46 come
+out with the same note and cargo, and 1 is now byte-identical with its pinned
+cargo. The 5 crates that differ in other files differ as before. The crates
+that differed before this rule are packed once more by the service
+(`CARGO_REJUDGE` in `db.mjs`); until then their result stays.
 
 ## Recipes
 
