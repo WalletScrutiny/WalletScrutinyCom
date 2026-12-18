@@ -7,9 +7,10 @@ not touch `source_analysis`'s.
 
 Today: **npm**, with a generic build for packages that build in their own
 directory and [recipes](#recipes) for repositories that build many packages at
-once, and **cargo** (crates.io), where every crate is packed again with
-`cargo package` from the commit it names ([Crates](#crates)). PyPI and Maven
-are not built yet.
+once, **cargo** (crates.io), where every crate is packed again with
+`cargo package` from the commit it names ([Crates](#crates)), and **pip**
+(PyPI), where the wheel that runs anywhere, else the source archive, is built
+again from the tag of the version ([PyPI](#pypi)). Maven is not built yet.
 
 ## Run it
 
@@ -32,7 +33,9 @@ commits, `--retry` also what failed with the recipe as it is). `try` is for
 writing a recipe, see [Recipes](#recipes).
 
 `run` options: `--scope app|any` (default `app`: only versions that end up in a wallet's app, not build
-tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--ecosystem npm|cargo` (only that one; without it both, in one queue; `list` takes it too), `--package name@version` (explicit, repeatable; a crate is `--package cargo:name@version`). In lists and logs a crate is written `cargo:name@version`, an npm package `name@version`.
+tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--ecosystem npm|cargo|pip` (only that one; without it all, in one queue; `list` takes it too), `--package name@version` (explicit, repeatable; a crate is `--package cargo:name@version`, a PyPI version `--package pip:name@version`). In lists and logs a crate is written `cargo:name@version`, a PyPI version `pip:name@version`, an npm package `name@version`.
+
+The export gives a pip row no scope (a requirements file does not say what ends up in the app, and nobody has sorted them yet), so with `--scope app` a pip version counts for every wallet that lists it and that the export does not call build or tests (`candidates.mjs` `inApp`).
 
 Order: wallets shipping that exact version, descending, then name and version.
 Versions Google's OSS Rebuild already attests are never rebuilt (`sync` lists
@@ -149,7 +152,7 @@ site's webroot, which `deploy:prod` empties.
 ## The sandbox
 
 One throwaway container per phase (`npm-sandbox.sh`, `sandbox.mjs`; for crates
-see [Crates](#crates)):
+see [Crates](#crates), for PyPI versions [PyPI](#pypi)):
 
 | Phase | Network | What runs |
 |---|---|---|
@@ -373,6 +376,145 @@ out with the same note and cargo, and 1 is now byte-identical with its pinned
 cargo. The 5 crates that differ in other files differ as before. The crates
 that differed before this rule are packed once more by the service
 (`CARGO_REJUDGE` in `db.mjs`); until then their result stays.
+
+### PyPI
+
+A PyPI version is several files: wheels, which pip installs as they are, and a
+source archive, which pip builds on the machine that installs it. Which file
+is rebuilt (`chooseFile`):
+
+- the wheel that runs anywhere (`…-none-any.whl`: Python files only, nothing
+  compiled), when the version has one;
+- else the source archive (`.tar.gz`, or the `.zip` old releases have). When
+  the version also has wheels compiled per platform, the note ends with "the
+  compiled wheels of this version were not rebuilt": only the source archive
+  was compared. Compiled wheels are not rebuilt at all: each needs the
+  compiler setup of its platform, and macOS and Windows wheels cannot be built
+  on this machine;
+- a version with compiled wheels only and no source archive is `unsupported`.
+
+A PyPI file does not name the commit it was built from. The repository is the
+one PyPI names, the commit the tag of the version (`pipTag`: the usual tag
+names, then a tag that is the version written another way, as `2026.07.22`
+for `2026.7.22`, when exactly one tag is). The build is the project's own
+build backend (PEP 517), which is what `python -m build` and pip run
+(`pip-sandbox.sh`, `rebuild-pip.mjs`):
+
+| Phase | Network | What runs |
+|---|---|---|
+| clone | yes | git only: the tag, as a shallow repository under its name (a project that takes its version from git asks which tag it is on), with its submodules. Then `pip-prepare.py`, with the image's `python3 -I`, reads the build files as text and as data: where the project is (the directory whose `pyproject.toml`, `setup.cfg` or `setup.py` names it) and which build tools it asks for (`build-system.requires`; without one, setuptools and wheel, as pip assumes). |
+| tools | yes | uv (the official download, checked against a hash in the script) installs the Python of the release day and, into a fresh environment, the build tools the project asks for. No code of the repository runs. |
+| build | **none** | the project's build backend makes the source archive and, for a wheel, the wheel: once from that archive, as `python -m build` does, and once from the checkout. The closer one is judged. This is where the repository's code runs. Nothing runs after this step. |
+
+What keeps the repository's code out of the two steps with a network:
+
+- A build requirement is passed on to the installer only when it is a plain
+  package of the index with versions and markers. `name @ address`, a path, an
+  option (`-e`, `--index-url`, `-r`) or a second line stops the clone step
+  ("a build requirement of the project is not a plain package of the index").
+- uv installs ready-made wheels only (`--only-binary :all:`), so no
+  `setup.py` of a build tool runs either; it reads no settings file
+  (`UV_NO_CONFIG`) and is started from an empty directory, with PyPI as its
+  only index.
+- Once the tools are installed, nothing of them is started in the tools step
+  (uv asks the Python for its version before it installs them): a build tool
+  can bring a `.pth` file, which Python runs at every start.
+- Tested 2026-12-18 with a repository whose code writes a marker file saying
+  the step and whether it could reach pypi.org: in a plain project the marker
+  is written in the build step only, and says "no network". With settings
+  files for uv and pip, Python files named like standard modules, git hooks,
+  filters and a submodule whose address is a program: the same, and uv did not
+  take the repository's index. Seven requirement lines of the kinds above all
+  stop the clone step. In the control, with the requirement check taken out,
+  `-e /work/src/evilpkg` runs the repository's code in the tools step with a
+  network, and `--index-url` changes the index: the check is what stops them.
+
+Which tools: nothing uploaded after the published file was
+(`--exclude-newer`, the file's upload time), and the Python that was the
+newest on that day (3.8 at the oldest). A wheel says which tool wrote it
+(`Generator: bdist_wheel (0.37.1)` in its `WHEEL` file): that tool is
+installed at that version; when it cannot be had together with what the
+project asks for, the tools step runs once more without it. The setuptools of
+before 2019 has no build backend: a project that names none is then built by
+its `setup.py`. The result's `toolchain` names the Python and the build tools
+that were installed.
+
+`reproduced` when every file is identical (the archive around them is not
+compared: a wheel carries the time it was packed), or when files differ only
+in their line endings, as for npm packages and crates; a wheel's `RECORD` may
+then differ in the rows of those files and in no other, and only when it is
+rows every reader finds alike (one `path,hash,size` per line, nothing quoted,
+none of the characters Python takes for a line end: pip reads the file as CSV
+and deletes on uninstall what its rows name). Anything else is
+"Rebuilt tarball differs: …" with the verdict `unknown-command`: the tag, the
+Python and the tool versions are our guess. That includes a difference in
+`METADATA` alone, which a setuptools other than the publisher's writes in
+another order: the file also lists the package's dependencies, so it is not
+let through unread.
+
+Both files must be archives every installer reads the same way. A wheel is a
+zip, which says everything twice (a header before each file and a directory
+at the end), and pip reads the directory while other installers read from the
+front. `zipFiles` takes an archive only when both say the same: every file
+once, the entries one after the other from the first byte to the directory,
+no comment, no zip64 record (Python reads one that sits before the end record
+whatever the end record says), no link, no second name in an extra field. A
+source archive is one gzip member of plain files under one top directory, as
+a crate, with headers that Python's `tarfile` (what pip unpacks it with) reads
+as `tgzFiles` does (`python: true`): every number field a plain octal number
+(Python ends the archive without a word at one it cannot read), no bytes in
+the place of a prefix in a header that has none (Python adds them to the name
+in every format), names in UTF-8, nothing behind a long name in its block.
+Anything else is `failed`, not compared. Checked against Python's `tarfile`:
+of 72,000 archives made by changing the headers of archives Python wrote, the
+reader took 14,475; Python read the same files in 14,464 of them and refused
+the other 11 outright. The zip reader, checked against Python's `zipfile` (what pip reads)
+and Info-ZIP `unzip`: of 37,764 archives made by changing bytes of real wheels
+or put together entry by entry in odd ways, the reader took 2,652, and both
+read every one of them the same. Two rules came from a first such run: an entry that
+asks for a newer format than 4.5 (Python refuses the archive) and one marked
+as a volume label (`unzip` skips it).
+
+A note names up to three files that differ. The names are the publisher's, and
+the verdict is read from the note, so a name is written without `;` and
+without characters outside ASCII (`noteName`, for npm packages and crates
+too): a file called `x; all explained: docs` cannot make its difference one
+that does not count.
+
+Measured 2026-12-18 on the 312 PyPI versions of the export that Google does
+not attest, four builds at a time, 3,295 seconds of building in sum (11 s a
+version):
+
+| File compared | Versions | Reproduced | Differs | Build or tools failed | No tag | No repository | Not compared |
+|---|---|---|---|---|---|---|---|
+| wheel that runs anywhere | 149 | 48 | 53 | 20 | 17 | 11 | 0 |
+| source archive, version also has compiled wheels | 141 | 39 | 34 | 32 | 14 | 10 | 12 |
+| source archive, version has no wheel | 22 | 11 | 5 | 0 | 2 | 4 | 0 |
+| all | 312 | 98 | 92 | 52 | 33 | 25 | 12 |
+
+(Not compared: 11 versions with compiled wheels only, and one source archive
+the reader refuses for a long file name outside ASCII.) A second run gave the
+same result for every version. As a control, 40 versions that Google attests,
+which the service does not queue: 38 reproduced; of the other two, one differs
+in `METADATA` alone and one builds a compiled module where the published wheel
+has none.
+
+What is behind most of "differs" and "build failed", and not done yet:
+
+- `METADATA` alone differs (7 versions): the order of its fields, which
+  depends on the setuptools version, and that is not in the wheel.
+- Files made at release time that the repository does not have: C files
+  Cython wrote into a source archive, locale and time zone data, a list of
+  parts with a time in it.
+- A version number with the day of the build in it (`.dev20261218`).
+- A build that asks for more tools once it runs (PEP 517's
+  `get_requires_for_build_*`): there is no network then. The log names them
+  ("the backend also asks for").
+- A project with an optional compiled module: the build here compiles it, the
+  published wheel that runs anywhere was made without.
+- One package under two spellings (`PyYAML`, `pyyaml`) is two rows.
+- File modes are not compared, and the line ending rule is for every file,
+  not only for the text Python reads.
 
 ## Recipes
 

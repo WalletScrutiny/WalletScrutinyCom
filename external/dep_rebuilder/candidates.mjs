@@ -9,6 +9,10 @@ const CONCURRENCY = 8;
 // Type declarations only (DefinitelyTyped): read by the compiler and never part of what an app
 // runs, whatever scope the lockfile gives them. Counted as build tooling, not as in the app.
 export const typesOnly = (ecosystem, name) => ecosystem === 'npm' && name.startsWith('@types/');
+// The export says of no pip row whether it is in the app: a requirements file does not, and nobody has
+// sorted them yet (it knows `build` for a few). Until it does, a pip row without a scope counts as in
+// the app, or no PyPI version would ever be built. A row it calls build or tests does not.
+export const inApp = (d) => (d.scope === 'app' || (d.ecosystem === 'pip' && d.scope == null)) && !typesOnly(d.ecosystem, d.name);
 
 // same rule as source_analysis/export.mjs safeName
 export const safeName = (s) => String(s).replace(/[^A-Za-z0-9._+-]/g, '_').replace(/^\.+/, '_') || '_';
@@ -42,7 +46,7 @@ export async function collectCandidates({ base = EXPORT_BASE, releases = 'all', 
     if (!seen.has(k)) seen.set(k, { app: new Set(), any: new Set() });
     const e = seen.get(k);
     e.any.add(appId);
-    if (d.scope === 'app' && !typesOnly(d.ecosystem, d.name)) e.app.add(appId);
+    if (inApp(d)) e.app.add(appId);
   };
   await pool(index.apps, async ({ appId }) => {
     try {

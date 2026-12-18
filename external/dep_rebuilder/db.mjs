@@ -8,8 +8,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.DEP_REBUILDER_DATA || path.join(here, 'data');
 export const DB_PATH = process.env.DEP_REBUILDER_DB || path.join(DATA_DIR, 'dep-rebuilder.db');
 export const WORK_DIR = process.env.DEP_REBUILDER_WORK || path.join(DATA_DIR, 'work');
-// The ecosystems there is a build for: rebuild.mjs (npm), rebuild-cargo.mjs (cargo).
-export const ECOSYSTEMS = ['npm', 'cargo'];
+// The ecosystems there is a build for: rebuild.mjs (npm), rebuild-cargo.mjs (cargo), rebuild-pip.mjs (pip).
+export const ECOSYSTEMS = ['npm', 'cargo', 'pip'];
 /** What names one version in logs and lists: name@version, with the ecosystem in front when it is not npm. */
 export const labelOf = (c) => `${c.ecosystem && c.ecosystem !== 'npm' ? `${c.ecosystem}:` : ''}${c.name}@${c.version}`;
 
@@ -53,7 +53,7 @@ export function openDb(file = DB_PATH) {
       ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
       result TEXT NOT NULL, note TEXT, artifact TEXT, sha256 TEXT, repo_url TEXT, ref TEXT, commit_sha TEXT,
       toolchain TEXT, sandbox TEXT, log TEXT, seconds INTEGER, event TEXT, finished_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      phase TEXT,                      -- where a failure happened: source | clone | install | fetch | build | package | compare
+      phase TEXT,                      -- where a failure happened: source | clone | install | fetch | tools | build | package | compare
       recipe TEXT,                     -- the recipe that built it (recipes.mjs: id@hash of what it runs); null = the generic build
       recipe_event TEXT,               -- the signed event the recipe came as (recipe-events.mjs); null = a file of recipes/
       PRIMARY KEY (ecosystem, name, version)
@@ -123,13 +123,13 @@ export function saveCandidates(db, rows) {
   })();
 }
 
-// A failure in a step that needs the network (listing the repository, clone, install, cargo's package) may be
+// A failure in a step that needs the network (listing the repository, clone, install, cargo's package, pip's tools) may be
 // the network's or the host's, not the package's: it gets one more try, a day later at the
 // earliest. A second failure stands.
 // (IFNULL: a failure without a phase must compare as "no", not as SQL's unknown, which NOT leaves unknown.)
 // (r.recipe IS NULL, and attempts without a recipe: a recipe's failure is the recipe's to try again, below,
 // and its tries do not use up this one.)
-const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') IN ('source', 'clone', 'install', 'package') AND r.finished_at < datetime('now', '-1 day')
+const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') IN ('source', 'clone', 'install', 'package', 'tools') AND r.finished_at < datetime('now', '-1 day')
   AND (SELECT COUNT(*) FROM attempts a WHERE a.ecosystem = r.ecosystem AND a.name = r.name AND a.version = r.version AND a.recipe IS NULL
     AND (r.ecosystem != 'cargo' OR a.finished_at >= IFNULL((SELECT value FROM meta WHERE key = 'cargo_manifest_as_data'), ''))) < 2`;
 // (For a crate only the tries since its manifest is compared as data count: one that is packed once more

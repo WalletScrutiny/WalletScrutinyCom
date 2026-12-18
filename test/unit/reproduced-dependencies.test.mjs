@@ -48,13 +48,14 @@ describe('dependencyRows', () => {
     assert.deepEqual([r.summary.packages, r.summary.reproduced, r.summary.recent], [1, 2, 1]);
   });
 
-  test('a missing wallet count is null; a registry page is linked for npm and cargo; odd rows are skipped', () => {
+  test('a missing wallet count is null; a registry page is linked for npm, cargo and pip; odd rows are skipped', () => {
     const r = dependencyRows(feed([row('@scope/x', '1.0.0+b', 'reproduced'), { ecosystem: 'npm', result: 'reproduced' }, null]), NOW);
     assert.equal(r.rows.length, 1);
     assert.equal(r.rows[0].wallets, null);
     assert.equal(r.rows[0].url, 'https://www.npmjs.com/package/@scope/x/v/1.0.0%2Bb');
     assert.equal(registryUrl('cargo', 'serde', '1.0.0+b'), 'https://crates.io/crates/serde/1.0.0%2Bb');
-    assert.equal(registryUrl('pip', 'six', '1.0.0'), null);
+    assert.equal(registryUrl('pip', 'ruamel.yaml', '1.0.0+b'), 'https://pypi.org/project/ruamel.yaml/1.0.0%2Bb/');
+    assert.equal(registryUrl('gradle', 'com.example:x', '1.0.0'), null);
   });
 
   test('a file that is not the expected shape gives null, so the tab says it could not be read', () => {

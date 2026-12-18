@@ -8,7 +8,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { parse as parseToml } from 'smol-toml';
-import { tgzFiles, failureLine, CLONE_IMAGE } from '../source_analysis/rebuildNpm.mjs';
+import { tgzFiles, noteNames, failureLine, CLONE_IMAGE } from '../source_analysis/rebuildNpm.mjs';
 import { resolveRepo } from '../source_analysis/sourceRepos.mjs';
 import { lsRemoteTags, identityOf } from '../source_analysis/sourceIdentity.mjs';
 import { sandboxArgs, runPhase, removeTree, CONTAINER_CLI, LIMITS } from './sandbox.mjs';
@@ -106,7 +106,7 @@ export function vcsInfoOf(files) {
  * member only, the reader here all of them, so files could be compared that no build ever
  * sees. And on a link entry, which a crate does not have.
  */
-export function crateFiles(buf) {
+export function crateFiles(buf, { python = false } = {}) {
   const flags = buf[3];
   let at = 10; // the gzip header: fixed part, then what the flags say follows
   if (buf.length < 18 || buf[0] !== 0x1f || buf[1] !== 0x8b || buf[2] !== 8) throw new Error('Not a gzip file');
@@ -116,7 +116,7 @@ export function crateFiles(buf) {
   if (at >= buf.length) throw new Error('Not a gzip file');
   const { engine } = zlib.inflateRawSync(buf.subarray(at), { info: true, maxOutputLength: 1024 * 2 ** 20 });
   if (at + engine.bytesWritten + 8 !== buf.length) throw new Error('Not a plain crate: more than one gzip member, or data after it');
-  return tgzFiles(buf, { bodies: true, links: false });
+  return tgzFiles(buf, { bodies: true, links: false, python });
 }
 
 // Files `cargo package` writes itself and no build of a dependant reads: Cargo.lock of a
@@ -262,7 +262,7 @@ export function cargoFailureLine(log) {
 
 /** One line on why a comparison failed, naming at most three files per kind. */
 export function crateDiffNote(cmp) {
-  const list = (a) => a.slice(0, 3).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
+  const list = noteNames;
   const parts = [];
   if (cmp.changed.length) parts.push(`${cmp.changed.length} of ${cmp.files} files differ (${list(cmp.changed)})`);
   if (cmp.missing.length) parts.push(`${cmp.missing.length} missing (${list(cmp.missing)})`);
