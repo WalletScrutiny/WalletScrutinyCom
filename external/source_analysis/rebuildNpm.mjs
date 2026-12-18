@@ -115,6 +115,21 @@ function paxRecords(body) {
 // archive arrives: a character of several bytes that falls on a boundary is garbled there, or the record dropped.
 // So such a name is taken only when every character is one byte.
 const plainName = (name) => (/^[\x20-\x7e]+$/.test(name) ? name : notPlain('a long name with characters outside ASCII'));
+// Python's tarfile (pip unpacks a source archive with it) reads more of a header than npm's tar and cargo's, and
+// some of it another way: every number field, and where one is no number the archive ends there for Python
+// without a word; the bytes of the prefix in every format, not only POSIX; a name by its bytes, valid text or not.
+// `python: true` takes only headers that leave none of that open, and an archive of one top directory.
+const PYTHON_NUMBERS = [[100, 108, 'a mode'], [108, 116, 'an owner'], [116, 124, 'a group'], [124, 136, 'a size'], [136, 148, 'a time'], [148, 156, 'a checksum'], [329, 337, 'a device number'], [337, 345, 'a device number']];
+function pythonHeader(h, posix) {
+  for (const [from, to, what] of PYTHON_NUMBERS) {
+    if (!/^ *[0-7]*[ \0]*$/.test(h.subarray(from, to).toString('latin1'))) notPlain(`${what} that is not a plain octal number`);
+  }
+  if (!posix && !allZero(h.subarray(345, 500))) notPlain('bytes in the place of a prefix in a header that has none');
+  for (const [from, to] of [[0, 100], [345, 500]]) {
+    const end = h.indexOf(0, from), text = h.subarray(from, end === -1 || end > to ? to : end);
+    if (!Buffer.from(text.toString('utf8'), 'utf8').equals(text)) notPlain('a name that is not UTF-8');
+  }
+}
 const META_TYPES = 'LKxg', KNOWN_TYPES = `07512${META_TYPES}`; // files, directories, links; names and extended headers for the entry that follows
 const MAX_META_BYTES = 64 * 1024;
 // In an extended header these change which bytes are a file's, and readers differ in whether they follow them.
@@ -128,10 +143,11 @@ const paxSparse = (records) => Object.keys(records).some(k => k.startsWith('GNU.
  * plain (above). `links: false` also on any link entry (a crate has none: cargo
  * packs none and refuses to unpack one; they are not compared here).
  */
-export function tgzFiles(buf, { bodies = false, links = true } = {}) {
+export function tgzFiles(buf, { bodies = false, links = true, python = false } = {}) {
   // A tarball built by untrusted code can be a gzip bomb: cap the unpacked size.
   const tar = zlib.gunzipSync(buf, { maxOutputLength: MAX_UNPACKED_BYTES });
   const files = new Map(), dirs = new Set(), others = new Set(); // others: the paths of links and whatever else is neither file nor directory
+  const tops = new Set();
   let longName = null, pax = null, off = 0;
   for (; off + 512 <= tar.length;) {
     const h = tar.subarray(off, off + 512);
@@ -139,6 +155,7 @@ export function tgzFiles(buf, { bodies = false, links = true } = {}) {
     let sum = 8 * 0x20;
     for (let i = 0; i < 512; i++) if (i < 148 || i >= 156) sum += h[i];
     if (sum !== tarNumber(h.subarray(148, 156), 'a checksum')) notPlain('a header with a wrong checksum');
+    if (python) pythonHeader(h, h.subarray(257, 265).toString('latin1') === 'ustar\u000000');
     const size = tarNumber(h.subarray(124, 136), 'a size');
     const type = String.fromCharCode(h[156] || 48);
     const isFile = type === '0' || type === '7';
@@ -150,6 +167,8 @@ export function tgzFiles(buf, { bodies = false, links = true } = {}) {
     if (off + 512 + size > tar.length) notPlain('an entry longer than the archive');
     const body = tar.subarray(off + 512, off + 512 + size);
     off += 512 + Math.ceil(size / 512) * 512;
+    // Python reads a long name or an extended header to the end of its last block, whatever the size says
+    if (python && META_TYPES.includes(type) && !allZero(tar.subarray(off - Math.ceil(size / 512) * 512 + size, off))) notPlain('bytes after a long name or extended header');
     if (type === 'L') { // GNU: the next entry's name
       if (longName != null) notPlain('two long names for one entry');
       longName = plainName(tarText(body, 'a long name'));
@@ -179,10 +198,12 @@ export function tgzFiles(buf, { bodies = false, links = true } = {}) {
     longName = null; pax = null;
     const directory = name.endsWith('/'); // old archives: a directory written as a file
     if (isFile && directory && (size || type !== '0')) notPlain('a directory with a size');
+    if (python && isFile && directory && h[156] !== 0) notPlain('a file whose name ends as a directory does'); // Python: a directory only when the type is the old NUL
     // "a/./b" is a/b to every reader. A path that starts with "./" or "/" is not: some drop that before the first component, some count it.
     const [top, ...rest] = (directory ? name.replace(/\/+$/, '') : name).split('/');
     const parts = rest.filter(part => part !== '.');
     if (!top || top === '.' || top === '..' || parts.some(part => part === '' || part === '..')) notPlain('an entry whose path is not <directory>/<path>');
+    tops.add(top);
     if (!isFile || directory) { if (parts.length) (directory || type === '5' ? dirs : others).add(parts.join('/')); continue; }
     if (!parts.length) notPlain('a file whose path is not <directory>/<path>');
     const file = parts.join('/');
@@ -194,6 +215,7 @@ export function tgzFiles(buf, { bodies = false, links = true } = {}) {
   }
   if (!allZero(tar.subarray(off))) notPlain('data after the end of the archive');
   if (!files.size) notPlain('no file in it'); // npm's tar calls that no archive at all
+  if (python && tops.size !== 1) notPlain('more than one top directory'); // pip builds in the one top directory, or else in the archive as it is
   // A path that is a file and also a directory or a link: which of them is on disk depends on the reader and on the order.
   for (const file of files.keys()) {
     if (dirs.has(file) || others.has(file)) notPlain('a path that is a file and something else');
@@ -295,9 +317,17 @@ export function reproducedNote(cmp) {
 
 const REASONS = { 'line-endings': 'line endings only', 'package-json-dev-fields': 'package.json dev fields only', 'package-json-no-runtime': 'package.json dev fields only', docs: 'docs' };
 
+/**
+ * A file's name as a note shows it. The name is the publisher's, the note is read for the verdict ("; all explained: "
+ * makes a difference one that does not count) and goes into the feed: so no name can say that, or carry marks that
+ * change how the line reads.
+ */
+export const noteName = (f) => String(f).replace(/[^\x20-\x7e]|;/g, '?');
+export const noteNames = (a) => a.slice(0, 3).map(noteName).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
+
 /** One line on why a comparison failed, naming at most three files per kind. */
 export function diffNote(cmp) {
-  const list = (a) => a.slice(0, 3).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
+  const list = noteNames;
   const parts = [];
   if (cmp.changed.length) {
     parts.push(`${cmp.changed.length} of ${cmp.files} files differ (${list(cmp.changed)})`);

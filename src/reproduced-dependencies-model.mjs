@@ -11,6 +11,7 @@ const DAY = 24 * 3600;
 const REGISTRY_PAGES = {
   npm: (name, version) => `https://www.npmjs.com/package/${name}/v/${encodeURIComponent(version)}`,
   cargo: (name, version) => `https://crates.io/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
+  pip: (name, version) => `https://pypi.org/project/${encodeURIComponent(name)}/${encodeURIComponent(version)}/`,
 };
 
 /** The registry page of a package version, or null for an ecosystem with no page we link to. */

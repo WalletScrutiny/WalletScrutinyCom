@@ -5,8 +5,8 @@
 // export and never touches source_analysis's database.
 //
 //   node index.mjs sync   [--export URL|DIR] [--releases all|latest]   read the export, count wallets per package version
-//   node index.mjs list   [--top N] [--retry] [--scope app|any] [--match TEXT] [--ecosystem npm|cargo]   what would be built next
-//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--match TEXT] [--ecosystem npm|cargo] [--package name@version | --package cargo:name@version]...
+//   node index.mjs list   [--top N] [--retry] [--scope app|any] [--match TEXT] [--ecosystem npm|cargo|pip]   what would be built next
+//   node index.mjs run    [--top N] [--retry] [--scope app|any] [--min-wallets N] [--match TEXT] [--ecosystem npm|cargo|pip] [--package name@version | --package cargo:name@version | --package pip:name@version]...
 //   node index.mjs serve  [--scope app|any] [--min-wallets N]         unattended: sync daily, rebuild one version at a time, forever (the systemd service)
 //   node index.mjs site   [--out DIR] [--publish]                      write rebuilds.json for the website; --publish also copies it (DEP_REBUILDER_PUBLISH_TARGET)
 //   node index.mjs status                                               tally of results and verdicts
@@ -31,6 +31,7 @@ import { collectCandidates, EXPORT_BASE } from './candidates.mjs';
 import { syncGoogle } from './google.mjs';
 import { rebuildNpm, sourceOf } from './rebuild.mjs';
 import { rebuildCargo, cargoSourceOf } from './rebuild-cargo.mjs';
+import { rebuildPip, pipSourceOf } from './rebuild-pip.mjs';
 
 // Rootful podman would make a container escape a root compromise of this host.
 if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
@@ -54,10 +55,10 @@ const db = openDb();
 async function rebuildAndSave(c, { interrupted = () => false } = {}) {
   const label = labelOf(c);
   fs.mkdirSync(path.join(WORK_DIR, 'logs'), { recursive: true });
-  const r = c.ecosystem === 'cargo'
-    ? await rebuildCargo({ name: c.name, version: c.version, source: await cargoSourceOf(db, c.name, c.version), workRoot: WORK_DIR })
-    : await rebuildNpm({ name: c.name, version: c.version, source: await sourceOf(db, c.name, c.version), workRoot: WORK_DIR });
-  const kept = path.join(WORK_DIR, 'logs', `${label.replace(/^cargo:/, 'cargo+').replace(/[^a-zA-Z0-9.@+-]/g, '_')}.log`); // (+: no npm package's log has it before the @)
+  const r = c.ecosystem === 'cargo' ? await rebuildCargo({ name: c.name, version: c.version, source: await cargoSourceOf(db, c.name, c.version), workRoot: WORK_DIR })
+    : c.ecosystem === 'pip' ? await rebuildPip({ name: c.name, version: c.version, source: await pipSourceOf(db, c.name, c.version), workRoot: WORK_DIR })
+      : await rebuildNpm({ name: c.name, version: c.version, source: await sourceOf(db, c.name, c.version), workRoot: WORK_DIR });
+  const kept = path.join(WORK_DIR, 'logs', `${label.replace(/^(cargo|pip):/, '$1+').replace(/[^a-zA-Z0-9.@+-]/g, '_')}.log`); // (+: no npm package's log has it before the @)
   if (r.log) { // none when nothing was built (not on the registry)
     const scratch = path.dirname(r.log);
     if (fs.existsSync(r.log)) { fs.copyFileSync(r.log, kept); r.log = kept; }
@@ -82,7 +83,7 @@ async function refreshRecipes({ maxAgeMs = 3600 * 1000 } = {}) {
 }
 const recipeKeys = () => recipes.map(r => r.key);
 const mark = (result) => ({ reproduced: '✓', unsupported: '–', 'not-covered': '–' }[result] || '✗');
-// name@version is an npm package (or of --ecosystem), cargo:name@version a crate
+// name@version is an npm package (or of --ecosystem), cargo:name@version a crate, pip:name@version a PyPI package
 const named = (s) => {
   const eco = ECOSYSTEMS.find(e => s.startsWith(`${e}:`));
   const rest = eco ? s.slice(eco.length + 1) : s, at = rest.lastIndexOf('@');
