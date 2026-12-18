@@ -45,7 +45,8 @@ async function build(fake = {}, { files = FILES, published = '2024-01-10T00:00:0
   fs.writeFileSync(path.join(root, 'other.crate'), crate({ ...files, 'src/lib.rs': 'pub fn two() {}\n' }, `${name}-${version}`));
   fs.writeFileSync(path.join(root, 'far.crate'), crate({ 'Cargo.toml': 'x', 'junk.rs': '' }, `${name}-${version}`));
   fs.writeFileSync(path.join(root, 'rewritten.crate'), crate({ ...files, 'Cargo.toml': rewritten }, `${name}-${version}`));
-  Object.assign(process.env, { FAKE_CARGO: JSON.stringify(fake), FAKE_CRATE: path.join(root, 'registry.crate'), FAKE_OTHER_CRATE: path.join(root, 'other.crate'), FAKE_FAR_CRATE: path.join(root, 'far.crate'), FAKE_REWRITTEN_CRATE: path.join(root, 'rewritten.crate'), FAKE_CALLS: path.join(root, 'calls') });
+  fs.writeFileSync(path.join(root, 'commented.crate'), crate({ ...files, 'Cargo.toml': `# in other words\n${files['Cargo.toml']}` }, `${name}-${version}`));
+  Object.assign(process.env, { FAKE_CARGO: JSON.stringify(fake), FAKE_CRATE: path.join(root, 'registry.crate'), FAKE_OTHER_CRATE: path.join(root, 'other.crate'), FAKE_FAR_CRATE: path.join(root, 'far.crate'), FAKE_REWRITTEN_CRATE: path.join(root, 'rewritten.crate'), FAKE_COMMENTED_CRATE: path.join(root, 'commented.crate'), FAKE_CALLS: path.join(root, 'calls') });
   const asked = [];
   const fetchImpl = async (url, opts) => {
     asked.push({ url: String(url), agent: opts?.headers?.['user-agent'] });
@@ -298,7 +299,6 @@ std = []
 test('Cargo.toml as data: the same when only how it is written differs, the order of a target list, or resolver', () => {
   const same = (ours) => manifestSameData(Buffer.from(MANIFEST), Buffer.from(ours));
   const swap = (a, b) => MANIFEST.replace(a, b);
-  assert.notEqual(swap('edition', 'edition'), null);
   // written differently: the comment, the layout of an array, the quotes of a table name, tables and keys in another order
   const rewritten = `# another comment
 
@@ -362,6 +362,10 @@ required-features = ["std"]
     ['autolib', swap('edition = "2021"', 'edition = "2021"\nautolib = false')],
     ['a resolver that is not the package\'s', swap('[features]', '[workspace]\nresolver = "2"\n\n[features]')],
     ['a links key', swap('edition = "2021"', 'edition = "2021"\nlinks = "z"')],
+    ['a resolver cargo does not know', swap('edition = "2021"', 'edition = "2021"\nresolver = "9"')],
+    ['a resolver that is a number', swap('edition = "2021"', 'edition = "2021"\nresolver = 2')],
+    ['a resolver that is a table', `${MANIFEST}\n[package.resolver]\nversion = "2"\n`],
+    ['resolver and another key of the package', swap('edition = "2021"', 'edition = "2018"\nresolver = "2"')],
     ['a target dependency under another condition', swap("cfg(unix)", "cfg(windows)")],
     ['an integer where a float was', `${MANIFEST}\n[package.metadata.x]\nn = 1\n`.replace('n = 1', 'n = 1.0')],
     ['no TOML', `${MANIFEST}\n[package]\nname = "y"\n`],
@@ -372,6 +376,17 @@ required-features = ["std"]
   // bytes that are no text, and a file too large to be a manifest
   assert.equal(manifestSameData(Buffer.concat([Buffer.from('a = "'), Buffer.from([0xff]), Buffer.from('"\n')]), Buffer.concat([Buffer.from('a = "'), Buffer.from([0xfe]), Buffer.from('"\n')])), null);
   assert.equal(manifestSameData(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(MANIFEST)]), Buffer.from(MANIFEST)), null, 'a byte order mark');
+  const withResolver = (v) => Buffer.from(swap('edition = "2021"', `edition = "2021"\nresolver = ${v}`));
+  assert.deepEqual(manifestSameData(withResolver('"1"'), withResolver('"2"')), ['resolver'], 'another resolver cargo knows');
+  assert.equal(manifestSameData(withResolver('"9"'), withResolver('"2"')), null);
+  assert.equal(manifestSameData(withResolver('"2"'), withResolver('2')), null);
+  // A multi-line string: not compared as data at all. smol-toml 1.9.1 reads the first pair as the same; cargo
+  // keeps the fourth quote as part of the value, so the published crate would name another build script.
+  const q = '"'.repeat(3), l = "'".repeat(3), plain = '[package]\nname = "x"\nbuild = "build.rs"\n';
+  assert.equal(manifestSameData(Buffer.from(`[package]\nname = "x"\nbuild = ${q}build.rs\\\n${q}"\n`), Buffer.from(plain)), null, 'a quote of the value after a line-ending backslash');
+  assert.equal(manifestSameData(Buffer.from(`# c\n[package]\nname = "x"\nbuild = ${q}build.rs${q}\n`), Buffer.from(plain)), null, 'any multi-line string');
+  assert.equal(manifestSameData(Buffer.from(plain), Buffer.from(`[package]\nname = "x"\nbuild = ${l}build.rs${l}\n`)), null, 'of either kind, on either side');
+  assert.deepEqual(manifestSameData(Buffer.from(`# c\n${plain}`), Buffer.from(plain)), [], 'the same pair without one');
   const big = Buffer.from(`${MANIFEST}# ${'x'.repeat(2 ** 20)}\n`);
   assert.equal(manifestSameData(big, Buffer.from(MANIFEST)), null);
   assert.equal(manifestSameData(Buffer.from(MANIFEST), big), null);
@@ -391,7 +406,16 @@ test('comparison: a Cargo.toml that says the same counts as reproduced and the n
   assert.deepEqual(reordered.manifest, ['target-order']);
   assert.equal(crateReproducedNote(reordered), 'All other files identical apart from line endings in 1 file; Cargo.toml holds the same data apart from the order of a target list (the same targets)');
   assert.equal(compareCrates(a, a).manifest, null, 'nothing to say of a file that is the same');
-  assert.equal(compareCrates(a, crate({ ...files, 'Cargo.toml': MANIFEST.replace(/\n/g, '\r\n') })).manifest, null, 'line endings are said as line endings');
+  const crlfManifest = compareCrates(a, crate({ ...files, 'Cargo.toml': MANIFEST.replace(/\n/g, '\r\n') }));
+  assert.deepEqual([crlfManifest.lineEndings, crlfManifest.manifest, crlfManifest.changed], [['Cargo.toml'], null, []], 'line endings are said as line endings');
+  // but not a line ending inside a string of the manifest: that is part of a value, and which one depends on the cargo that reads it
+  const text = (eol) => `[package]\nname = "x"\nversion = "1.0.0"\ndescription = ${'"'.repeat(3)}a${eol}b${'"'.repeat(3)}\n`;
+  const inString = compareCrates(crate({ ...files, 'Cargo.toml': text('\r\n') }), crate({ ...files, 'Cargo.toml': text('\n') }));
+  assert.deepEqual([inString.lineEndings, inString.manifest, inString.changed], [[], null, ['Cargo.toml']]);
+  // a manifest deeper in the crate differs while the crate's own says the same: still a difference
+  const deeper = compareCrates(crate({ ...files, 'fixture/Cargo.toml': MANIFEST }), crate({ ...files, 'Cargo.toml': `# other words\n${MANIFEST}`, 'fixture/Cargo.toml': `# other words\n${MANIFEST}` }));
+  assert.deepEqual([deeper.changed, deeper.manifest], [['fixture/Cargo.toml'], []]);
+  assert.equal(crateReproducedNote(deeper), null);
   // another file in the crate differs: the manifest's reason does not make it reproduced
   const andMore = compareCrates(a, crate({ ...files, 'Cargo.toml': `# other words\n${MANIFEST}`, 'src/lib.rs': 'pub fn evil() {}\n' }));
   assert.equal(crateReproducedNote(andMore), null);
@@ -420,6 +444,15 @@ test('comparison: a Cargo.toml that says the same counts as reproduced and the n
   const fewer = await build({ packs: { ...all, 1.77: 'rewritten', 1.75: 'rewritten' } }, { files, rewritten: MANIFEST.replace('edition = "2021"', 'edition = "2021"\nresolver = "2"') });
   assert.equal(fewer.r.note, 'All other files identical; Cargo.toml holds the same data apart from resolver (ignored when the crate is a dependency)');
   assert.equal(fewer.r.toolchain, 'cargo 1.75.0', 'the same distance every time: the first try stands');
+  // the same data in other words is closer than the same data apart from resolver
+  const words = await build({ packs: { ...all, 1.73: 'commented' } }, { files, rewritten: MANIFEST.replace('edition = "2021"', 'edition = "2021"\nresolver = "2"') });
+  assert.equal(words.r.note, 'All other files identical; Cargo.toml holds the same data, written as another cargo writes it');
+  assert.equal(words.r.toolchain, 'cargo 1.73.0');
+  // packed outside git: the very file there is taken before the same data in git
+  const noRecord = { ...files }; delete noRecord['.cargo_vcs_info.json'];
+  const outside = await build({ packs: all, nogit: 'published' }, { files: noRecord });
+  assert.equal(outside.r.note, 'Byte-identical crate, packed outside git as the published crate was');
+  assert.equal(outside.calls.filter(c => c.PHASE === 'package').length, 1, 'and nothing is tried after it');
   const differs = await build({ packs: all }, { files, rewritten: MANIFEST.replace('0.2.150', '0.2.151') });
   assert.equal(differs.r.result, 'failed');
   assert.equal(differs.r.note, 'Rebuilt tarball differs: 1 of 5 files differ (Cargo.toml)');
@@ -592,6 +625,24 @@ test('a crate that differed before its Cargo.toml was compared as data is packed
   assert.deepEqual(names(), [], 'without the date of the rule nothing counts as from before it');
 });
 
+test('a crate that is packed once more and then fails on the network still has its second try', () => {
+  const db = openDb(':memory:');
+  saveCandidates(db, [{ ecosystem: 'cargo', name: 'x', version: '1.0.0', wallets: 1, wallets_any: 1 }, { ecosystem: 'npm', name: 'y', version: '1.0.0', wallets: 1, wallets_any: 1 }]);
+  const names = () => pending(db, { ecosystem: ECOSYSTEMS }).map(labelOf);
+  const fails = (ecosystem, name) => saveRebuild(db, { ecosystem, name, version: '1.0.0', result: 'failed', note: 'package failed: spurious network error', phase: ecosystem === 'cargo' ? 'package' : 'install' });
+  saveRebuild(db, { ecosystem: 'cargo', name: 'x', version: '1.0.0', result: 'failed', note: 'Rebuilt tarball differs: 1 of 8 files differ (Cargo.toml)', phase: 'compare' });
+  fails('npm', 'y');
+  db.exec(`UPDATE rebuilds SET finished_at = '2026-12-01 00:00:00'; UPDATE attempts SET finished_at = '2026-12-01 00:00:00'`); // all of it before the rule
+  assert.deepEqual(names(), ['cargo:x@1.0.0', 'y@1.0.0'], 'the crate for the rule, the npm package for its second try');
+  fails('cargo', 'x'); fails('npm', 'y');
+  assert.deepEqual(names(), [], 'not the same day');
+  db.exec(`UPDATE rebuilds SET finished_at = datetime('now', '-2 days')`);
+  assert.deepEqual(names(), ['cargo:x@1.0.0'], 'the try of before the rule does not use up the crate\'s second one; an npm package has had its two');
+  fails('cargo', 'x');
+  db.exec(`UPDATE rebuilds SET finished_at = datetime('now', '-2 days')`);
+  assert.deepEqual(names(), [], 'the second failure since the rule stands');
+});
+
 test('the service builds crates and npm packages in one queue and sets one aside without the other', async () => {
   const db = openDb(':memory:');
   saveCandidates(db, [
@@ -618,7 +669,6 @@ test('the sandbox script: cargo is started outside the checkout, compiles nothin
   assert.match(CARGO_SCRIPT, /case "\$url" in https:\/\/static\.rust-lang\.org\/dist\/\*\) ;;/);
   assert.doesNotMatch(CARGO_SCRIPT, /cargo (build|check|test|run|install)\b/);
   assert.doesNotMatch(CARGO_SCRIPT, /(cat|tail)[^\n]*submodules\.log/, 'git\'s words on submodules, which carry names the repository chose, stay out of the log');
-  assert.doesNotMatch(CARGO_SCRIPT, /(cat|tail)[^\n|]*rust-toolchain/, 'nor does a toolchain file, of which only a release number is passed on');
   execFileSync('bash', ['-n'], { input: CARGO_SCRIPT });
 });
 

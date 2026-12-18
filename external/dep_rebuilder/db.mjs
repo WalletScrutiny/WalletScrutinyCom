@@ -130,7 +130,10 @@ export function saveCandidates(db, rows) {
 // (r.recipe IS NULL, and attempts without a recipe: a recipe's failure is the recipe's to try again, below,
 // and its tries do not use up this one.)
 const SECOND_TRY = `r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') IN ('source', 'clone', 'install', 'package') AND r.finished_at < datetime('now', '-1 day')
-  AND (SELECT COUNT(*) FROM attempts a WHERE a.ecosystem = r.ecosystem AND a.name = r.name AND a.version = r.version AND a.recipe IS NULL) < 2`;
+  AND (SELECT COUNT(*) FROM attempts a WHERE a.ecosystem = r.ecosystem AND a.name = r.name AND a.version = r.version AND a.recipe IS NULL
+    AND (r.ecosystem != 'cargo' OR a.finished_at >= IFNULL((SELECT value FROM meta WHERE key = 'cargo_manifest_as_data'), ''))) < 2`;
+// (For a crate only the tries since its manifest is compared as data count: one that is packed once more
+// under CARGO_REJUDGE and then fails on the network still has its second try.)
 // A failure of a recipe that is no longer in use (changed, narrowed, removed, its author off the list): nobody
 // would try the version again, so the generic build takes it back.
 const ORPHANED = `r.result != 'reproduced' AND r.recipe IS NOT NULL AND r.recipe NOT IN (SELECT value FROM json_each(@keys))`;

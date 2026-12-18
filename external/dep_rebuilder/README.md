@@ -251,13 +251,15 @@ Both steps have the network, and no code of the repository runs in either:
   before anything is checked out, and the checkout is never linked under a
   name the script uses.
 - Tested with a repository that sets all of these to a program that leaves a
-  marker, with a build script and a proc macro, on cargo 1.31, 1.45, 1.56,
-  1.68, 1.75, 1.84 and 1.97 in the real sandbox, the second pack (below)
-  included: no marker. In the control, where cargo starts inside the checkout,
-  cargo from 1.45 on reports the repository's settings as read, and on 1.84
-  and 1.97 with a workspace of `resolver = "3"` the repository's program runs
-  (cargo puts it in front of the version question); as the rebuilder starts
-  cargo, neither.
+  marker, with a build script and a proc macro, in the real sandbox, the
+  second pack (below) included: first on seven releases, and on 2026-12-18
+  on every release from 1.31 to 1.100 (70 of them, each with and without a
+  workspace of `resolver = "3"`), since a repository that pins its release
+  chooses the cargo. No marker in any of the 140 runs. In the control, where
+  cargo starts inside the checkout, every cargo from 1.32 on reports the
+  repository's settings as read, and on 1.84 to 1.100 with `resolver = "3"`
+  the repository's program runs (cargo puts it in front of the version
+  question); as the rebuilder starts cargo, neither.
 - What the host reads of the clone step's log (the commit, the crate's
   directory, the release a toolchain file pins) is printed by our script.
   git's own words about submodules stay out of the log, and a directory is
@@ -315,14 +317,22 @@ are let through, because neither changes what a dependant builds:
   (sorted since rust-lang/cargo#13989), so no other machine packs that order
   again. A target is known by its name; the same entries in another order
   are the same targets.
-- `package.resolver`, on one side or with another value: cargo takes the
-  resolver of the top-level package and ignores the one of a dependency
-  (Cargo reference, "Resolver versions").
+- `package.resolver`, on one side only or `"1"`, `"2"`, `"3"` against
+  another of them: cargo takes the resolver of the top-level package and
+  ignores the one of a dependency (Cargo reference, "Resolver versions").
 
 Anything else is a difference: a dependency, its version or features, a
 feature, the build script, the library path, the edition, one target more. A
 file that is no TOML, is not UTF-8, starts with a byte order mark or is larger
-than 1 MB is not compared this way. Only the crate's own `Cargo.toml` is; a
+than 1 MB is not compared this way. Nor is a file with a multi-line string
+(three quotes in a row anywhere in it): the comparison is only as good as the
+parser agrees with cargo's, and that is where `smol-toml` 1.9.1 does not (a
+closing `""""` after a line-ending backslash loses the quote that belongs
+to the value, so two files that name different build scripts read the same).
+None of the manifests that needed this comparison so far has such a string.
+For the same reason line endings in `Cargo.toml` only count as line endings
+when the file also reads the same as data: inside a string they are part of
+a value. Only the crate's own `Cargo.toml` is compared this way; a
 manifest deeper in the crate is a file like any other. The note says what was
 found: "Cargo.toml holds the same data, written as another cargo writes it",
 or "… the same data apart from resolver (ignored when the crate is a

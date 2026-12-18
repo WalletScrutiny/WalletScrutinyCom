@@ -139,6 +139,10 @@ const lf = (b) => b.toString('latin1').replace(/\r\n/g, '\n');
 //     one a dependency names (Cargo reference, "Resolver versions").
 // Everything else that differs in the data is a difference: dependencies, features, the build
 // script, the edition.
+// The comparison is only as good as the parser agrees with cargo's. A file with a multi-line
+// string (three quotes in a row, anywhere) is therefore not compared as data at all: that is
+// where smol-toml 1.9.1 reads other than cargo (in """build.rs\<line break>"""" it loses the
+// quote that belongs to the value), and no manifest that needed this comparison so far had one.
 const TARGET_LISTS = ['bin', 'example', 'test', 'bench'];
 const MAX_MANIFEST_BYTES = 2 ** 20;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // bytes that are no text are no manifest
@@ -146,6 +150,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); // byte
 const manifestOf = (buf) => {
   const text = utf8.decode(buf);
   if (text.startsWith('\uFEFF')) throw new Error('byte order mark');
+  if (text.includes('"""') || text.includes("'''")) throw new Error('multi-line string');
   return parseToml(text, { integersAsBigInt: true });
 };
 
@@ -173,10 +178,13 @@ export function manifestSameData(want, got) {
     const same = () => canonical(a) === canonical(b);
     if (same()) return [];
     const why = [];
-    const resolver = (doc) => (doc.package && typeof doc.package === 'object' && !Array.isArray(doc.package) && 'resolver' in doc.package ? canonical(doc.package.resolver) : null);
-    if (resolver(a) !== resolver(b)) {
+    // The resolver a package names: one cargo knows ("1", "2", "3"), or none. Any other value there is a difference like any other.
+    const names = (doc) => Boolean(doc.package) && typeof doc.package === 'object' && !Array.isArray(doc.package) && 'resolver' in doc.package;
+    const resolver = (doc) => (names(doc) ? doc.package.resolver : null);
+    const known = (doc) => !names(doc) || ['1', '2', '3'].includes(doc.package.resolver);
+    if (resolver(a) !== resolver(b) && known(a) && known(b)) {
       why.push('resolver');
-      for (const doc of [a, b]) if (resolver(doc) !== null) delete doc.package.resolver;
+      for (const doc of [a, b]) if (names(doc)) delete doc.package.resolver;
       if (same()) return why;
     }
     const sorted = (list) => list.map(e => [canonical(e), e]).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([, e]) => e);
@@ -197,7 +205,8 @@ export function compareCrates(registryBuf, rebuiltBuf) {
   const differs = (f) => !want.has(f) || !got.has(f) || !got.get(f).equals(want.get(f));
   const real = (f) => !NOT_READ.includes(f);
   const both = all.filter(f => real(f) && want.has(f) && got.has(f) && differs(f));
-  const lineEndings = both.filter(f => lf(want.get(f)) === lf(got.get(f)));
+  // (the manifest only when it also reads the same: a line ending inside one of its strings is part of a value)
+  const lineEndings = both.filter(f => lf(want.get(f)) === lf(got.get(f)) && (f !== 'Cargo.toml' || manifestSameData(want.get(f), got.get(f))?.length === 0));
   // the crate's own manifest, when it differs by more than line endings: the same as data, or not (manifestSameData)
   const manifest = both.includes('Cargo.toml') && !lineEndings.includes('Cargo.toml') ? manifestSameData(want.get('Cargo.toml'), got.get('Cargo.toml')) : null;
   return {
@@ -409,7 +418,7 @@ async function rebuildIn(dir, { name, version, source, facts, slug, fetchImpl, c
     let c, saying = '';
     try { c = compareCrates(registryBuf, fs.readFileSync(packedFile)); } catch (e) { fail(`The crates could not be compared: ${String(e.message).slice(0, 120)}`, 'compare'); continue; }
     // the same packed outside git, for a published crate that was: judged when it is closer; unreadable, it changes nothing
-    if (outsideGit && !crateReproducedNote(c) && fs.readdirSync(outDir).includes(path.basename(packedOutsideGit)) && !unreadable(packedOutsideGit)) {
+    if (outsideGit && !(crateReproducedNote(c) && !c.manifest) && fs.readdirSync(outDir).includes(path.basename(packedOutsideGit)) && !unreadable(packedOutsideGit)) {
       try {
         const c2 = compareCrates(registryBuf, fs.readFileSync(packedOutsideGit));
         if (closer(c2, c)) { c = c2; saying = ', packed outside git as the published crate was'; }

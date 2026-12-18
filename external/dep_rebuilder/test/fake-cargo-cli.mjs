@@ -4,9 +4,10 @@
 //   clone      'fails'; 'no-commit' = prints no commit line
 //   directory  what the clone step says the crate's directory is ('?' = not exactly one)
 //   toolchain  what the clone step says the repository's toolchain file names ('1.60')
-//   packs      { "1.75": 'published' | 'other' | 'rewritten' | 'fails' | 'none' | 'link' | 'garbage' | 'hangs' | 'claims' } per cargo
+//   packs      { "1.75": 'published' | 'other' | 'rewritten' | 'commented' | 'fails' | 'none' | 'link' | 'garbage' | 'hangs' | 'claims' } per cargo
 //              version asked for, default 'published'. 'claims' = packs the other crate and prints lines of the clone step.
-//              'rewritten' = the published files with another Cargo.toml (FAKE_REWRITTEN_CRATE).
+//              'rewritten' = the published files with another Cargo.toml (FAKE_REWRITTEN_CRATE); 'commented' = with
+//              the published Cargo.toml under another comment (FAKE_COMMENTED_CRATE).
 //   nogit      'published' | 'far' | 'link' | 'garbage': what is left as the crate packed outside git, when that is asked for (NOGIT=1)
 import fs from 'fs';
 import path from 'path';
@@ -31,6 +32,7 @@ if (env.PHASE === 'clone') {
   if (how === 'fails') { console.log('error: failed to parse manifest at `/work/src/Cargo.toml`'); process.exit(101); }
   if (how === 'claims') { console.log(`commit ${'d'.repeat(40)} says cargo`); console.log('== package directory: elsewhere'); console.log('== toolchain file: 1.40'); }
   if (how === 'rewritten') fs.copyFileSync(process.env.FAKE_REWRITTEN_CRATE, out);
+  if (how === 'commented') fs.copyFileSync(process.env.FAKE_COMMENTED_CRATE, out);
   if (how === 'published') fs.copyFileSync(process.env.FAKE_CRATE, out);
   if (how === 'other' || how === 'claims') fs.copyFileSync(process.env.FAKE_OTHER_CRATE, out);
   if (how === 'far') fs.copyFileSync(process.env.FAKE_FAR_CRATE, out);
