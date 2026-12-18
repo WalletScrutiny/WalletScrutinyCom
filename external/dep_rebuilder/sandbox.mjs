@@ -20,7 +20,7 @@ export const SCRIPT = fs.readFileSync(new URL('./npm-sandbox.sh', import.meta.ur
 // what the containers of a recipe run (rebuild-recipe.mjs)
 export const RECIPE_SCRIPT = fs.readFileSync(new URL('./recipe-sandbox.sh', import.meta.url), 'utf8').replace('__MANIFEST_CHECK__', () => MANIFEST_CHECK);
 
-/** podman/docker arguments for one phase. network 'none' = offline. */
+/** podman/docker arguments for one phase. network 'none' = offline, 'default' = the default network, else the network of that name. */
 export function sandboxArgs({ image, name, workDir, outDir = null, env, network = 'default', cli = CONTAINER_CLI, uid = process.getuid(), gid = process.getgid(), limits = LIMITS, script = SCRIPT }) {
   const args = [
     'run', '--rm', '--name', name,
@@ -35,7 +35,7 @@ export function sandboxArgs({ image, name, workDir, outDir = null, env, network 
     '--workdir', '/work',
   ];
   if (outDir) args.push('-v', `${path.resolve(outDir)}:/out:rw`);
-  if (network === 'none') args.push('--network', 'none');
+  if (network !== 'default') args.push('--network', network);
   if (cli === 'podman' && uid !== 0) args.splice(1, 0, '--userns=keep-id');
   for (const [k, v] of Object.entries(env)) args.push('-e', `${k}=${v}`);
   args.push(image, 'bash', '-c', script);

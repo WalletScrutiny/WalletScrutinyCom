@@ -575,7 +575,7 @@ test('the queue holds crates beside npm packages: each row says its ecosystem, a
     { ecosystem: 'npm', name: 'base64', version: '1.0.0', wallets: 2, wallets_any: 2 },
     { ecosystem: 'cargo', name: 'base64', version: '1.0.0', wallets: 3, wallets_any: 3 },
     { ecosystem: 'cargo', name: 'serde', version: '1.0.0', wallets: 1, wallets_any: 1 },
-    { ecosystem: 'gradle', name: 'com.squareup.okhttp3:okhttp', version: '1.0.0', wallets: 9, wallets_any: 9 },
+    { ecosystem: 'maven', name: 'com.squareup.okhttp3:okhttp', version: '1.0.0', wallets: 9, wallets_any: 9 },
   ]);
   assert.deepEqual(pending(db).map(labelOf), ['base64@1.0.0'], 'npm when nothing is said, as before');
   assert.deepEqual(pending(db, { ecosystem: ECOSYSTEMS }).map(labelOf), ['cargo:base64@1.0.0', 'base64@1.0.0', 'cargo:serde@1.0.0'], 'most wallets first; nothing there is no build for');

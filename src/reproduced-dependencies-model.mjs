@@ -12,6 +12,8 @@ const REGISTRY_PAGES = {
   npm: (name, version) => `https://www.npmjs.com/package/${name}/v/${encodeURIComponent(version)}`,
   cargo: (name, version) => `https://crates.io/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
   pip: (name, version) => `https://pypi.org/project/${encodeURIComponent(name)}/${encodeURIComponent(version)}/`,
+  // (group:artifact; mvnrepository.com lists Maven Central, Google's repository and JitPack alike)
+  gradle: (name, version) => (/^[^:/]+:[^:/]+$/.test(name) ? `https://mvnrepository.com/artifact/${name.split(':').map(encodeURIComponent).join('/')}/${encodeURIComponent(version.split('@')[0])}` : null),
 };
 
 /** The registry page of a package version, or null for an ecosystem with no page we link to. */
