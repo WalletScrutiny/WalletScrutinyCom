@@ -8,6 +8,8 @@
 //              out: names of FAKE_<NAME> files (published, other, ...) the build leaves, or 'link' for a symbolic link.
 //   downloaded true: the build's Gradle cache gets the published file, as if it was downloaded
 //   proxy      lines the proxy prints
+//   certificate  the certificate the proxy says it answers under (default: none); cacheSaid: its count of requests
+//   proxyDead  true: the proxy never says it is ready
 //   noImage    true: the image of the build is not on this host
 // Every call is a line of FAKE_CALLS: { cmd, ...environment, network, out, proxy }.
 import fs from 'fs';
@@ -28,12 +30,14 @@ const network = args.includes('--network') ? args[args.indexOf('--network') + 1]
 const image = args[args.indexOf('bash') - 1];
 const f = JSON.parse(process.env.FAKE_GRADLE || '{}');
 if (env.PROXY && !env.PHASE) {
-  record({ cmd: 'proxy', network, ip: args[args.indexOf('--ip') + 1], allowed: env.ALLOWED_HOSTS });
+  record({ cmd: 'proxy', network, ip: args[args.indexOf('--ip') + 1], allowed: env.ALLOWED_HOSTS, cached: env.CACHED_HOSTS, gone: env.GONE_HOSTS, cache: mount('/cache') });
+  if (!f.proxyDead) fs.writeFileSync(path.join(mount('/work'), 'ready.json'), JSON.stringify({ certificate: f.certificate ?? null }));
+  if (f.cacheSaid) fs.writeFileSync(path.join(mount('/work'), 'cache.json'), JSON.stringify(f.cacheSaid));
   console.log(['== proxy listening', ...(f.proxy ?? [])].join('\n'));
   process.exit(0);
 }
 const opt = (o) => (args.includes(o) ? args[args.indexOf(o) + 1] : null);
-record({ cmd: 'run', ...env, network, image, out: Boolean(mount('/out')), addHost: opt('--add-host'), dns: opt('--dns') });
+record({ cmd: 'run', ...env, network, image, out: Boolean(mount('/out')), cache: Boolean(mount('/cache')), addHost: opt('--add-host'), dns: opt('--dns') });
 
 if (env.PHASE === 'clone') {
   if (f.clone === 'fails') { console.log('fatal: unable to access the repository'); process.exit(128); }

@@ -7,12 +7,14 @@ import os from 'os';
 import path from 'path';
 import net from 'net';
 import tls from 'tls';
+import https from 'https';
 import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { rebuildGradle, rebuildGradleWithRecipe, RECIPE_SANDBOX, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
-  fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE, gradleImageExists } from '../rebuild-gradle.mjs';
+  fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE, gradleImageExists,
+  CACHED_HOSTS, GONE_HOSTS, centralBlockedUntil, noteCentralBlock, pruneMavenCache } from '../rebuild-gradle.mjs';
 import { crc32 } from '../rebuild-pip.mjs';
 import { parseRecipe } from '../recipes.mjs';
 import { openDb, saveCandidates, saveRebuild, pending, labelOf, ECOSYSTEMS } from '../db.mjs';
@@ -47,8 +49,9 @@ const CLASS = (body) => Buffer.concat([Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0
 const MF = 'Manifest-Version: 1.0\r\nAutomatic-Module-Name: x.lib\r\n\r\n';
 const JAR = { 'META-INF/MANIFEST.MF': MF, 'x/Lib.class': CLASS('lib'), 'x/Util.class': CLASS('util'), 'x/res.txt': 'hello\n' };
 
-async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null, recipe = null } = {}) {
+async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null, recipe = null, cacheDir = null, pomStatus = 200 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-'));
+  cacheDir ??= path.join(root, 'maven-cache');
   const published = ext === 'aar' ? zip({ 'AndroidManifest.xml': '<manifest/>', 'classes.jar': zip(files), 'R.txt': '' }) : zip(files);
   const made = { published, ...Object.fromEntries(Object.entries(builds).map(([k, b]) => [k, b])) };
   for (const [k, b] of Object.entries(made)) fs.writeFileSync(path.join(root, k), b);
@@ -57,16 +60,17 @@ async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', 
   const fetchImpl = async (url) => {
     asked.push(String(url));
     if (!String(url).startsWith('https://repo1.maven.org/')) return { ok: false, status: 404 };
+    if (url.endsWith('.pom') && pomStatus !== 200) return { ok: false, status: pomStatus };
     if (url.endsWith('.pom')) return { ok: true, status: 200, text: async () => pom ?? `<project><packaging>${ext}</packaging></project>` };
     if (url.endsWith('.sha1')) return { ok: true, status: 200, text: async () => `${sum ?? sha1(published)}  lib-1.0.${ext}\n` };
     return { ok: true, status: 200, arrayBuffer: async () => published };
   };
   const src = source === undefined ? { repoUrl: 'https://github.com/x/lib', tagOf: async () => ({ ref: 'v1.0', commit: 'a'.repeat(40), unlisted: null }) } : source;
   // (a recipe: what the service does with one, the tag being what its planning found)
-  const res = recipe ? await rebuildGradleWithRecipe({ recipe, ref: 'r1.0', commit: 'b'.repeat(40), packages: [{ name, version }], workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } }) : null;
-  const r = recipe ? res.rows[0] : await rebuildGradle({ name, version, source: src, workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } });
+  const res = recipe ? await rebuildGradleWithRecipe({ recipe, ref: 'r1.0', commit: 'b'.repeat(40), packages: [{ name, version }], workRoot: path.join(root, 'work'), fetchImpl, cli, cacheDir, limits: { ...LIMITS, phaseMs: 20000 } }) : null;
+  const r = recipe ? res.rows[0] : await rebuildGradle({ name, version, source: src, workRoot: path.join(root, 'work'), fetchImpl, cli, cacheDir, limits: { ...LIMITS, phaseMs: 20000 } });
   const calls = fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
-  return { r, calls, asked, root, res };
+  return { r, calls, asked, root, res, cacheDir };
 }
 const runs = (calls) => calls.filter(c => c.cmd === 'run');
 
@@ -494,7 +498,7 @@ test('gradle-prepare.py: the directory a recipe names is where the build starts,
 
 // The build step of the script itself, on this host: /work, /out and the JDKs of the image under a temporary
 // directory, a java that says its version and a Gradle that notes how it was called and "publishes" a jar.
-function recipeStep(commands, { jdk = '11', stale = null } = {}) {
+function recipeStep(commands, { jdk = '11', stale = null, cert = null, keytool = 0 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-step-'));
   const script = GRADLE_SCRIPT.replaceAll('/work', `${root}/work`).replaceAll('/out/', `${root}/out/`).replaceAll('/opt/', `${root}/opt/`);
   const exe = (f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text, { mode: 0o755 }); };
@@ -503,7 +507,10 @@ function recipeStep(commands, { jdk = '11', stale = null } = {}) {
   for (const d of ['work/src/components', 'out']) fs.mkdirSync(path.join(root, d), { recursive: true });
   fs.writeFileSync(path.join(root, 'work/src/components/marker'), '');
   if (stale) fs.writeFileSync(path.join(root, 'work/dr/recipe-java'), stale);
-  const env = { PATH: process.env.PATH, PHASE: 'build', TOOL: 'gradle', DIR: 'components', JDK: jdk, TASK: '', PROXY: 'proxy:3128', DUMMY_ENV: 'TOKEN', NAME: 'org.x:lib', REF: 'r1.0', VERSION: '1.0', RECIPE_BUILD: commands.join('\n') };
+  // (a trust store and a keytool that adds to it, for the certificate of the proxy)
+  exe('opt/jdk11/lib/security/cacerts', 'the authorities the JDK knows\n');
+  exe('opt/jdk11/bin/keytool', `#!/bin/bash\nprintf 'keytool %s\\n' "$*" >> "${root}/called"\n[ ${keytool} = 0 ] || exit ${keytool}\nwhile [ $# -gt 0 ]; do case "$1" in -keystore) k=$2;; -file) f=$2;; esac; shift; done\ncat "$f" >> "$k"\n`);
+  const env = { PATH: process.env.PATH, PHASE: 'build', TOOL: 'gradle', DIR: 'components', JDK: jdk, TASK: '', PROXY: 'proxy:3128', DUMMY_ENV: 'TOKEN', NAME: 'org.x:lib', REF: 'r1.0', VERSION: '1.0', RECIPE_BUILD: commands.join('\n'), ...(cert ? { PROXY_CERT: cert } : {}) };
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', input: 'typed-in\n', env });
   const called = fs.existsSync(path.join(root, 'called')) ? fs.readFileSync(path.join(root, 'called'), 'utf8').trim().split('\n') : [];
   return { status: r.status, out: r.stdout, called, root, files: fs.readdirSync(path.join(root, 'out')).sort() };
@@ -541,6 +548,28 @@ test('a recipe\'s command that fails stops its build, and a build without a file
   // the Java is said once, by the script, after everything the commands print
   r = recipeStep(['gradle a', 'echo "== build exit 0"', 'echo \'== recipe java openjdk version "8.0.1"\'']);
   assert.match(r.out, /== recipe java openjdk version "8\.0\.1"\n== build exit 0\n== recipe java openjdk version "11\.0\.2" 2024-01-16\n$/);
+});
+
+test('the build step trusts the certificate of the proxy next to the authorities it knows: every JVM, and curl', () => {
+  const PEM = '-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----';
+  const say = ['echo "opts $JAVA_TOOL_OPTIONS"', 'echo "curl ${CURL_CA_BUNDLE:-} ${SSL_CERT_FILE:-}"', 'gradle assemble'];
+  let r = recipeStep(say, { cert: PEM });
+  assert.equal(r.status, 0, r.out);
+  const dr = `${r.root}/work/dr`;
+  assert.match(r.out, new RegExp(`\\nopts -Dhttp\\.proxyHost=proxy .* -Duser\\.home=\\S+ -Djavax\\.net\\.ssl\\.trustStore=${dr}/cacerts -Djavax\\.net\\.ssl\\.trustStorePassword=changeit\\ncurl ${dr}/ca-bundle.pem ${dr}/ca-bundle.pem\\n`));
+  assert.equal(r.called[0], `keytool -importcert -noprompt -keystore ${dr}/cacerts -storepass changeit -alias dep-rebuilder-proxy -file ${dr}/proxy-cert.pem`, 'the keytool of the oldest JDK, on a copy');
+  assert.equal(fs.readFileSync(`${dr}/cacerts`, 'utf8'), `the authorities the JDK knows\n${PEM}\n`);
+  assert.equal(fs.readFileSync(`${r.root}/opt/jdk11/lib/security/cacerts`, 'utf8'), 'the authorities the JDK knows\n', 'the image is not written to');
+  const bundle = fs.readFileSync(`${dr}/ca-bundle.pem`, 'utf8');
+  assert.ok(bundle.endsWith(`${PEM}\n`) && bundle.length > 10000, 'the system\'s authorities, then the proxy');
+  // without a certificate nothing of this; a trust store that cannot be made stops the build before it starts
+  r = recipeStep(say);
+  assert.match(r.out, /\nopts -Dhttp\.proxyHost=proxy .* -Duser\.home=\S+\ncurl  \n/);
+  assert.ok(!r.called.some(l => l.startsWith('keytool')));
+  r = recipeStep(say, { cert: PEM, keytool: 1 });
+  assert.equal(r.status, 3);
+  assert.match(r.out, /Error: the certificate of the proxy could not be added to the trust store\n$/);
+  assert.ok(!r.called.some(l => l.startsWith('java ')), 'no gradle call');
 });
 
 test('gradle-proxy.js tunnels to the hosts on its list only, port 443 only', async () => {
@@ -599,4 +628,248 @@ test('gradle-proxy.js lets a tunnel through only when the TLS handshake names th
     assert.match(out, /== proxy refused no TLS handshake via localhost\n/);
     assert.match(out, /== proxy refused a ClientHello in more than one record via localhost\n/);
   } finally { proxy.kill(); upstream.close(); }
+});
+
+// Maven Central as the proxy sees it: a TLS server on this host under a certificate of its own, which the proxy is
+// told to trust (NODE_EXTRA_CA_CERTS). `serve(req)` says what it answers: { status, body, headers, cut }.
+async function centralAndProxy(serve, env = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-cache-'));
+  fs.writeFileSync(path.join(dir, 'c.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost\n');
+  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-config', path.join(dir, 'c.cnf'), '-keyout', path.join(dir, 'up.key'), '-out', path.join(dir, 'up.pem')], { stdio: 'ignore' });
+  assert.equal(made.status, 0, 'openssl made the certificate of the stand-in for Maven Central');
+  const asked = [];
+  const upstream = https.createServer({ key: fs.readFileSync(path.join(dir, 'up.key')), cert: fs.readFileSync(path.join(dir, 'up.pem')) }, (req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    const a = serve(req);
+    if (a.cut) { res.writeHead(200, { 'content-length': a.body.length + 10 }); res.write(a.body); setTimeout(() => res.destroy(), 50); return; }
+    if (a.noLength) { res.writeHead(200); res.write(a.body); res.end(); return; } // (chunked)
+    if (a.slow) { res.writeHead(200, { 'content-length': a.body.length }); res.write(a.body.slice(0, 5)); setTimeout(() => res.end(a.body.slice(5)), a.slow); return; }
+    res.writeHead(a.status, { 'content-length': Buffer.byteLength(a.body ?? ''), 'last-modified': 'Tue, 01 Jan 2030 00:00:00 GMT', ...(a.headers || {}) });
+    res.end(req.method === 'HEAD' ? undefined : a.body ?? '');
+  });
+  await new Promise(r => upstream.listen(0, '127.0.0.1', r));
+  for (const d of ['cache', 'state']) fs.mkdirSync(path.join(dir, d));
+  const proxy = spawn(process.execPath, ['-e', PROXY_SCRIPT], { env: { ...process.env, ALLOWED_HOSTS: 'localhost,other.example.com', CACHED_HOSTS: 'localhost,not-allowed.example.com', CACHE_DIR: path.join(dir, 'cache'), STATE_DIR: path.join(dir, 'state'),
+    UPSTREAM_PORT: String(upstream.address().port), NODE_EXTRA_CA_CERTS: path.join(dir, 'up.pem'), ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const said = { out: '' };
+  proxy.stdout.on('data', (d) => { said.out += d; });
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(dir, 'state', 'ready.json')); i++) await new Promise(r => setTimeout(r, 100));
+  const { certificate } = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'ready.json'), 'utf8'));
+  // One request as a build makes it: a tunnel to the host, TLS that trusts `ca` only, then the request.
+  const get = (url, { method = 'GET', host = 'localhost', ca = certificate, leaveAfter = 0 } = {}) => new Promise((resolve) => {
+    const s = net.connect(3128, '127.0.0.1', () => s.write('CONNECT localhost:443 HTTP/1.1\r\n\r\n'));
+    s.on('error', () => resolve({ error: 'tunnel' }));
+    s.once('data', () => {
+      const t = tls.connect({ socket: s, servername: 'localhost', ca });
+      t.on('error', (e) => resolve({ error: e.code || e.message }));
+      let got = Buffer.alloc(0);
+      t.on('data', (d) => { got = Buffer.concat([got, d]); if (leaveAfter && got.length >= leaveAfter) { t.destroy(); s.destroy(); } }); // (a build that stops listening)
+      t.on('close', () => {
+        const [head, ...rest] = got.toString('latin1').split('\r\n\r\n');
+        const headers = Object.fromEntries(head.split('\r\n').slice(1).map(l => l.toLowerCase().split(/: (.*)/s).slice(0, 2)));
+        resolve({ status: Number(head.split(' ')[1]), headers, body: rest.join('\r\n\r\n') });
+      });
+      t.write(`${method} ${url} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Gradle/8.7\r\nConnection: close\r\n\r\n`);
+    });
+  });
+  // (a file being written gets its name, or goes, at any moment)
+  const keptFiles = () => fs.readdirSync(path.join(dir, 'cache'), { recursive: true }).filter(f => fs.statSync(path.join(dir, 'cache', f), { throwIfNoEntry: false })?.isFile()).map(String);
+  return { dir, asked, said, get, certificate, keptFiles, stop: () => { proxy.kill(); upstream.close(); upstream.closeAllConnections(); } };
+}
+
+test('gradle-proxy.js answers Maven Central from its cache: a file, and "not found", are asked for once', async () => {
+  const JARBYTES = 'PK-the-jar-'.repeat(5000);
+  const c = await centralAndProxy((req) => (req.url.split('?')[0] === '/maven2/org/x/lib/1.0/lib-1.0.jar' ? { status: 200, body: JARBYTES } : req.url.endsWith('.module') ? { status: 200, body: '{"m":1}' } : req.url.endsWith('.xml') ? { status: 200, body: `<metadata n="${c.asked.length}"/>` }
+    : req.url.includes('busy') ? { status: 429, body: 'Your ip has exceeded rate limits', headers: { 'retry-after': '60' } } : req.url.includes('half') ? { cut: true, body: 'only the first half' } : req.url.includes('listing') ? { noLength: true, body: '<html>a listing</html>' }
+    : req.url.includes('big') ? { slow: 300, body: 'B'.repeat(300000) } : { status: 404, body: 'no such file' }));
+  try {
+    assert.match(c.certificate, /^-----BEGIN CERTIFICATE-----\n/);
+    const text = spawnSync('openssl', ['x509', '-noout', '-text'], { input: c.certificate, encoding: 'utf8' }).stdout;
+    assert.match(text, /CA:FALSE/, 'the certificate is no certificate authority');
+    assert.match(text, /DNS:localhost\n/, 'and names the cached hosts that are also allowed, no other');
+    const first = await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar');
+    for (let i = 0; i < 50 && !c.keptFiles().some(f => !f.endsWith('.tmp')); i++) await new Promise(r => setTimeout(r, 20));
+    const second = await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar');
+    assert.deepEqual([first.status, first.body, second.status, second.body], [200, JARBYTES, 200, JARBYTES]);
+    assert.deepEqual(first.headers, { ...second.headers, date: first.headers.date }, 'the cache answers as the first answer looked');
+    assert.equal(first.headers['last-modified'], undefined);
+    assert.deepEqual([(await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar', { method: 'HEAD' })).status, (await c.get('/maven2/org/x/none/1.0/none-1.0.pom')).status, (await c.get('/maven2/org/x/none/1.0/none-1.0.pom')).status], [200, 404, 404]);
+    assert.deepEqual(c.asked, ['GET /maven2/org/x/lib/1.0/lib-1.0.jar', 'GET /maven2/org/x/none/1.0/none-1.0.pom']);
+    // a HEAD for a file that is not kept yet (Gradle, about a file it has from elsewhere) fetches it for the next build
+    const head = await c.get('/maven2/org/x/lib/1.0/lib-1.0.module', { method: 'HEAD' });
+    assert.deepEqual([head.status, head.headers['content-length'], head.body], [200, '7', '']);
+    for (let i = 0; i < 50 && c.keptFiles().filter(f => !f.endsWith('.tmp') && !f.endsWith('.404')).length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    assert.equal((await c.get('/maven2/org/x/lib/1.0/lib-1.0.module')).body, '{"m":1}');
+    assert.equal((await c.get('/maven2/org/x/lib/1.0/lib-1.0.module', { method: 'HEAD' })).status, 200);
+    assert.deepEqual(c.asked.slice(2), ['GET /maven2/org/x/lib/1.0/lib-1.0.module']);
+    // what can change is believed for an hour
+    const m1 = await c.get('/maven2/org/x/lib/maven-metadata.xml'), m2 = await c.get('/maven2/org/x/lib/maven-metadata.xml');
+    assert.equal(m1.body, m2.body);
+    const meta = c.keptFiles().map(f => path.join(c.dir, 'cache', f)).find(f => fs.readFileSync(f, 'utf8').startsWith('<metadata'));
+    fs.utimesSync(meta, new Date(), new Date(Date.now() - 2 * 3600 * 1000));
+    assert.notEqual((await c.get('/maven2/org/x/lib/maven-metadata.xml')).body, m1.body, 'asked again after an hour');
+    fs.utimesSync(c.keptFiles().map(f => path.join(c.dir, 'cache', f)).find(f => f.endsWith('.404')), new Date(), new Date(Date.now() - 25 * 3600 * 1000));
+    const before = c.asked.length;
+    await c.get('/maven2/org/x/none/1.0/none-1.0.pom');
+    assert.equal(c.asked.length, before + 1, '"not found" is asked again after a day');
+    // what is not kept: another answer, half a file, a request with a query
+    const kept = c.keptFiles().length;
+    const busy = await c.get('/maven2/busy/a.jar');
+    assert.deepEqual([busy.status, busy.headers['retry-after'], busy.body], [429, '60', 'Your ip has exceeded rate limits']);
+    assert.match(c.said.out, /== proxy cache: localhost answered 429 \(too many requests\)\n/);
+    await c.get('/maven2/half/a.jar');
+    assert.match((await c.get('/maven2/listing/')).body, /<html>a listing<\/html>/, 'an answer without a length is passed on');
+    const left = await c.get('/maven2/big/a.jar', { leaveAfter: 100 });
+    assert.ok(left.body.length < 300000, 'the build went away before the end');
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal((await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar?x=1')).status, 200);
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(c.keptFiles().filter(f => !f.endsWith('.tmp')).length, kept, 'nothing more was kept');
+    assert.equal(c.keptFiles().filter(f => f.endsWith('.tmp')).length, 0, 'and half a file is removed');
+    assert.equal(c.asked.filter(a => a.includes('half')).length, 1);
+    assert.equal(c.asked.filter(a => a === 'GET /maven2/org/x/lib/1.0/lib-1.0.jar?x=1').length, 1);
+    // only GET and HEAD, only the cached host, and no answer for a build that does not trust the certificate
+    assert.equal((await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar', { method: 'PUT' })).status, 405);
+    assert.equal((await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar', { host: 'other.example.com' })).status, 403);
+    assert.ok((await c.get('/maven2/org/x/lib/1.0/lib-1.0.jar', { ca: fs.readFileSync(path.join(c.dir, 'up.pem')) })).error, 'another certificate than the proxy says');
+    await new Promise(r => setTimeout(r, 1200));
+    const counted = JSON.parse(fs.readFileSync(path.join(c.dir, 'state', 'cache.json'), 'utf8'));
+    assert.deepEqual([counted.central, counted.tooMany], [c.asked.length, 1]);
+    assert.equal(counted.cache, 6, 'the jar twice (GET, HEAD), "not found" once, the module file twice, the metadata once');
+  } finally { c.stop(); }
+});
+
+test('gradle-proxy.js answers "not found" for a host on its list of hosts that are gone, and 502 for one it cannot reach', async () => {
+  const proxy = spawn(process.execPath, ['-e', PROXY_SCRIPT], { env: { ...process.env, ALLOWED_HOSTS: 'gone.example.com,nowhere.invalid,localhost', GONE_HOSTS: 'gone.example.com,not-allowed.example.com', UPSTREAM_PORT: '9' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  proxy.stdout.on('data', (d) => { out += d; });
+  const ask = (host) => new Promise((resolve) => {
+    const s = net.connect(3128, '127.0.0.1', () => s.write(`CONNECT ${host}:443 HTTP/1.1\r\n\r\n`));
+    s.on('data', (d) => { s.destroy(); resolve(String(d).split('\r\n')[0]); });
+    s.on('error', () => resolve('error'));
+  });
+  try {
+    for (let i = 0; i < 50 && !out.includes('listening'); i++) await new Promise(r => setTimeout(r, 100));
+    assert.deepEqual(await Promise.all([ask('gone.example.com'), ask('localhost'), ask('nowhere.invalid'), ask('not-allowed.example.com')]),
+      ['HTTP/1.1 404 Not Found', 'HTTP/1.1 502 Bad Gateway', 'HTTP/1.1 502 Bad Gateway', 'HTTP/1.1 403 Forbidden'], 'a name that does not resolve is not "gone": only the list is');
+    assert.match(out, /== proxy answered "not found" for gone\.example\.com, a host that no longer exists\n/);
+    assert.match(out, /== proxy could not reach nowhere\.invalid: ENOTFOUND\n/);
+    assert.ok(!out.includes('proxy cache'), 'without a cache directory it only tunnels');
+  } finally { proxy.kill(); }
+});
+
+test('gradle-proxy.js limits what one build can do to the cache and to Maven Central', async () => {
+  const body = (n) => 'J'.repeat(n);
+  // room for 2500 bytes of new files, 12 requests to Maven Central
+  const c = await centralAndProxy((req) => (req.url.includes('slow') ? { slow: 400, body: body(200) } : req.url.includes('none') ? { status: 404 } : { status: 200, body: body(1000) }), { CACHE_RUN_BYTES: '2500', CENTRAL_RUN_REQUESTS: '12' });
+  const keptNow = () => c.keptFiles().filter(f => !f.endsWith('.tmp') && !f.endsWith('.404')).length;
+  try {
+    for (const n of [1, 2, 3]) assert.equal((await c.get(`/maven2/a/${n}.jar`)).body, body(1000));
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(keptNow(), 2, 'the third file is answered and not kept: this build has no room left');
+    assert.equal((await c.get('/maven2/a/3.jar')).body, body(1000));
+    assert.equal(c.asked.filter(a => a.endsWith('/3.jar')).length, 2);
+    // downloads nobody reads (after a HEAD): four at a time, the others are answered and not fetched
+    const c2 = c; // (same proxy: 4 requests so far)
+    const heads = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(n => c2.get(`/maven2/slow/${n}.jar`, { method: 'HEAD' })));
+    assert.deepEqual(heads.map(h => [h.status, h.headers['content-length']]), Array(7).fill([200, '200']));
+    await new Promise(r => setTimeout(r, 900));
+    assert.equal(keptNow(), 2 + 2, 'two more fit the room of this build (2500 bytes), of the four that were fetched');
+    assert.equal(c.asked.length, 11);
+    // and Maven Central is asked so often and no more
+    assert.equal((await c.get('/maven2/none/x.pom')).status, 404);
+    assert.equal((await c.get('/maven2/none/y.pom')).status, 503);
+    assert.equal((await c.get('/maven2/a/1.jar')).status, 200, 'what is kept is still answered');
+    assert.equal(c.asked.length, 12);
+    assert.match(c.said.out, /== proxy cache: over the limit of 12 requests to Maven Central in one build\n/);
+  } finally { c.stop(); }
+});
+
+test('the proxy alone gets the cache of Maven Central, and the build the certificate to trust', async () => {
+  const PEM = `-----BEGIN CERTIFICATE-----\n${'QUJD'.repeat(40)}\n-----END CERTIFICATE-----\n`;
+  let { r, calls, cacheDir } = await build({ certificate: PEM, cacheSaid: { cache: 7, central: 3, tooMany: 0 } });
+  assert.equal(r.result, 'reproduced');
+  const proxy = calls.find(c => c.cmd === 'proxy');
+  assert.deepEqual([proxy.cached, proxy.gone, proxy.cache], [CACHED_HOSTS.join(','), GONE_HOSTS.join(','), cacheDir]);
+  assert.ok(CACHED_HOSTS.every(h => ALLOWED_HOSTS.includes(h)) && GONE_HOSTS.every(h => ALLOWED_HOSTS.includes(h)));
+  assert.deepEqual(runs(calls).map(c => [c.PHASE, c.cache]), [['clone', false], ['tools', false], ['build', false]], 'no step of the build has the cache directory');
+  assert.equal(runs(calls).find(c => c.PHASE === 'build').PROXY_CERT, PEM);
+  assert.match(fs.readFileSync(r.log, 'utf8'), /\n== proxy cache: 7 requests answered from the cache, 3 by Maven Central\n/);
+  // a proxy without a certificate (no openssl in its image) only tunnels: the build is told of none
+  ({ r, calls } = await build({}));
+  assert.deepEqual([r.result, runs(calls).find(c => c.PHASE === 'build').PROXY_CERT], ['reproduced', '']);
+  // and what is no certificate is not passed on
+  ({ calls } = await build({ certificate: 'x\nJAVA_TOOL_OPTIONS=-Devil' }));
+  assert.equal(runs(calls).find(c => c.PHASE === 'build').PROXY_CERT, '');
+});
+
+test('Maven Central answering "too many requests" is no result, and Gradle builds wait: an hour, then twice as long', async () => {
+  const refused = { proxy: ['== proxy cache: repo1.maven.org answered 429 (too many requests)'], build: { '11/publishToMavenLocal': { log: '* What went wrong:\nCould not GET ... Received status code 429 from server: Too Many Requests', exit: 1, out: [] }, '11/assemble': { exit: 1, out: [] } } };
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const t0 = Date.now();
+  await assert.rejects(build(refused, { cacheDir }), /Maven Central answered "too many requests" \(HTTP 429\): Gradle and Maven builds wait until 20/);
+  const tries = fs.readFileSync(process.env.FAKE_CALLS, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(c => c.PHASE === 'build');
+  assert.equal(tries.length, 1, 'no further try (another task, another JDK) against a Maven Central that refuses');
+  const until = centralBlockedUntil(cacheDir);
+  assert.ok(until >= t0 + 3600 * 1000 && until <= Date.now() + 3600 * 1000, 'an hour');
+  assert.equal(centralBlockedUntil(cacheDir, until + 1), 0, 'and over after it');
+  // while it waits nothing is asked and nothing runs
+  const again = await build({}, { cacheDir }).then(() => null, (e) => e);
+  assert.match(again.message, /builds wait until/);
+  // a build that came out reproduced all the same keeps its result
+  fs.writeFileSync(path.join(cacheDir, 'central-blocked.json'), JSON.stringify({ at: Date.now() - 1000, hours: 1, until: Date.now() - 1 })); // (the hour is over)
+  const { r } = await build({ proxy: refused.proxy }, { cacheDir });
+  assert.equal(r.result, 'reproduced');
+  assert.ok(centralBlockedUntil(cacheDir) > Date.now() + 3600 * 1000, 'the second time within two days: two hours');
+  // the lookup of the artifact itself, refused: the same
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const out = await build({}, { cacheDir: dir2, pomStatus: 429 }).then(() => null, (e) => e);
+  assert.match(out.message, /builds wait until/);
+  assert.ok(centralBlockedUntil(dir2) > 0);
+  // and the lookup of its repository (the POM again): a 429 there starts the wait, and while it lasts nothing is asked
+  const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const db = openDb(':memory:');
+  let lookups = 0;
+  const resolve = async () => { lookups++; throw new Error('https://repo1.maven.org/maven2/org/x/lib/1.0/lib-1.0.pom: HTTP 429'); };
+  await assert.rejects(gradleSourceOf(db, 'org.x:lib', '1.0', { resolve, cacheDir: dir4 }), /builds wait until/);
+  await assert.rejects(gradleSourceOf(db, 'com.github.x:lib', '1.0', { resolve, cacheDir: dir4 }), /builds wait until/, 'a JitPack name too: its POM is asked of Maven Central first');
+  assert.equal(lookups, 1);
+  assert.ok(centralBlockedUntil(dir4) > 0);
+  await assert.rejects(gradleSourceOf(db, 'org.x:lib', '1.0', { resolve: async () => { throw new Error('https://repo1.maven.org/maven2/a.pom: HTTP 503'); }, cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-')) }), /HTTP 503/);
+  // twice as long each time, up to a day; a note older than two days starts over
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const HOUR = 3600 * 1000, hours = [];
+  for (let i = 0, now = 0; i < 7; i++) { const u = noteCentralBlock(dir3, now); hours.push((u - now) / HOUR); now = u + 1; }
+  assert.deepEqual(hours, [1, 2, 4, 8, 16, 24, 24]);
+  // a 429 while the wait is on (a build that was running when another noted it) changes nothing
+  const dir5 = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const first = noteCentralBlock(dir5, 5000);
+  assert.deepEqual([noteCentralBlock(dir5, 6000), noteCentralBlock(dir5, 5000 + HOUR - 1)], [first, first]);
+  // a build that asked Maven Central more often than one build may: a failure with that reason, no block
+  const dir6 = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-block-'));
+  const many = await build({ proxy: ['== proxy cache: over the limit of 20000 requests to Maven Central in one build'], build: { '11/publishToMavenLocal': { log: '* What went wrong:\nCould not GET x. Received status code 503', exit: 1, out: [] }, '11/assemble': { exit: 1, out: [] } } }, { cacheDir: dir6 });
+  assert.deepEqual([many.r.result, centralBlockedUntil(dir6)], ['failed', 0]);
+  assert.match(many.r.note, /; the build asked Maven Central more than 20000 times, the rest was refused$/);
+  assert.equal((noteCentralBlock(dir3, 1e12) - 1e12) / HOUR, 1);
+});
+
+test('the cache of Maven Central is kept under its size: what was not read for the longest goes first', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-prune-'));
+  const now = Date.now(), at = (h) => new Date(now - h * 3600 * 1000);
+  const put = (name, bytes, readHoursAgo, writtenHoursAgo = 100) => {
+    const p = path.join(dir, 'repo1.maven.org', 'ab', name);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, Buffer.alloc(bytes));
+    fs.utimesSync(p, at(readHoursAgo), at(writtenHoursAgo));
+    return p;
+  };
+  const old = put('old', 400, 50), mid = put('mid', 400, 20), fresh = put('fresh', 400, 1);
+  const half = put('x.1.abc.tmp', 10, 5, 2), writing = put('y.1.abc.tmp', 10, 0, 0), gone = put('z.404', 0, 30, 30), none = put('w.404', 0, 2, 2);
+  fs.writeFileSync(path.join(dir, 'central-blocked.json'), '{}');
+  assert.deepEqual(pruneMavenCache(dir, 5000, now), { bytes: 1210, removed: 2 });
+  assert.deepEqual([old, mid, fresh, half, writing, gone, none].map(f => fs.existsSync(f)), [true, true, true, false, true, false, true], 'under the size: only what was left half written and an old "not found"');
+  assert.deepEqual(pruneMavenCache(dir, 1000, now), { bytes: 810, removed: 1 });
+  assert.deepEqual([old, mid, fresh].map(f => fs.existsSync(f)), [false, true, true]);
+  assert.ok(fs.existsSync(path.join(dir, 'central-blocked.json')));
+  assert.deepEqual(pruneMavenCache(path.join(dir, 'nowhere'), 1000, now), { bytes: 0, removed: 0 });
 });

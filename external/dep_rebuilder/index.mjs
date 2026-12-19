@@ -32,7 +32,7 @@ import { syncGoogle } from './google.mjs';
 import { rebuildNpm, sourceOf } from './rebuild.mjs';
 import { rebuildCargo, cargoSourceOf } from './rebuild-cargo.mjs';
 import { rebuildPip, pipSourceOf } from './rebuild-pip.mjs';
-import { rebuildGradle, rebuildGradleWithRecipe, gradleSourceOf, gradleImageExists, GRADLE_IMAGE } from './rebuild-gradle.mjs';
+import { rebuildGradle, rebuildGradleWithRecipe, gradleSourceOf, gradleImageExists, centralBlockedUntil, GRADLE_IMAGE } from './rebuild-gradle.mjs';
 
 // Rootful podman would make a container escape a root compromise of this host.
 if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
@@ -53,6 +53,15 @@ if (['run', 'serve'].includes(cmd) && ecosystem.includes('gradle') && !gradleIma
   if (!ecosystem.length) process.exit(1);
 }
 const db = openDb();
+// What is built right now: while Maven Central is left alone after a "too many requests" (rebuild-gradle.mjs,
+// noteCentralBlock), everything but Maven artifacts.
+let saidBlocked = 0;
+const building = () => {
+  const until = ecosystem.includes('gradle') ? centralBlockedUntil() : 0;
+  if (!until) return ecosystem;
+  if (until !== saidBlocked) { saidBlocked = until; console.error(`gradle: Maven Central answered "too many requests" (HTTP 429), Maven artifacts wait until ${new Date(until).toISOString()}`); }
+  return ecosystem.filter(e => e !== 'gradle');
+};
 
 /**
  * Rebuild one candidate in the sandbox, keep its log, save the result. Throws when the registry
@@ -101,7 +110,7 @@ const named = (s) => {
 
 // A recipe is npm's (one build of a commit, every package of it) or Gradle's (one artifact a build, rebuild-gradle.mjs).
 const buildOf = (recipe) => (recipe.ecosystem === 'gradle' ? rebuildGradleWithRecipe : rebuildWithRecipe);
-const nextJob = (deferred, more = {}) => nextRecipeJob({ db, recipes, listTags: lsRemoteTags, deferred, ecosystems: ecosystem, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), log: (m) => console.error(m), ...more });
+const nextJob = (deferred, more = {}) => nextRecipeJob({ db, recipes, listTags: lsRemoteTags, deferred, ecosystems: building(), scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), log: (m) => console.error(m), ...more });
 const runJob = (job, more = {}) => runRecipeJob({ db, job, build: buildOf(job.recipe), workRoot: WORK_DIR, ...more });
 
 async function syncAll() {
@@ -158,14 +167,17 @@ if (cmd === 'sync') {
   const count = { failed: untagged.length };
   // (a Gradle recipe builds one artifact at a time; what it built stays next to the log until the next try of that artifact)
   for (const job of recipe.ecosystem === 'gradle' ? jobs.flatMap(j => j.packages.map(p => ({ ...j, packages: [p] }))) : jobs) {
-    const r = await buildOf(recipe)({ recipe, ref: job.ref, commit: job.commit, packages: job.packages, workRoot: path.join(WORK_DIR, 'try'), keep: true });
+    // (thrown: nothing was built and nothing is said about the versions, as when Maven Central refuses downloads)
+    const r = await buildOf(recipe)({ recipe, ref: job.ref, commit: job.commit, packages: job.packages, workRoot: path.join(WORK_DIR, 'try'), keep: true })
+      .catch((e) => { count.error = (count.error || 0) + 1; console.error(`! ${job.packages.map(p => labelOf({ ...p, ecosystem: recipe.ecosystem })).join(', ')}: ${e.message}`); return null; });
+    if (!r) continue;
     for (const row of r.rows) { count[row.result] = (count[row.result] || 0) + 1; console.log(`${mark(row.result)} ${labelOf(row)}: ${row.note}`); }
     console.log(recipe.ecosystem === 'gradle'
       ? `== ${job.ref} (${r.rows[0]?.commit || 'not cloned'}) ${r.seconds}s, ${r.rows[0]?.toolchain || 'not built'}; log ${r.log}; what the build made ${r.out}/<n>.jar or .aar, named in ${r.out}/list.txt`
       : `== ${job.ref} (${r.rows[0]?.commit || 'not cloned'}) ${r.seconds}s; log ${r.log}; rebuilt tarballs ${r.out}/<n>.tgz, n = the "== pack <n> <directory>" lines of the log`);
   }
   console.log(JSON.stringify({ recipe: recipe.key, ...count }));
-  if (!count.reproduced || count.failed || count['not-covered']) process.exitCode = 2;
+  if (!count.reproduced || count.failed || count['not-covered'] || count.error) process.exitCode = 2;
 } else if (cmd === 'run') {
   const wanted = [].concat(argv.package || []).map(named);
   if (!wanted.length) await refreshRecipes();
@@ -190,7 +202,7 @@ if (cmd === 'sync') {
     // (recipes are npm's and Gradle's; nextJob takes those of the ecosystems this run builds)
     recipes: ecosystem.some(e => RECIPE_ECOSYSTEMS.includes(e)) ? { next: async (deferred) => { await refreshRecipes(); return nextJob(deferred); }, run: (job) => runJob(job, { interrupted: () => stop }), keys: recipeKeys } : null,
     publish: process.env.DEP_REBUILDER_PUBLISH_TARGET ? async () => publishFeed(db, path.join(DATA_DIR, 'site')) : null,
-    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), ecosystem,
+    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), ecosystem: building,
     shouldStop: () => stop,
     sleep: (ms) => new Promise(res => { if (stop) return res(); const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; }),
   });

@@ -570,31 +570,33 @@ test('the tag of a Gradle recipe: what refs says for that very version, else ref
   assert.deepEqual(plan.untagged.map(p => p.version), ['4.0.0']);
 });
 
-test('the JetBrains Compose recipes: what Android apps list of 1.10 to 1.12, each from its repository and tag; desktop, hot reload and other versions are nobody\'s', () => {
+test('the JetBrains Compose recipes: what Android apps list of 1.9 to 1.12, each from its repository and tag; desktop, hot reload and other versions are nobody\'s', () => {
   const shipped = loadRecipes(RECIPES_DIR);
   const of = (name, version) => recipeFor(shipped, name, version, 'gradle')?.id ?? null;
   assert.deepEqual([
     of('org.jetbrains.compose.components:components-resources', '1.10.1'), of('org.jetbrains.compose.components:components-resources-android', '1.12.0'), of('org.jetbrains.compose.components:components-ui-tooling-preview-android', '1.10.0'),
     of('org.jetbrains.compose.ui:ui', '1.10.0'), of('org.jetbrains.compose.ui:ui-backhandler-android', '1.10.1'), of('org.jetbrains.compose.foundation:foundation-layout', '1.12.0'), of('org.jetbrains.compose.material:material', '1.10.1'),
-    of('org.jetbrains.compose.annotation-internal:annotation', '1.10.1'), of('org.jetbrains.compose.collection-internal:collection', '1.10.1'),
-    of('org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose', '2.11.0'), of('org.jetbrains.androidx.savedstate:savedstate', '1.3.6'), of('org.jetbrains.androidx.navigation:navigation-compose', '2.9.2'), of('org.jetbrains.compose.material3:material3', '1.10.0-alpha05'),
-  ], [...Array(3).fill('jetbrains-compose-components'), ...Array(6).fill('jetbrains-compose-core'), ...Array(4).fill('jetbrains-compose-libraries')]);
-  for (const [name, version] of [['org.jetbrains.compose.ui:ui-desktop', '1.10.1'], ['org.jetbrains.compose.ui:ui-android-debug', '1.10.1'], ['org.jetbrains.compose.ui:ui-uikit', '1.10.1'], ['org.jetbrains.compose.ui:ui-jvm', '1.10.1'], ['org.jetbrains.compose.material3.adaptive:adaptive', '1.2.0-alpha06'], ['org.jetbrains.compose.material:material-icons-core', '1.10.1'],
-    ['org.jetbrains.compose.ui:ui', '1.9.3'], ['org.jetbrains.compose.runtime:runtime', '1.7.3'], ['org.jetbrains.compose.ui:ui', '1.13.0'], ['org.jetbrains.compose.components:components-resources', '1.9.3'], ['org.jetbrains.compose.components:components-resources-desktop', '1.10.1'],
+    of('org.jetbrains.compose.annotation-internal:annotation', '1.10.1'), of('org.jetbrains.compose.collection-internal:collection', '1.10.1'), of('org.jetbrains.compose.ui:ui', '1.9.3'), of('org.jetbrains.compose.runtime:runtime', '1.9.0-beta03'),
+    of('org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose', '2.11.0'), of('org.jetbrains.androidx.savedstate:savedstate', '1.3.6'), of('org.jetbrains.androidx.navigation:navigation-compose', '2.9.2'), of('org.jetbrains.compose.material3:material3', '1.10.0-alpha05'), of('org.jetbrains.compose.material3.adaptive:adaptive', '1.2.0-alpha06'),
+  ], [...Array(3).fill('jetbrains-compose-components'), ...Array(8).fill('jetbrains-compose-core'), ...Array(5).fill('jetbrains-compose-libraries')]);
+  for (const [name, version] of [['org.jetbrains.compose.ui:ui-desktop', '1.10.1'], ['org.jetbrains.compose.ui:ui-android-debug', '1.10.1'], ['org.jetbrains.compose.ui:ui-uikit', '1.10.1'], ['org.jetbrains.compose.ui:ui-jvm', '1.10.1'], ['org.jetbrains.compose.material:material-icons-core', '1.10.1'],
+    ['org.jetbrains.compose.ui:ui', '1.8.2'], ['org.jetbrains.compose.ui:ui-desktop', '1.9.3'], ['org.jetbrains.compose.runtime:runtime', '1.7.3'], ['org.jetbrains.compose.ui:ui', '1.13.0'], ['org.jetbrains.compose.components:components-resources', '1.9.3'], ['org.jetbrains.compose.components:components-resources-desktop', '1.10.1'],
     ['org.jetbrains.compose.hot-reload:hot-reload-core', '1.10.1'], ['org.jetbrains.compose:compose-gradle-plugin', '1.10.1'], ['org.jetbrains.androidx.lifecycle:lifecycle-runtime-desktop', '2.9.6'], ['org.jetbrains.kotlinx:kotlinx-coroutines-core', '1.10.2'],
   ]) assert.equal(of(name, version), null, `${name}@${version}`);
   assert.equal(recipeFor(shipped, 'org.jetbrains.compose.ui:ui', '1.10.1'), null, 'not an npm recipe\'s');
   const by = Object.fromEntries(shipped.map(r => [r.id, r]));
-  const tags = new Map(['v1.10.1', 'v1.10.3', 'v1.9.3', 'v1.12.0', 'v1.12.0-beta02'].map(t => [t, 'a'.repeat(40)]));
+  const tags = new Map(['v1.10.1', 'v1.10.3', 'v1.9.1', 'v1.9.3', 'v1.10.0-alpha01', 'v1.12.0', 'v1.12.0-beta02'].map(t => [t, 'a'.repeat(40)]));
   assert.equal(refOf(by['jetbrains-compose-core'], tags, 'org.jetbrains.compose.ui:ui', '1.10.1'), 'v1.10.1');
   assert.equal(refOf(by['jetbrains-compose-components'], tags, 'org.jetbrains.compose.components:components-resources', '1.12.0'), 'v1.12.0');
   // A library of the AndroidX fork has its own version: the Compose release it came with is its tag, and one the recipe does not name
-  // has none (what came with Compose 1.9 among them: it is covered by name, gets no tag, and so waits).
+  // has none. What came with Compose 1.9 is built from the 1.9 tags, material3 adaptive from the one it came with.
   assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.10.0'), 'v1.10.3');
   assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.lifecycle:lifecycle-runtime-android', '2.11.0'), 'v1.12.0-beta02');
   assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.navigation:navigation-compose', '2.9.2'), 'v1.10.1');
-  for (const [name, version] of [['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.9.6'], ['org.jetbrains.androidx.savedstate:savedstate', '1.3.6'], ['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '1.10.1'], ['org.jetbrains.compose.material3:material3', '1.9.0']])
-    assert.equal(refOf(by['jetbrains-compose-libraries'], tags, name, version), null, `${name}@${version}`);
+  for (const [name, version, ref] of [['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.9.6', 'v1.9.3'], ['org.jetbrains.androidx.savedstate:savedstate', '1.3.6', 'v1.9.3'], ['org.jetbrains.compose.material3:material3', '1.9.0', 'v1.9.1'],
+    ['org.jetbrains.compose.material3.adaptive:adaptive', '1.2.0-alpha06', 'v1.10.0-alpha01'], ['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '1.10.1', null], ['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.9.0-beta01', null]])
+    assert.equal(refOf(by['jetbrains-compose-libraries'], tags, name, version), ref, `${name}@${version}`);
+  assert.equal(refOf(by['jetbrains-compose-core'], tags, 'org.jetbrains.compose.ui:ui', '1.9.3'), 'v1.9.3');
   assert.equal(by['jetbrains-compose-components'].dir, 'components');
 });
 
@@ -657,14 +659,17 @@ test('a Gradle recipe\'s builds are one artifact each, of versions the generic b
 // publisher's is what the builds on the build server showed; this keeps the table from changing by accident.)
 test('the JetBrains recipes ask Gradle for the publication of the one artifact, by what the tag\'s build is', () => {
   const by = Object.fromEntries(loadRecipes(RECIPES_DIR).map(r => [r.id, r]));
-  const tree = (gradle, { decorated }) => {
+  const tree = (gradle, { decorated, sdk = false }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-jb-'));
     fs.mkdirSync(path.join(dir, 'gradle/wrapper'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'gradle/wrapper/gradle-wrapper.properties'), `distributionUrl=https\\://services.gradle.org/distributions/gradle-${gradle}-bin.zip\n`);
     fs.mkdirSync(path.join(dir, 'buildSrc/private/src/main/kotlin'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'buildSrc/private/src/main/kotlin/Helpers.kt'), decorated ? 'publications.findByName("kotlinMultiplatformDecorated")\n' : '// generatePomFileForKotlinMultiplatformDecoratedPublication\n');
+    // (up to 1.9 the tag has a script that fetches the Android SDK)
+    if (sdk) { fs.mkdirSync(path.join(dir, 'jbdeps/android-sdk'), { recursive: true }); fs.writeFileSync(path.join(dir, 'jbdeps/android-sdk/downloadAndroidSdk'), 'echo fetched >> sdk-fetched\n'); }
     return dir;
   };
+  const T19 = tree('8.5', { decorated: true, sdk: true });
   const T110 = tree('8.13', { decorated: true }), T111 = tree('9.4.0', { decorated: true }), T112 = tree('9.5.0', { decorated: false });
   const asked = (recipe, cwd, name, version, ref) => {
     const [GROUP, ARTIFACT] = name.split(':');
@@ -675,6 +680,13 @@ test('the JetBrains recipes ask Gradle for the publication of the one artifact, 
   };
   const core = by['jetbrains-compose-core'], libs = by['jetbrains-compose-libraries'], C = 'org.jetbrains.compose', X = 'org.jetbrains.androidx';
   for (const [recipe, cwd, name, version, ref, want] of [
+    // 1.9: as 1.10, after the tag's own script fetched the Android SDK
+    [core, T19, `${C}.ui:ui`, '1.9.3', 'v1.9.3', 'java=jdk17 :compose:ui:ui:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.9.3 -P…COMPOSE=1.9.3'],
+    [core, T19, `${C}.ui:ui-backhandler-android`, '1.9.1', 'v1.9.1', 'java=jdk17 :compose:ui:ui-backhandler:publishAndroidReleasePublicationToMavenLocal -P…COMPOSE=1.9.1 -P…COMPOSE=1.9.1'],
+    [libs, T19, `${X}.lifecycle:lifecycle-runtime-compose`, '2.9.6', 'v1.9.3', 'java=jdk17 :lifecycle:lifecycle-runtime-compose:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.9.3 -P…LIFECYCLE=2.9.6'],
+    [libs, T19, `${X}.savedstate:savedstate`, '1.3.6', 'v1.9.3', 'java=jdk17 :savedstate:savedstate:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.9.3 -P…SAVEDSTATE=1.3.6'],
+    [libs, T19, `${C}.material3:material3`, '1.9.0', 'v1.9.1', 'java=jdk17 :compose:material3:material3:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.9.1 -P…COMPOSE_MATERIAL3=1.9.0'],
+    [libs, T19, `${C}.material3.adaptive:adaptive`, '1.2.0-alpha06', 'v1.10.0-alpha01', 'java=jdk17 :compose:material3:adaptive:adaptive:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.0-alpha01 -P…COMPOSE_MATERIAL3_ADAPTIVE=1.2.0-alpha06'],
     // 1.10: Gradle 8, JDK 17, androidRelease and the decorated module publication
     [core, T110, `${C}.ui:ui`, '1.10.1', 'v1.10.1', 'java=jdk17 :compose:ui:ui:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
     [core, T110, `${C}.ui:ui-backhandler-android`, '1.10.1', 'v1.10.1', 'java=jdk17 :compose:ui:ui-backhandler:publishAndroidReleasePublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
@@ -695,10 +707,12 @@ test('the JetBrains recipes ask Gradle for the publication of the one artifact, 
     [libs, T112, `${X}.lifecycle:lifecycle-runtime-android`, '2.11.0', 'v1.12.0-beta02', 'java=jdk21 :lifecycle:lifecycle-runtime:publishAndroidPublicationToMavenLocal -P…COMPOSE=1.12.0-beta02 -P…LIFECYCLE=2.11.0'],
     [libs, T112, `${X}.lifecycle:lifecycle-common-jvm`, '2.11.0', 'v1.12.0-beta02', 'java=jdk21 :lifecycle:lifecycle-common:publishJvmPublicationToMavenLocal -P…COMPOSE=1.12.0-beta02 -P…LIFECYCLE=2.11.0'],
   ]) assert.equal(asked(recipe, cwd, name, version, ref), want, `${name}@${version}`);
+  assert.equal(fs.readFileSync(path.join(T19, 'sdk-fetched'), 'utf8'), 'fetched\n'.repeat(6), 'the SDK script of the tag ran before each build');
+  assert.ok(!fs.existsSync(path.join(T110, 'sdk-fetched')));
   const comp = by['jetbrains-compose-components'], K = `${C}.components`;
   assert.equal(asked(comp, T110, `${K}:components-resources-android`, '1.10.1', 'v1.10.1'), 'java=jdk17 -Pcompose.version=1.10.1 -Pdeploy.version=1.10.1 :resources:library:publishAndroidReleasePublicationToMavenLocal');
   assert.equal(asked(comp, T110, `${K}:components-ui-tooling-preview`, '1.12.0', 'v1.12.0'), 'java=jdk17 -Pcompose.version=1.12.0 -Pdeploy.version=1.12.0 :ui-tooling-preview:library:publishKotlinMultiplatformPublicationToMavenLocal');
   // the releases the recipes were tried with, and no later one until it is
-  assert.deepEqual(['1.9.3', '1.10.0', '1.10.0-rc01', '1.12.0', '1.12.3', '1.13.0', '1.13.0-alpha01'].map(v => covers(core, `${C}.ui:ui`, v)), [false, true, true, true, true, false, false]);
+  assert.deepEqual(['1.8.3', '1.9.0-beta03', '1.9.3', '1.10.0', '1.10.0-rc01', '1.12.0', '1.12.3', '1.13.0', '1.13.0-alpha01'].map(v => covers(core, `${C}.ui:ui`, v)), [false, true, true, true, true, true, true, false, false]);
   assert.deepEqual(['1.9.3', '1.10.0', '1.12.0', '1.13.0'].map(v => covers(comp, `${K}:components-resources`, v)), [false, true, true, false]);
 });

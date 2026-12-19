@@ -170,6 +170,19 @@ test('serve: a version that throws is deferred, not retried in a loop, and the n
   assert.deepEqual(f.events.filter(e => e.startsWith('build')), ['build b', 'build a']);
 });
 
+test('serve: what is built can change while it runs (Maven artifacts wait while Maven Central is left alone)', async () => {
+  const f = serveFixture();
+  const sync = f.opts.sync;
+  f.opts.sync = async () => { await sync(); saveCandidates(f.db, [{ ecosystem: 'npm', name: 'a', version: '1.0.0', wallets: 3, wallets_any: 3 }, { ecosystem: 'gradle', name: 'org.x:lib', version: '1.0', wallets: 9, wallets_any: 9 }]); return {}; };
+  f.opts.step = async (c) => { f.events.push(`build ${c.ecosystem} ${c.name}`); saveRebuild(f.db, { ecosystem: c.ecosystem, name: c.name, version: c.version, result: 'reproduced', note: 'ok' }); };
+  let waiting = true, sleeps = 0;
+  f.opts.ecosystem = () => (waiting ? ['npm'] : ['npm', 'gradle']);
+  const sleep = f.opts.sleep;
+  f.opts.sleep = async (ms) => { await sleep(ms); waiting = false; if (++sleeps === 2) f.stop(); };
+  await serveLoop(f.opts);
+  assert.deepEqual(f.events.filter(e => e.startsWith('build') || e.startsWith('sleep')).slice(0, 5), ['build npm b', 'build npm a', `sleep ${3600 * 1000}`, 'build gradle org.x:lib', `sleep ${3600 * 1000}`], 'the Maven artifact has as many wallets as any and still waits its turn out');
+});
+
 test('serve: a failed sync is retried later and does not stop the loop', async () => {
   const f = serveFixture();
   let tries = 0;

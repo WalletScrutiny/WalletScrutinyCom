@@ -51,7 +51,9 @@ Environment: `DEP_REBUILDER_EXPORT` (export URL or directory, default the live
 `DEP_REBUILDER_RECIPE_RELAYS` and `DEP_REBUILDER_RECIPE_AUTHORS` (the list's
 file), see [Recipes over Nostr](#recipes-over-nostr). For Maven artifacts
 `DEP_REBUILDER_GRADLE_IMAGE`, `DEP_REBUILDER_GRADLE_MEMORY` (default 12g),
-`_CPUS` (4), `_DISK_GB` (20) and `_PHASE_MIN` (45).
+`_CPUS` (4), `_DISK_GB` (20) and `_PHASE_MIN` (45), and for the cache of
+Maven Central's files `DEP_REBUILDER_MAVEN_CACHE` (its directory, default
+`maven-cache` in the data directory) and `DEP_REBUILDER_MAVEN_CACHE_GB` (20).
 
 ## Run it as a service
 
@@ -581,8 +583,65 @@ So a Gradle "reproduced" is weaker than an npm, cargo or pip one, whose build
 step has no network: a build script written to fetch the published file and
 hide it (packed differently, then unpacked into the output) would pass. It
 would have to be in the public source at the tag, where it can be found. A
-proxy that reads the requests (TLS terminated with a certificate of ours in
-the image's JDKs) could refuse the artifact's own path; that is not built.
+proxy that reads the requests could refuse the artifact's own path. For Maven
+Central ours reads them now (the cache, next), but refusing that path is not
+built, and the other hosts are tunnels it cannot read.
+
+**The cache of Maven Central.** Every build starts with empty Gradle and Maven
+caches, so each one downloads all its dependencies again, and Maven Central
+blocks an address that downloads too much: HTTP 429, "Your ip has exceeded
+rate limits", for every build on the host, the wallet builds included
+(<https://central.sonatype.org/faq/429-error/>; about 90 builds of the
+AndroidX fork in three hours did it on 2026-12-19). So the proxy answers
+Maven Central (`CACHED_HOSTS`: `repo1.maven.org`, `repo.maven.apache.org`)
+itself, from files it keeps in `maven-cache` in the data directory, and asks
+Maven Central only for what it does not have:
+
+- For these two hosts the proxy is the TLS server. When it starts it makes a
+  key and a certificate (`openssl`, in its container): valid for these names
+  only, three days, not a certificate authority, the key never leaves the
+  proxy. The build step adds the certificate to a copy of the JDK trust store
+  and of the system's certificate list, and points every JVM
+  (`javax.net.ssl.trustStore` in `JAVA_TOOL_OPTIONS`) and curl at the copies.
+  The build files and the addresses in them stay as they are. Every other
+  host is a tunnel as before, with the certificate of that host.
+- A file Maven Central gave once is kept and answered from then on (a released
+  file never changes there), "not found" for a day, `maven-metadata.xml` and
+  snapshots (found or not) for an hour. Other answers are passed on and not
+  kept, nor is an answer without a length (a directory listing), a download
+  that ended early or could not be written to the last byte, a request with a
+  query, or anything but GET and HEAD (refused). A warm cache answers exactly
+  as the first answer looked: status and length, no dates. A HEAD for a file
+  that is not kept yet fetches the file as well: Gradle asks that way about a
+  file it already has from another repository, in every build again.
+- What one build can do is limited, whatever its code is, because the cache
+  is outside the disk limit of its steps: it adds at most 8 GB and 200,000
+  entries (past that it is answered and nothing is kept), asks Maven Central
+  at most 20,000 times (past that the proxy answers 503 and the failure's note
+  says so; the builds measured ask 1,200 to 2,200 times with an empty cache),
+  over at most 16 connections at a time, and has at most four downloads going
+  that nobody reads.
+- What is kept came from Maven Central over TLS, checked as any download, and
+  is filed under the host and the path it was asked for. The cache directory
+  is mounted in the proxy's container only. A build can ask for a file; it
+  cannot write one, and what it asks for under another path is kept under that
+  other path.
+- The directory is held under its size before each build: the files not read
+  for the longest go first. The log of a build ends with how many requests the
+  cache answered and how many Maven Central did.
+- When Maven Central answers 429 all the same (to the proxy, or to the lookup
+  of an artifact or of its repository), the build stops there, no result is
+  kept for it unless it came out reproduced, and Gradle and Maven builds wait:
+  an hour, and twice as long each time it happens again within two days, up
+  to a day (`maven-cache/central-blocked.json`; delete it to try at once).
+  `serve` builds the other ecosystems meanwhile, `run` and `try` say why they
+  do not build.
+
+Not cached: Google's repository, the plugin portal, JitPack and the rest (none
+of them has refused us), and the three requests the host makes for the
+artifact to compare with. A build that sets a trust store of its own for its
+JVMs would not trust the proxy and fail on Maven Central; none of the builds
+tried so far does.
 
 Which JDK: the one the published file names (`Build-Jdk-Spec`, `Build-Jdk`,
 `Created-By`), else `jitpack.yml`, `.travis.yml`, `.java-version`,
@@ -781,7 +840,7 @@ wallets. A failed clone or Gradle download gets one more try a day later.
 (`1.10.1`, `2.9.0-beta01`); a version written another way is not covered.
 
 **JetBrains Compose** (`recipes/jetbrains-compose-*.json`): three recipes for
-what Android apps list of Compose 1.10 to 1.12. `components` builds the resources
+what Android apps list of Compose 1.9 to 1.12 (`components` from 1.10). `components` builds the resources
 and tooling-preview libraries from `compose-multiplatform`; `core` builds the
 `org.jetbrains.compose` groups from the fork at the tag of their version;
 `libraries` builds lifecycle, navigation, savedstate and material3, whose
@@ -791,14 +850,17 @@ not name has no tag and is not built). The fork's build changed with every
 minor release (the publication names, the JDK), which the recipes' `notes`
 spell out, so a release after 1.12 waits until someone has tried it and raised
 `below`. Left out: the desktop artifacts (`*-desktop`, Skiko), hot reload
-(another repository), and Compose 1.9 and older with the libraries of their
-time. 1.9 builds outside the sandbox and not in it: Gradle finds its Compose
-compiler only in a repository listed after `maven.pkg.jetbrains.space`, a host
-that no longer exists. Without a proxy Gradle goes on to the next repository;
-behind ours it gets a 502 for that host and stops, and the next host
-(`redirector.kotlinlang.org`) is not on the list. The tag `v1.10.0-alpha01` asks
-for such a development build of the compiler too, so material3 adaptive
-1.2.0-alpha06, which came with it, is left out as well.
+(another repository), and Compose 1.8 and older with the libraries of their
+time. 1.9, and the tag `v1.10.0-alpha01` that material3 adaptive 1.2.0-alpha06
+came with, need two things of the sandbox. Gradle finds their Compose compiler
+(a development build) only in a repository listed after
+`maven.pkg.jetbrains.space`, a host that no longer exists: the proxy answers
+"not found" for the hosts on its list of hosts that are gone (`GONE_HOSTS`,
+this one), as a repository without the file would, so Gradle goes on to the
+next one, as it does without a proxy. (A host it merely cannot reach, or
+whose name does not resolve just then, still gets a 502, which ends the
+build.) And that next one, `redirector.kotlinlang.org`, is on the list, with
+the CloudFront name it redirects to.
 
 ### Recipes over Nostr
 

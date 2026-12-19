@@ -22,6 +22,8 @@ Environment=DEP_REBUILDER_DATA=/var/lib/dep-rebuilder/data
 #Environment=DEP_REBUILDER_CPUS=2
 #Environment=DEP_REBUILDER_DISK_GB=8
 #Environment=DEP_REBUILDER_PHASE_MIN=20
+# The cache of Maven Central's files for Gradle and Maven builds (README, "Maven and Gradle"): GB kept
+#Environment=DEP_REBUILDER_MAVEN_CACHE_GB=20
 # Copy of the results to the web host (README, "Publishing the results"); the key and
 # known_hosts are set up there. Unset = nothing is published.
 Environment=DEP_REBUILDER_PUBLISH_TARGET=dep-rebuilder@walletscrutiny.com:/
