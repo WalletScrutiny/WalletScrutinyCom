@@ -646,9 +646,10 @@ apart from build metadata). Of the others:
 Not in the sample, and not expected to work without recipes: AndroidX, the
 JetBrains Compose fork and Kotlin itself (built in vendor monorepos, ~2000 of
 the export's versions), and Google's closed-source artifacts. JetBrains Compose
-(`org.jetbrains.compose` and its subgroups, `GRADLE_NOT_YET` in `db.mjs`) is
-left out of the queue until it has one: the one version tried took 7.5
-minutes to fail.
+and JetBrains' AndroidX libraries (`org.jetbrains.compose`,
+`org.jetbrains.androidx` and their subgroups, `GRADLE_NOT_YET` in `db.mjs`)
+are left out of the queue until they have one: they come from the same
+repository, and the one Compose version tried took 7.5 minutes to fail.
 `--package` still builds one.
 
 

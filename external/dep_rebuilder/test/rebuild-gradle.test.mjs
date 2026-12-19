@@ -332,14 +332,15 @@ test('Maven artifacts are candidates, queued and published like the others', () 
   assert.deepEqual(pending(db, { ecosystem: ECOSYSTEMS }), []);
 });
 
-test('JetBrains Compose waits for a recipe: left out of the queue, nothing saved', () => {
+test('JetBrains Compose and AndroidX wait for a recipe: left out of the queue, nothing saved', () => {
   const db = openDb(':memory:');
   const names = ['org.jetbrains.compose:compose-gradle-plugin', 'org.jetbrains.compose.ui:ui', 'org.jetbrains.compose.material3.adaptive:adaptive',
-    'org.jetbrains.composer:x', 'org.jetbrains.kotlinx:kotlinx-coroutines-core', 'org.jetbrains.compose.ui-x:y'];
+    'org.jetbrains.composer:x', 'org.jetbrains.kotlinx:kotlinx-coroutines-core', 'org.jetbrains.compose.ui-x:y',
+    'org.jetbrains.androidx.lifecycle:lifecycle-runtime', 'androidx.lifecycle:lifecycle-runtime'];
   saveCandidates(db, names.map(name => ({ ecosystem: 'gradle', name, version: '1.0', wallets: 1, wallets_any: 1 })));
   saveCandidates(db, [{ ecosystem: 'npm', name: 'org.jetbrains.compose.ui:ui', version: '1.0', wallets: 1, wallets_any: 1 }]);
   assert.deepEqual(pending(db, { ecosystem: ECOSYSTEMS }).map(labelOf).sort(),
-    ['gradle:org.jetbrains.composer:x@1.0', 'gradle:org.jetbrains.kotlinx:kotlinx-coroutines-core@1.0', 'org.jetbrains.compose.ui:ui@1.0'].sort(),
+    ['gradle:androidx.lifecycle:lifecycle-runtime@1.0', 'gradle:org.jetbrains.composer:x@1.0', 'gradle:org.jetbrains.kotlinx:kotlinx-coroutines-core@1.0', 'org.jetbrains.compose.ui:ui@1.0'].sort(),
     'the group and its subgroups only; another ecosystem keeps a name like it');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM rebuilds').get().n, 0);
 });

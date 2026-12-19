@@ -151,9 +151,10 @@ const CARGO_REJUDGE = `r.ecosystem = 'cargo' AND r.result = 'failed' AND r.recip
   AND r.finished_at < IFNULL((SELECT value FROM meta WHERE key = 'cargo_manifest_as_data'), '')`;
 
 // Maven groups the generic build cannot do and that are left out of the queue until there is a recipe for them, not
-// saved as failed: JetBrains Compose (org.jetbrains.compose and its subgroups, ~300 versions) is built in JetBrains'
-// fork of the AndroidX monorepo, and the one version tried took 7.5 minutes to fail. `--package` still builds one.
-export const GRADLE_NOT_YET = ['org.jetbrains.compose'];
+// saved as failed: JetBrains Compose (org.jetbrains.compose and its subgroups, ~300 versions) and JetBrains' AndroidX
+// libraries (org.jetbrains.androidx.*, ~70) are built in JetBrains' fork of the AndroidX monorepo, and the one Compose
+// version tried took 7.5 minutes to fail. `--package` still builds one.
+export const GRADLE_NOT_YET = ['org.jetbrains.compose', 'org.jetbrains.androidx'];
 const NOT_YET = `NOT (c.ecosystem = 'gradle' AND EXISTS (SELECT 1 FROM json_each(@notYet) g
   WHERE substr(c.name, 1, length(g.value) + 1) IN (g.value || ':', g.value || '.')))`;
 
