@@ -113,16 +113,21 @@ export function artifactFiles(buf, { maxBytes = MAX_ARTIFACT_BYTES } = {}) {
 export const BUILD_ATTRIBUTES = ['created-by', 'built-by', 'build-jdk', 'build-jdk-spec', 'build-os', 'build-host', 'build-date', 'build-time', 'build-timestamp', 'bnd-lastmodified', 'tool', 'originally-created-by'];
 /** A manifest's sections as [[name → value]] (continuation lines joined, names in lower case), or null when it is no manifest. */
 export function manifestSections(buf) {
-  const text = buf.toString('utf8').replace(/\r\n?/g, '\n').replace(/\n /g, '');
+  const text = buf.toString('utf8').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
   const sections = [];
   for (const block of text.split(/\n{2,}/)) {
-    if (!block.trim()) continue;
+    if (block === '') continue;
     const attrs = new Map();
+    let last = null;
     for (const line of block.split('\n')) {
-      if (!line) continue;
-      const m = /^([A-Za-z0-9][\w-]{0,69}): ?(.*)$/.exec(line);
+      if (line.startsWith(' ')) { // more of the value before it: Java's reader takes a continuation nowhere else
+        if (last === null) return null;
+        attrs.set(last, attrs.get(last) + line.slice(1));
+        continue;
+      }
+      const m = /^([A-Za-z0-9][\w-]{0,69}): (.*)$/.exec(line); // (Java's reader asks for the space too)
       if (!m || attrs.has(m[1].toLowerCase())) return null;
-      attrs.set(m[1].toLowerCase(), m[2]);
+      attrs.set(last = m[1].toLowerCase(), m[2]);
     }
     sections.push(attrs);
   }
@@ -134,7 +139,9 @@ const MAVEN_RECORD = /(^|!\/)META-INF\/maven\/[^/]+\/[^/]+\/pom\.(xml|properties
 export function sameManifest(a, b) {
   const [x, y] = [a ? manifestSections(a) : [], b ? manifestSections(b) : []];
   if (!x || !y) return false;
-  const code = (s) => s.map(m => [...m].filter(([k]) => !BUILD_ATTRIBUTES.includes(k)).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0))).filter((m, i) => i === 0 || m.length);
+  // (every section after the first is about one entry, which it names: Java reads no manifest without that)
+  if ([x, y].some(s => s.slice(1).some(m => !m.has('name')))) return false;
+  const code = (s) => s.map(m => [...m].filter(([k]) => !BUILD_ATTRIBUTES.includes(k)).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)));
   return JSON.stringify(code(x)) === JSON.stringify(code(y));
 }
 

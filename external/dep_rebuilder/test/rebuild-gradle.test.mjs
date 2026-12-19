@@ -258,6 +258,10 @@ test('compareArtifacts, manifests as data, and the hints of the published file',
   assert.ok(!sameManifest(Buffer.from('Manifest-Version: 1.0\n\nName: x/\nSealed: true\n'), Buffer.from('Manifest-Version: 1.0\n')), 'a section of its own counts');
   assert.ok(!sameManifest(Buffer.from('Manifest-Version: 1.0\nA: 1\nA: 2\n'), Buffer.from('Manifest-Version: 1.0\nA: 2\n')), 'an attribute twice is no manifest we read');
   assert.equal(manifestSections(Buffer.from('Manifest-Version: 1.0\nLong: a\n b\n'))[0].get('long'), 'ab');
+  // what Java's reader refuses is not "the same apart from the build": found by comparing 60,000 pairs with java.util.jar.Manifest
+  assert.ok(!sameManifest(Buffer.from('Manifest-Version: 1.0\n\nName: x/\nSealed: true\n'), Buffer.from('Manifest-Version: 1.0\n\nName: x/\nSealed: true\n\nCreated-By: Maven\n')), 'a section that names no entry');
+  assert.ok(!sameManifest(Buffer.from('Manifest-Version: 1.0\nBuilt-By: me\n'), Buffer.from('Manifest-Version: 1.0\nBuilt-By:me\n')), 'no space after the colon');
+  assert.ok(sameManifest(Buffer.from('Manifest-Version: 1.0\n\nName: x/\nBuild-Date: a\n'), Buffer.from('Manifest-Version: 1.0\n\nName: x/\nBuild-Date: b\n')), 'a build attribute of an entry');
   const crlf = compareArtifacts(a, artifactFiles(zip({ ...JAR, 'x/res.txt': 'hello\r\n' })), zip(JAR), Buffer.alloc(0));
   assert.deepEqual([crlf.lineEndings, gradleReproducedNote(crlf, 'jar')], [['x/res.txt'], 'All 4 files of the jar identical apart from line endings in 1 file']);
   const crlfBinary = compareArtifacts(artifactFiles(zip({ 'lib/x.so': Buffer.from('\0a\r\n') })), artifactFiles(zip({ 'lib/x.so': Buffer.from('\0a\n') })), Buffer.alloc(1), Buffer.alloc(0));
