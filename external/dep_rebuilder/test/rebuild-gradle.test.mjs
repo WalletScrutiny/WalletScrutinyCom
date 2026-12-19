@@ -118,6 +118,18 @@ test('of all the build made, the closest jar is judged, by its files and not by 
   assert.match(fs.readFileSync(r.log, 'utf8'), /== closest so far: b\/lib\/build\/libs\/repacked\.jar/);
 });
 
+test('a jar of another module is no attempt at this one: the build made nothing to compare', async () => {
+  // (what a build of JetBrains' Compose left for org.jetbrains.compose.ui:ui: components-splitpane, 2 of its 351 files by name)
+  const builds = { other: zip({ 'META-INF/MANIFEST.MF': `${MF}Name: y/\r\nSealed: true\r\n`, 'y/Other.class': CLASS('o') }) };
+  const { r } = await build({ build: { '11/publishToMavenLocal': { out: ['other'] }, '11/assemble': { out: ['other'] } } }, { builds });
+  assert.deepEqual([r.result, r.phase, r.note], ['failed', 'build', 'build failed: it made no jar or aar with the files of this one']);
+  const db = openDb(':memory:');
+  saveRebuild(db, { ...r, ecosystem: 'gradle', name: 'org.x:lib', version: '1.0' });
+  assert.equal(feedRows(db)[0].verdict, 'unknown-no-output', 'not "our rebuild differs"');
+  const half = { half: zip({ 'META-INF/MANIFEST.MF': MF, 'x/Lib.class': CLASS('lib') }) };
+  assert.match((await build({ build: { '11/publishToMavenLocal': { out: ['half'] } } }, { builds: half })).r.note, /^Rebuilt tarball differs: 2 missing/, 'half of its files: an attempt that differs');
+});
+
 test('an aar: the jars in it are compared by their files', async () => {
   const builds = { repacked: zip({ 'AndroidManifest.xml': '<manifest/>', 'classes.jar': zip(JAR, { time: 0x6000 }), 'R.txt': '' }) };
   const { r } = await build({ build: { '11/publishToMavenLocal': { out: ['repacked'] } } }, { ext: 'aar', builds });

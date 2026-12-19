@@ -425,8 +425,9 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
         if (c.unreadable) { unreadable ??= c.unreadable; continue; }
         let cmp;
         try { cmp = compareArtifacts(published, artifactFiles(c.buf), registryBuf, c.buf); } catch (e) { unreadable ??= `The rebuilt file could not be read: ${String(e.message).slice(0, 120)}`; continue; }
-        // (only files that share something with the published one count as an attempt at it)
-        if (cmp.missing.length === cmp.files) continue;
+        // (only a file with at least half of the published one's files counts as an attempt at it: any two jars share a
+        // manifest, and a build of another module of the repository is no rebuild of this one that "differs")
+        if (cmp.missing.length * 2 > cmp.files || (cmp.files === 0 && cmp.extra.length)) continue;
         if (!best || differing(cmp) < differing(best) || (differing(cmp) === differing(best) && cmp.identical && !best.identical)) { best = cmp; bestTry = { path: c.path, attempt }; }
       }
       if (best) fs.appendFileSync(logFile, `== closest so far: ${bestTry.path} ${JSON.stringify({ ...best, missing: best.missing.slice(0, 50), extra: best.extra.slice(0, 50), changed: best.changed.slice(0, 50), lineEndings: best.lineEndings.slice(0, 50) }).slice(0, 20000)}\n`);
