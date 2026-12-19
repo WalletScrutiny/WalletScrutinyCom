@@ -558,13 +558,21 @@ which would be a way out by DNS queries. The proxy opens a tunnel to port 443 of
 hosts in `ALLOWED_HOSTS` and nothing else: Maven Central, Google's
 repository (also the Android SDK), the Gradle plugin portal, JitPack,
 Sonatype's and JetBrains' repositories, and the Kotlin/Native compiler
-download. No plain HTTP, no other port, no address written as a number. Every
+download. No plain HTTP, no other port, no address written as a number, and
+the TLS handshake in the tunnel has to name the same host (its server name):
+many sites share the front ends of `dl.google.com` and `jitpack.io`, and that
+name is what picks one. Google's front end still serves another of its own
+sites when only the HTTP `Host` header inside the encrypted request names it
+(tested 2026-12-19: `www.google.com` through `dl.google.com`; Cloudflare's
+refuses that for `jitpack.io`). The proxy cannot see that header without
+reading the requests (below). Every
 JVM gets the proxy as a system property, everything else as `https_proxy`; a
 host it refuses is listed in the log and at the end of a failure's note ("the
 proxy refused …"). What the repository's code can still do with that network
 is download from those hosts, which every Gradle build does anyway, and send
 data to them in a request (JitPack builds what is asked of it, so a request
-there reaches a repository its owner can see). A build that downloaded the
+there reaches a repository its owner can see), and through Google's front end
+to Google's other sites, Cloud Storage among them. A build that downloaded the
 very artifact it was to make (it is in the Gradle cache or Maven's local
 repository, as when a sample app in the repository uses the released
 version) is `failed`: what it made proves nothing.
@@ -637,7 +645,12 @@ apart from build metadata). Of the others:
 
 Not in the sample, and not expected to work without recipes: AndroidX, the
 JetBrains Compose fork and Kotlin itself (built in vendor monorepos, ~2000 of
-the export's versions), and Google's closed-source artifacts.
+the export's versions), and Google's closed-source artifacts. JetBrains Compose
+and JetBrains' AndroidX libraries (`org.jetbrains.compose`,
+`org.jetbrains.androidx` and their subgroups, `GRADLE_NOT_YET` in `db.mjs`)
+are left out of the queue until they have one: they come from the same
+repository, and the one Compose version tried took 7.5 minutes to fail.
+`--package` still builds one.
 
 
 ## Recipes

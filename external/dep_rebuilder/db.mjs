@@ -150,22 +150,30 @@ const UNCONFIRMED = `r.result = 'reproduced' AND r.recipe IS NULL AND IFNULL(r.n
 const CARGO_REJUDGE = `r.ecosystem = 'cargo' AND r.result = 'failed' AND r.recipe IS NULL AND IFNULL(r.phase, '') = 'compare'
   AND r.finished_at < IFNULL((SELECT value FROM meta WHERE key = 'cargo_manifest_as_data'), '')`;
 
+// Maven groups the generic build cannot do and that are left out of the queue until there is a recipe for them, not
+// saved as failed: JetBrains Compose (org.jetbrains.compose and its subgroups, ~300 versions) and JetBrains' AndroidX
+// libraries (org.jetbrains.androidx.*, ~70) are built in JetBrains' fork of the AndroidX monorepo, and the one Compose
+// version tried took 7.5 minutes to fail. `--package` still builds one.
+export const GRADLE_NOT_YET = ['org.jetbrains.compose', 'org.jetbrains.androidx'];
+const NOT_YET = `NOT (c.ecosystem = 'gradle' AND EXISTS (SELECT 1 FROM json_each(@notYet) g
+  WHERE substr(c.name, 1, length(g.value) + 1) IN (g.value || ':', g.value || '.')))`;
+
 /**
  * Versions still to build: most wallets first, then name and version. Google's and earlier results are
  * skipped unless retry (a result of before the build rule, UNCONFIRMED, is not skipped, nor a crate of before its manifest was compared as data, CARGO_REJUDGE). `recipeKeys`: the keys of the recipes in use, when the caller knows them; a result
  * that is the failure of any other recipe then counts as not tried. `match`: only names that contain this text.
- * `ecosystem`: one, or a list (ECOSYSTEMS for all that can be built); each row says its own.
+ * `ecosystem`: one, or a list (ECOSYSTEMS for all that can be built); each row says its own. GRADLE_NOT_YET is left out.
  */
 export function pending(db, { ecosystem = 'npm', limit = 10, retry = false, scope = 'app', minWallets = 1, recipeKeys = null, match = '' } = {}) {
   const col = scope === 'any' ? 'wallets_any' : 'wallets';
   const tried = recipeKeys ? `NOT (${SECOND_TRY}) AND NOT (${ORPHANED})` : `NOT (${SECOND_TRY})`;
   return db.prepare(`
     SELECT c.ecosystem, c.name, c.version, c.${col} AS wallets FROM candidates c
-    WHERE c.ecosystem IN (SELECT value FROM json_each(@ecosystems)) AND c.${col} >= @minWallets AND instr(c.name, @match) > 0
+    WHERE c.ecosystem IN (SELECT value FROM json_each(@ecosystems)) AND c.${col} >= @minWallets AND instr(c.name, @match) > 0 AND ${NOT_YET}
       AND NOT EXISTS (SELECT 1 FROM google g WHERE g.ecosystem = c.ecosystem AND g.name = c.name AND g.version = c.version)
       AND NOT EXISTS (SELECT 1 FROM rebuilds r WHERE r.ecosystem = c.ecosystem AND r.name = c.name AND r.version = c.version
         AND ${retry ? `r.result = 'reproduced'` : tried} AND NOT (${UNCONFIRMED}) AND NOT (${CARGO_REJUDGE}))
-    ORDER BY c.${col} DESC, c.name, c.version, c.ecosystem LIMIT @limit`).all({ ecosystems: JSON.stringify([].concat(ecosystem)), minWallets, limit, match: String(match ?? ''), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
+    ORDER BY c.${col} DESC, c.name, c.version, c.ecosystem LIMIT @limit`).all({ ecosystems: JSON.stringify([].concat(ecosystem)), minWallets, limit, match: String(match ?? ''), notYet: JSON.stringify(GRADLE_NOT_YET), ...(recipeKeys && !retry ? { keys: JSON.stringify(recipeKeys) } : {}) });
 }
 
 // The same for a recipe's steps with a network, counted per recipe: what the generic build tried before does not use up the second try.
