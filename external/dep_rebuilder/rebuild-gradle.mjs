@@ -214,16 +214,18 @@ export function gradleTag(tags, name, version, repoUrl = '') {
 }
 
 /**
- * Repository of a Maven artifact (the POM's, cached in db.sources; for a JitPack one, com.github.<user>:<repo>, the
- * repository it names) and the tag of this version. A JitPack version can be a commit: then that commit.
+ * Repository of a Maven artifact (the POM's, cached in db.sources; for a JitPack one, com.github.<user>:<repo> or
+ * com.github.<user>.<repo>:<module>, the repository it names) and the tag of this version. A JitPack version can
+ * be a commit: then that commit.
  */
 export async function gradleSourceOf(db, name, version, { resolve = resolveRepo, lsRemote = lsRemoteTags } = {}) {
   let src = db.prepare(`SELECT repo_url FROM sources WHERE ecosystem = 'gradle' AND name = ?`).get(name);
   if (!src) {
-    const jitpack = /^com\.github\.([A-Za-z0-9][\w.-]{0,38}):([A-Za-z0-9][\w.-]{0,99})$/.exec(name);
+    // (JitPack names one module of a repository that builds several com.github.<user>.<repo>:<module>; a GitHub user name has no dot)
+    const jitpack = /^com\.github\.([A-Za-z0-9][A-Za-z0-9-]{0,38})(?:\.([A-Za-z0-9][\w.-]{0,99}))?:([A-Za-z0-9][\w.-]{0,99})$/.exec(name);
     // (a lookup that fails throws, as for PyPI: only a POM that names no repository is stored as none)
     let r = await resolve({ ecosystem: 'gradle', name, version: version.split('@')[0] }).catch((e) => { if (jitpack) return {}; throw e; });
-    if (!r.url && jitpack) r = { url: `https://github.com/${jitpack[1]}/${jitpack[2]}` };
+    if (!r.url && jitpack) r = { url: `https://github.com/${jitpack[1]}/${jitpack[2] || jitpack[3]}` };
     db.prepare(`INSERT OR REPLACE INTO sources (ecosystem, name, repo_url) VALUES ('gradle', ?, ?)`).run(name, r.url || null);
     src = { repo_url: r.url || null };
   }

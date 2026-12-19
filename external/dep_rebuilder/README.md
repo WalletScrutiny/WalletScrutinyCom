@@ -533,8 +533,8 @@ jars). A version that is only a POM, or packaged as anything else, is
 be of an earlier build of the same version.
 
 A Maven artifact does not name the commit it was built from. The repository
-is the one the POM names (for a JitPack name, `com.github.<user>:<repo>`, that
-repository; a JitPack version that is a commit is that commit), the commit the
+is the one the POM names (for a JitPack name, `com.github.<user>:<repo>` or
+`com.github.<user>.<repo>:<module>`, that repository; a JitPack version that is a commit is that commit), the commit the
 tag of the version, found as for PyPI (`gradleTag`). The build is the
 repository's own: Gradle when it has a wrapper or Gradle build files, Maven
 when it has a `pom.xml` at the top and the published file says Maven made it

@@ -301,6 +301,10 @@ test('gradleSourceOf: the repository the POM names, a JitPack name\'s own, a Jit
   assert.equal(resolved, 1, 'kept');
   const c = await gradleSourceOf(db, 'com.github.komputing:kethereum', 'abc1234def', { resolve, lsRemote: async () => new Map() });
   assert.deepEqual(await c.tagOf(), { ref: 'abc1234def', commit: null, unlisted: null }, 'a JitPack version that is a commit');
+  const kit = await gradleSourceOf(db, 'com.github.horizontalsystems.bitcoin-kit-android:ecashkit', '1f581d1', { resolve, lsRemote: async () => new Map() });
+  assert.equal(kit.repoUrl, 'https://github.com/horizontalsystems/bitcoin-kit-android', 'one module of a repository that builds several');
+  assert.deepEqual(await kit.tagOf(), { ref: '1f581d1', commit: null, unlisted: null });
+  assert.equal((await gradleSourceOf(db, 'com.github.x.y.z:m', '1.0', { resolve, lsRemote })).repoUrl, 'https://github.com/x/y.z', 'a repository name may have a dot, a user name not');
   assert.equal(await gradleSourceOf(db, 'org.x:none', '1.0', { resolve, lsRemote }), null);
   const d = await gradleSourceOf(db, 'com.github.komputing:kethereum', '20210101', { resolve, lsRemote: async () => new Map() });
   assert.equal((await d.tagOf()).ref, null, 'digits alone are a date, not a commit');
