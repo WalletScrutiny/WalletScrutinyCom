@@ -14,6 +14,7 @@ import { failureLine, CLONE_IMAGE } from '../source_analysis/rebuildNpm.mjs';
 import { resolveRepo } from '../source_analysis/sourceRepos.mjs';
 import { lsRemoteTags } from '../source_analysis/sourceIdentity.mjs';
 import { sandboxArgs, runPhase, removeTree, CONTAINER_CLI, LIMITS } from './sandbox.mjs';
+import { DATA_DIR } from './db.mjs';
 import { boundedLog } from './rebuild.mjs';
 import { zipFiles, pipTag, pipDiffNote } from './rebuild-pip.mjs';
 
@@ -29,9 +30,22 @@ export const PROXY_SCRIPT = fs.readFileSync(new URL('./gradle-proxy.js', import.
 // The JDKs and Maven (config/dep-rebuilder-jdk.Containerfile); built on the host, see README "Maven and Gradle".
 export const GRADLE_IMAGE = process.env.DEP_REBUILDER_GRADLE_IMAGE || 'localhost/dep-rebuilder-jdk:1';
 // What the build step can reach through the proxy: Maven repositories, the Android SDK (dl.google.com) and Kotlin/Native's compiler.
+// (redirector.kotlinlang.org: the Maven repository of Kotlin's development builds, which a Compose 1.9 build asks for
+// its compiler plugin; it answers with a redirect to the CloudFront name after it.)
 export const ALLOWED_HOSTS = ['repo1.maven.org', 'repo.maven.apache.org', 'dl.google.com', 'maven.google.com', 'plugins.gradle.org', 'plugins-artifacts.gradle.org',
   'jitpack.io', 'jcenter.bintray.com', 'oss.sonatype.org', 's01.oss.sonatype.org', 'central.sonatype.com', 'repo.gradle.org',
-  'maven.pkg.jetbrains.space', 'packages.jetbrains.team', 'cache-redirector.jetbrains.com', 'download.jetbrains.com', 'download-cdn.jetbrains.com'];
+  'maven.pkg.jetbrains.space', 'packages.jetbrains.team', 'cache-redirector.jetbrains.com', 'download.jetbrains.com', 'download-cdn.jetbrains.com',
+  'redirector.kotlinlang.org', 'db2uklzeiyqq6.cloudfront.net'];
+// Maven Central under its two names: the proxy answers these from a cache (gradle-proxy.js). Maven Central blocks an
+// address that downloads too much (HTTP 429), and every build starts with empty caches of its own.
+export const CACHED_HOSTS = ['repo1.maven.org', 'repo.maven.apache.org'];
+// Hosts of the list that no longer exist: the proxy answers "not found" for them, so that Gradle goes on to the next
+// repository of a build that still names one (Compose 1.9 lists maven.pkg.jetbrains.space before the repository that
+// has its compiler), as it does without a proxy. A 502 would end the build.
+export const GONE_HOSTS = ['maven.pkg.jetbrains.space'];
+export const MAVEN_CACHE_DIR = process.env.DEP_REBUILDER_MAVEN_CACHE || path.join(DATA_DIR, 'maven-cache');
+const MAVEN_CACHE_BYTES = Number(process.env.DEP_REBUILDER_MAVEN_CACHE_GB || 20) * 2 ** 30;
+const HOUR = 3600 * 1000;
 // A Gradle build is a bigger thing than a package's: more memory, disk (its caches and the Android SDK) and time.
 export const GRADLE_LIMITS = {
   ...LIMITS,
@@ -40,6 +54,7 @@ export const GRADLE_LIMITS = {
   diskBytes: Number(process.env.DEP_REBUILDER_GRADLE_DISK_GB || 20) * 2 ** 30,
   phaseMs: Number(process.env.DEP_REBUILDER_GRADLE_PHASE_MIN || 45) * 60 * 1000,
 };
+export const RECIPE_SANDBOX = 'clone+tools: network, no code of the repository runs; build: the recipe\'s commands, only Maven repositories, through a proxy';
 const MAX_FILE_BYTES = 256 * 2 ** 20;
 const MAX_OUTPUTS = 400;
 const MAX_ARTIFACT_BYTES = 1024 * 2 ** 20; // a jar or aar unpacked, the jars inside an aar included
@@ -234,13 +249,16 @@ export function gradleTag(tags, name, version, repoUrl = '') {
  * com.github.<user>.<repo>:<module>, the repository it names) and the tag of this version. A JitPack version can
  * be a commit: then that commit.
  */
-export async function gradleSourceOf(db, name, version, { resolve = resolveRepo, lsRemote = lsRemoteTags } = {}) {
+export async function gradleSourceOf(db, name, version, { resolve = resolveRepo, lsRemote = lsRemoteTags, cacheDir = MAVEN_CACHE_DIR } = {}) {
   let src = db.prepare(`SELECT repo_url FROM sources WHERE ecosystem = 'gradle' AND name = ?`).get(name);
   if (!src) {
     // (JitPack names one module of a repository that builds several com.github.<user>.<repo>:<module>; a GitHub user name has no dot)
     const jitpack = /^com\.github\.([A-Za-z0-9][A-Za-z0-9-]{0,38})(?:\.([A-Za-z0-9][\w.-]{0,99}))?:([A-Za-z0-9][\w.-]{0,99})$/.exec(name);
-    // (a lookup that fails throws, as for PyPI: only a POM that names no repository is stored as none)
-    let r = await resolve({ ecosystem: 'gradle', name, version: version.split('@')[0] }).catch((e) => { if (jitpack) return {}; throw e; });
+    // (a lookup that fails throws, as for PyPI: only a POM that names no repository is stored as none; the POM is
+    // Maven Central's first, which is not asked while it is left alone after a 429, and whose 429 here starts that)
+    const blocked = centralBlockedUntil(cacheDir);
+    if (blocked) throw blockedError(blocked);
+    let r = await resolve({ ecosystem: 'gradle', name, version: version.split('@')[0] }).catch((e) => { const c = centralRefusal(e, cacheDir); if (c === e && jitpack) return {}; throw c; });
     if (!r.url && jitpack) r = { url: `https://github.com/${jitpack[1]}/${jitpack[2] || jitpack[3]}` };
     db.prepare(`INSERT OR REPLACE INTO sources (ecosystem, name, repo_url) VALUES ('gradle', ?, ?)`).run(name, r.url || null);
     src = { repo_url: r.url || null };
@@ -281,6 +299,64 @@ export function downloadedItself(workDir, name, version, ext) {
   return false;
 }
 
+const blockFile = (cacheDir) => path.join(cacheDir, 'central-blocked.json');
+/** Until when (ms) Maven Central is left alone after it answered "too many requests", 0 when it is not. */
+export function centralBlockedUntil(cacheDir = MAVEN_CACHE_DIR, now = Date.now()) {
+  try { const until = Number(JSON.parse(fs.readFileSync(blockFile(cacheDir), 'utf8')).until); return until > now ? until : 0; } catch { return 0; }
+}
+/**
+ * Maven Central answered 429: no Gradle or Maven build for an hour, and twice as long each time it does so again
+ * within two days, up to a day. (Its blocks grow when the downloads go on, and asking harder makes them longer.)
+ * A 429 while the wait is already on (a build that was running when another one noted it) changes nothing.
+ */
+export function noteCentralBlock(cacheDir = MAVEN_CACHE_DIR, now = Date.now()) {
+  let hours = 1;
+  try {
+    const b = JSON.parse(fs.readFileSync(blockFile(cacheDir), 'utf8'));
+    if (Number(b.until) > now) return Number(b.until);
+    if (now - Number(b.at) < 48 * HOUR && Number(b.hours) >= 1) hours = Math.min(24, Number(b.hours) * 2);
+  } catch { /* the first */ }
+  fs.mkdirSync(cacheDir, { recursive: true });
+  fs.writeFileSync(blockFile(cacheDir), JSON.stringify({ at: now, hours, until: now + hours * HOUR }));
+  return now + hours * HOUR;
+}
+const blockedError = (until) => new Error(`Maven Central answered "too many requests" (HTTP 429): Gradle and Maven builds wait until ${new Date(until).toISOString()}`);
+/** The error of a lookup at Maven Central: when it is a 429, the block is noted and the error says until when; any other as it is. */
+const centralRefusal = (e, cacheDir) => (/^https:\/\/repo1\.maven\.org\/\S*: HTTP 429$/.test(e?.message || '') ? blockedError(noteCentralBlock(cacheDir)) : e);
+
+/**
+ * Keeps the cache of Maven Central's files under `maxBytes`: the files not read for the longest go first, down to
+ * nine tenths. Also what a stopped proxy left half written, and "not found" notes past their day. Returns { bytes, removed }.
+ */
+export function pruneMavenCache(cacheDir = MAVEN_CACHE_DIR, maxBytes = MAVEN_CACHE_BYTES, now = Date.now()) {
+  const files = [];
+  let bytes = 0, removed = 0;
+  const drop = (f) => { try { fs.rmSync(f.path, { force: true }); bytes -= f.size; removed++; } catch { /* next time */ } };
+  for (const host of CACHED_HOSTS) {
+    let dirs = [];
+    try { dirs = fs.readdirSync(path.join(cacheDir, host)); } catch { continue; }
+    for (const d of dirs) {
+      let names = [];
+      try { names = fs.readdirSync(path.join(cacheDir, host, d)); } catch { continue; }
+      for (const n of names) {
+        const p = path.join(cacheDir, host, d, n);
+        let st;
+        try { st = fs.lstatSync(p); } catch { continue; }
+        if (!st.isFile()) continue;
+        const f = { path: p, size: st.size, read: st.atimeMs };
+        bytes += st.size;
+        if ((n.endsWith('.tmp') && now - st.mtimeMs > HOUR) || (n.endsWith('.404') && now - st.mtimeMs > 24 * HOUR)) drop(f);
+        else files.push(f);
+      }
+    }
+  }
+  if (bytes > maxBytes) {
+    files.sort((a, b) => a.read - b.read);
+    for (const f of files) { if (bytes <= maxBytes * 0.9) break; drop(f); }
+  }
+  return { bytes, removed };
+}
+
 /**
  * The build's network: internal, without DNS, on a subnet of its own (tried until one is free), so that the proxy
  * has an address known before it starts. Returns { subnet, proxy } (the proxy's address).
@@ -296,13 +372,20 @@ export function makeNetwork(cli, name) {
   throw new Error(`${cli} network create --internal ${name} failed`);
 }
 
-/** The proxy: a container on the build's internal network, at `ip`, and on the default one. Returns { stop() }. */
-async function startProxy({ cli, net, ip, name, workDir, logFile }) {
+/**
+ * The proxy: a container on the build's internal network, at `ip`, and on the default one. It alone has the cache
+ * of Maven Central's files (`cacheDir`), and no code of a repository runs in it. Returns { stop(), certificate,
+ * cacheSaid() }: the certificate the build has to trust for the hosts the proxy answers itself (null: none), and
+ * how many requests the cache and Maven Central answered so far. Throws when it does not start.
+ */
+async function startProxy({ cli, net, ip, name, workDir, logFile, cacheDir }) {
   const proxyDir = path.join(workDir, '..', 'proxy');
   fs.mkdirSync(proxyDir, { recursive: true });
-  const args = sandboxArgs({ image: CLONE_IMAGE, name, workDir: proxyDir, env: { ALLOWED_HOSTS: ALLOWED_HOSTS.join(',') }, network: net, cli, limits: { ...LIMITS, memory: '256m', cpus: '1', pids: '64' }, script: 'exec node -e "$PROXY"' });
+  fs.mkdirSync(cacheDir, { recursive: true });
+  for (const f of ['ready.json', 'cache.json']) fs.rmSync(path.join(proxyDir, f), { force: true });
+  const args = sandboxArgs({ image: CLONE_IMAGE, name, workDir: proxyDir, env: { ALLOWED_HOSTS: ALLOWED_HOSTS.join(','), CACHED_HOSTS: CACHED_HOSTS.join(','), GONE_HOSTS: GONE_HOSTS.join(','), CACHE_DIR: '/cache', STATE_DIR: '/work' }, network: net, cli, limits: { ...LIMITS, memory: '256m', cpus: '1', pids: '64' }, script: 'exec node -e "$PROXY"' });
   // (the script goes in by name: the proxy's code as an environment variable, so bash -c gets no quotes to parse)
-  args.splice(args.indexOf(CLONE_IMAGE), 0, '-e', `PROXY=${PROXY_SCRIPT}`, '--ip', ip);
+  args.splice(args.indexOf(CLONE_IMAGE), 0, '-e', `PROXY=${PROXY_SCRIPT}`, '--ip', ip, '-v', `${path.resolve(cacheDir)}:/cache:rw`);
   const out = fs.openSync(logFile, 'a');
   const child = spawn(cli, args, { stdio: ['ignore', out, out] });
   fs.closeSync(out);
@@ -311,7 +394,14 @@ async function startProxy({ cli, net, ip, name, workDir, logFile }) {
     if (spawnSync(cli, ['network', 'connect', cli === 'docker' ? 'bridge' : 'podman', name], { stdio: 'ignore' }).status === 0) break;
     await new Promise(r => setTimeout(r, 200));
   }
-  return { stop: () => { spawnSync(cli, ['rm', '-f', '-t', '0', name], { stdio: 'ignore' }); child.kill('SIGKILL'); } };
+  const stop = () => { spawnSync(cli, ['rm', '-f', '-t', '0', name], { stdio: 'ignore' }); child.kill('SIGKILL'); };
+  const state = (file) => { try { const st = fs.lstatSync(path.join(proxyDir, file)); return st.isFile() && st.size < 65536 ? JSON.parse(fs.readFileSync(path.join(proxyDir, file), 'utf8')) : null; } catch { return null; } };
+  // It says when it listens (ready.json), and with which certificate.
+  let ready = null;
+  for (let i = 0; i < 300 && !(ready = state('ready.json')); i++) await new Promise(r => setTimeout(r, 100));
+  if (!ready) { stop(); throw new Error('the proxy of the build did not start'); }
+  const certificate = typeof ready.certificate === 'string' && /^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]{100,4000}-----END CERTIFICATE-----\n?$/.test(ready.certificate) ? ready.certificate : null;
+  return { stop, certificate, cacheSaid: () => state('cache.json') };
 }
 
 /**
@@ -319,10 +409,13 @@ async function startProxy({ cli, net, ip, name, workDir, logFile }) {
  * failure happened: source, clone, tools (the steps that need the network, which the service tries a second
  * time later), build or compare. `unsupported`: no Maven repository we read has the version as a jar or aar.
  */
-export async function rebuildGradle({ name, version, source, workRoot, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS }) {
-  const skip = (note) => ({ ecosystem: 'gradle', name, version, result: 'unsupported', note, phase: 'source', seconds: 0 });
+export async function rebuildGradle({ name, version, source, workRoot, recipe = null, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS, cacheDir = MAVEN_CACHE_DIR }) {
+  const skip = (note) => ({ ecosystem: 'gradle', name, version, result: 'unsupported', note, phase: 'source', seconds: 0, ...(recipe ? { recipe: recipe.key, recipeEvent: recipe.event || null } : {}) });
   if (!isGradleName(name) || !isGradleVersion(version)) return skip('Not a Maven name and version');
-  const where = await findArtifact(name, version, fetchImpl);
+  // (thrown, here and below, so no result is kept: a build Maven Central refused to serve says nothing about the artifact)
+  const blocked = centralBlockedUntil(cacheDir);
+  if (blocked) throw blockedError(blocked);
+  const where = await findArtifact(name, version, fetchImpl).catch((e) => { throw centralRefusal(e, cacheDir); });
   if (where.none) return skip(where.none);
   // (thrown, so no result is kept: the version is tried again once the image is there)
   if (!gradleImageExists(cli)) throw new Error(`the image ${GRADLE_IMAGE} is not built on this host (README, "Maven and Gradle")`);
@@ -330,14 +423,14 @@ export async function rebuildGradle({ name, version, source, workRoot, fetchImpl
   const dir = path.join(workRoot, slug);
   removeTree(dir);
   try {
-    return await rebuildIn(dir, { name, version, source, where, slug, fetchImpl, cli, limits });
+    return await rebuildIn(dir, { name, version, source, where, slug, recipe, fetchImpl, cli, limits, cacheDir });
   } catch (e) {
     removeTree(dir);
     throw e;
   }
 }
 
-async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, cli, limits }) {
+async function rebuildIn(dir, { name, version, source, where, slug, recipe, fetchImpl, cli, limits, cacheDir }) {
   const { ext, url } = where;
   const v = version.split('@')[0];
   const workDir = path.join(dir, 'work'), outDir = path.join(dir, 'out');
@@ -351,7 +444,8 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   if (where.sha1 && createHash('sha1').update(registryBuf).digest('hex') !== where.sha1) throw new Error(`${name}@${version}: the downloaded file does not have the repository's checksum`);
   const x = sha256(registryBuf);
   const row = { ecosystem: 'gradle', name, version, sha256: x, artifact: path.basename(url), commit: null, ref: null, repoUrl: source?.repoUrl || null, toolchain: null,
-    sandbox: 'clone+tools: network, no code of the repository runs; build: only Maven repositories, through a proxy', log: logFile };
+    sandbox: recipe ? RECIPE_SANDBOX : 'clone+tools: network, no code of the repository runs; build: only Maven repositories, through a proxy', log: logFile,
+    ...(recipe ? { recipe: recipe.key, recipeEvent: recipe.event || null } : {}) };
   const done = (result, note, phase = null) => {
     removeTree(workDir);
     removeTree(path.join(dir, 'proxy'));
@@ -369,11 +463,11 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   }
   row.ref = tag.ref; row.commit = tag.commit;
   const hints = publishedHints(published);
-  fs.writeFileSync(logFile, `== ${name}@${version} ${url} sha256 ${x}\n== image ${GRADLE_IMAGE}\n`);
+  fs.writeFileSync(logFile, `== ${name}@${version} ${url} sha256 ${x}\n== image ${GRADLE_IMAGE}\n${recipe ? `== recipe ${recipe.key} ${recipe.repo} ${tag.ref}\n` : ''}`);
   const cname = `dr-${process.pid}-${slug.replace(/[^a-zA-Z0-9.-]/g, '_')}`.slice(0, 90);
   const net = { name: `${cname}-net`, made: null };
   const HOW = { clone: 'network, git only', tools: 'network, no code of the repository runs', build: 'only Maven repositories, through the proxy' };
-  const env = { REPO: source.repoUrl, REF: tag.ref, NAME: name, HINT_JDK: String(hints.jdk || 0), HINT_WHY: hints.why, MADE_BY: hints.madeBy };
+  const env = { REPO: source.repoUrl, REF: tag.ref, NAME: name, HINT_JDK: String(hints.jdk || 0), HINT_WHY: hints.why, MADE_BY: hints.madeBy, AT: recipe?.dir || '' };
   // Each run of a phase logs to a file of its own, read whole (head and tail when it is long) and then added to
   // build.log: what is read of a run is that run's, however long the runs before it were.
   const said_ = {};
@@ -403,6 +497,7 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   const cloned = logOf('clone').split('\n').map(l => /^commit ([0-9a-f]{40})(?: |$)/.exec(l)?.[1]).find(Boolean);
   if (cloned) row.commit = cloned;
   const tool = said(/^== tool (gradle|maven|none)$/);
+  if (recipe && tool !== 'gradle') return done('failed', `The repository has no Gradle build ${recipe.dir ? `in ${recipe.dir}` : 'at its top'}`, 'clone');
   if (tool !== 'gradle' && tool !== 'maven') return done('failed', 'The repository has neither a Gradle wrapper nor a pom.xml at its top', 'clone');
   const at = said(/^== project directory: (.+)$/);
   if (!at || !plainPath(at)) return done('failed', 'The clone step did not say where the build starts', 'clone');
@@ -424,9 +519,11 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   // The build's own network: internal, so the proxy is the only host on it that leads anywhere, and without DNS
   // (podman's resolver answers names of the world on an internal network too: a way out by DNS queries). The
   // build finds the proxy by an /etc/hosts line.
+  pruneMavenCache(cacheDir);
   net.made = makeNetwork(cli, net.name);
   const proxyLog = path.join(dir, 'proxy.log');
-  const proxy = await startProxy({ cli, net: net.name, ip: net.made.proxy, name: `${cname}-proxy`, workDir, logFile: proxyLog });
+  const proxy = await startProxy({ cli, net: net.name, ip: net.made.proxy, name: `${cname}-proxy`, workDir, logFile: proxyLog, cacheDir })
+    .catch((e) => { spawnSync(cli, ['network', 'rm', '-f', net.name], { stdio: 'ignore' }); throw e; });
   try {
     // Tries: the JDK named, then the one a failed build asks for; publishToMavenLocal, else what the build has instead.
     const tried = [], triedJdks = new Set();
@@ -434,12 +531,25 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
     for (let attempt = 0; attempt < 5; attempt++) {
       triedJdks.add(jdk);
       tried.push(`${tool === 'gradle' ? `Gradle ${gradle}` : 'Maven'}, JDK ${jdk}${task && task !== 'publishToMavenLocal' ? `, ${task}` : ''}`);
-      run = await runIn('build', { TOOL: tool, DIR: at === '.' ? '' : at, JDK: String(jdk), TASK: task, PROXY: 'proxy:3128', DUMMY_ENV: dummy.join(' ') }, ['--add-host', `proxy:${net.made.proxy}`, ...(cli === 'docker' ? [] : ['--dns', 'none'])]);
+      // (a recipe: its commands instead of the task, once; what they are told is the artifact and the tag)
+      const told = recipe ? { RECIPE_BUILD: recipe.build.join('\n'), VERSION: v } : {};
+      run = await runIn('build', { TOOL: tool, DIR: at === '.' ? '' : at, JDK: String(jdk), TASK: recipe ? '' : task, PROXY: 'proxy:3128', PROXY_CERT: proxy.certificate || '', DUMMY_ENV: dummy.join(' '), ...told }, ['--add-host', `proxy:${net.made.proxy}`, ...(cli === 'docker' ? [] : ['--dns', 'none'])]);
+      // Maven Central refused a download (the proxy says so): it is left alone for a while, and unless the artifact
+      // came out reproduced all the same, this build says nothing about it. No further try either.
+      const refused429 = fs.existsSync(proxyLog) && /^== proxy cache: \S+ answered 429 /m.test(boundedLog(proxyLog));
+      if (refused429 && (run.timedOut || run.tooBig)) throw blockedError(noteCentralBlock(cacheDir));
       if (stopped(run, 'build')) return stopped(run, 'build');
       const log = logOf('build');
+      if (recipe) {
+        // The Java the recipe's last gradle call ran on (the commands may choose another JDK of the image): gradle-sandbox.sh
+        // says it once more after the build, where a long log is not cut and nothing the build prints can follow.
+        const ran = /^== recipe java \S+ version "(?:1\.)?(\d{1,2})[."]/m.exec(log.slice(log.lastIndexOf('\n== build exit ') + 1))?.[1];
+        tried[tried.length - 1] = `Gradle ${gradle}, JDK ${ran || jdk}`;
+      }
       const exit = Number([...log.matchAll(/^== build exit (\d+)$/gm)].pop()?.[1] ?? run.code); // (the script's line is the last: the build's own output comes before it)
       if (downloadedItself(workDir, name, v, ext)) return done('failed', `The build downloaded ${name}:${v} itself from a Maven repository: what it made proves nothing`, 'build');
-      for (const c of readOutputs(outDir)) {
+      // (a recipe's build that failed made nothing to judge: what it left before it stopped is no statement about the artifact)
+      for (const c of recipe && exit !== 0 ? [] : readOutputs(outDir)) {
         if (c.unreadable) { unreadable ??= c.unreadable; continue; }
         let cmp;
         try { cmp = compareArtifacts(published, artifactFiles(c.buf), registryBuf, c.buf); } catch (e) { unreadable ??= `The rebuilt file could not be read: ${String(e.message).slice(0, 120)}`; continue; }
@@ -449,8 +559,13 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
         if (!best || differing(cmp) < differing(best) || (differing(cmp) === differing(best) && cmp.identical && !best.identical)) { best = cmp; bestTry = { path: c.path, attempt }; }
       }
       if (best) fs.appendFileSync(logFile, `== closest so far: ${bestTry.path} ${JSON.stringify({ ...best, missing: best.missing.slice(0, 50), extra: best.extra.slice(0, 50), changed: best.changed.slice(0, 50), lineEndings: best.lineEndings.slice(0, 50) }).slice(0, 20000)}\n`);
+      if (refused429) {
+        const until = noteCentralBlock(cacheDir);
+        if (!(best && gradleReproducedNote(best, ext))) throw blockedError(until);
+      }
       if (best && gradleReproducedNote(best, ext)) break;
       if (exit !== 0 && !(task === 'assemble' && lastFailure)) lastFailure = gradleFailureLine(log.replace(/^=== phase .*$/m, ''));
+      if (recipe) break; // the publisher's build as the recipe writes it down: no other JDK, no other task
       const asked = exit !== 0 ? jdkAskedFor(log, jdk) : null;
       if (asked && !triedJdks.has(asked)) { jdk = asked; continue; }
       // Classes that came out different: javac and kotlinc write other bytecode on another JDK. The next JDK the clone step named.
@@ -460,11 +575,13 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
       if (tool === 'gradle' && !best && task !== 'assemble') { task = 'assemble'; continue; } // what a project builds when its publications cannot be made here (signing, other platforms)
       break;
     }
-    row.toolchain = `${tried[bestTry && gradleReproducedNote(best, ext) ? bestTry.attempt : tried.length - 1]}${jdkWhy ? ` (JDK: ${jdkWhy})` : ''}`;
+    row.toolchain = `${tried[bestTry && gradleReproducedNote(best, ext) ? bestTry.attempt : tried.length - 1]}${recipe ? '' : jdkWhy ? ` (JDK: ${jdkWhy})` : ''}`;
     const proxySaid = fs.existsSync(proxyLog) ? boundedLog(proxyLog) : '';
-    fs.appendFileSync(logFile, `\n=== proxy\n${proxySaid}`);
+    const cache = proxy.cacheSaid();
+    fs.appendFileSync(logFile, `\n=== proxy\n${proxySaid}${cache ? `== proxy cache: ${Number(cache.cache) || 0} requests answered from the cache, ${Number(cache.central) || 0} by Maven Central\n` : ''}`);
     const refused = [...new Set([...proxySaid.matchAll(/^== proxy refused (\S{1,100})$/gm)].map(m => m[1]))];
-    const blocked = refused.length ? `; the proxy refused ${refused.slice(0, 3).join(', ')}${refused.length > 3 ? ` and ${refused.length - 3} more` : ''}` : '';
+    const over = /^== proxy cache: over the limit of (\d{1,9}) requests /m.exec(proxySaid)?.[1];
+    const blocked = `${refused.length ? `; the proxy refused ${refused.slice(0, 3).join(', ')}${refused.length > 3 ? ` and ${refused.length - 3} more` : ''}` : ''}${over ? `; the build asked Maven Central more than ${over} times, the rest was refused` : ''}`;
     if (!best) {
       if (unreadable) return done('failed', unreadable, 'compare');
       return done('failed', `build failed: ${(lastFailure || 'it made no jar or aar with the files of this one').slice(0, 200)}${blocked}`.slice(0, 400), 'build');
@@ -493,4 +610,18 @@ function* readOutputs(outDir) {
     if (st.size > MAX_FILE_BYTES) { yield { unreadable: `The rebuilt file is larger than ${MAX_FILE_BYTES / 2 ** 20} MB` }; continue; }
     yield { path: shown, buf: fs.readFileSync(p) };
   }
+}
+
+/**
+ * One artifact the way a recipe says (recipes.mjs, ecosystem gradle): the recipe's repository at `ref` instead of
+ * what the POM names, its directory, and its commands in the build step instead of publishToMavenLocal. Everything
+ * else is rebuildGradle's: the steps, the proxy, the comparison. Takes and returns what a recipe build does
+ * (recipe-jobs.mjs): `packages` is one artifact, `rows` its row.
+ */
+export async function rebuildGradleWithRecipe({ recipe, ref, commit = null, packages, workRoot, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS, cacheDir = MAVEN_CACHE_DIR }) {
+  if (packages.length !== 1) throw new Error('a gradle recipe builds one artifact at a time');
+  const [{ name, version }] = packages;
+  const source = { repoUrl: recipe.repo, tagOf: async () => ({ ref, commit: isCommit(commit) ? commit : null, unlisted: null }) };
+  const row = await rebuildGradle({ name, version, source, workRoot, recipe, fetchImpl, cli, limits, cacheDir });
+  return { log: row.log || null, out: row.log ? path.join(path.dirname(row.log), 'out') : null, seconds: row.seconds, rows: [row] };
 }

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "jetbrains-compose-core",
+  "ecosystem": "gradle",
+  "repo": "https://github.com/JetBrains/compose-multiplatform-core",
+  "packages": [
+    "org.jetbrains.compose.ui:*",
+    "org.jetbrains.compose.foundation:*",
+    "org.jetbrains.compose.animation:*",
+    "org.jetbrains.compose.runtime:*",
+    "org.jetbrains.compose.material:*",
+    "org.jetbrains.compose.annotation-internal:annotation",
+    "org.jetbrains.compose.collection-internal:collection"
+  ],
+  "except": [
+    "*-desktop",
+    "*-android-debug",
+    "*-jvm",
+    "*:ui-uikit",
+    "*:material-icons-*"
+  ],
+  "versions": {
+    "min": "1.9.0",
+    "below": "1.13.0"
+  },
+  "ref": "v{version}",
+  "build": [
+    "if [ -f jbdeps/android-sdk/downloadAndroidSdk ]; then bash jbdeps/android-sdk/downloadAndroidSdk; fi",
+    "a=${ARTIFACT%-android}",
+    "if grep -q \"distributions/gradle-9\" gradle/wrapper/gradle-wrapper.properties; then export JAVA_HOME=/opt/jdk21; android=Android; else export JAVA_HOME=/opt/jdk17; android=AndroidRelease; fi",
+    "if grep -rqs '\"kotlinMultiplatformDecorated\"' buildSrc/private/src; then root=KotlinMultiplatformDecorated; else root=KotlinMultiplatform; fi",
+    "more=; if [ \"$android$root\" = AndroidKotlinMultiplatformDecorated ]; then more=--no-configure-on-demand; fi",
+    "if [ \"$a\" = ui-backhandler ]; then root=KotlinMultiplatform; fi",
+    "case \"$ARTIFACT\" in *-android) pub=$android;; *) pub=$root;; esac",
+    "case \"$GROUP\" in *-internal) g=${GROUP#org.jetbrains.compose.}; p=:${g%-internal}:$a;; *) g=${GROUP#org.jetbrains.}; p=:${g//./:}:$a;; esac",
+    "lib=COMPOSE",
+    "gradle --no-configuration-cache --no-build-cache $more \"$p:publish${pub}PublicationToMavenLocal\" -Pcompose.platforms=all \"-Pjetbrains.publication.version.COMPOSE=${REF#v}\" \"-Pjetbrains.publication.version.$lib=$VERSION\""
+  ],
+  "notes": "JetBrains builds these in its fork of the AndroidX repository. MULTIPLATFORM.md, \"Publishing\", has the command: ./gradlew :mpp:publishComposeJbToMavenLocal -Pcompose.platforms=all -Pjetbrains.publication.version.COMPOSE=… (one property per library group, buildSrc JetBrainsPublication.kt). That task publishes every module for every platform and wants a Mac; the recipe runs the one publication task behind it that makes the file. Which one, by release: the Android file is the androidRelease publication up to 1.10 and android from 1.11 (Gradle 9, JDK 21); the module file is kotlinMultiplatformDecorated while buildSrc still makes that publication (up to 1.11) and kotlinMultiplatform after, and always for a module without a redirect to androidx (ui-backhandler). A 1.11 build of one project stops on the redirect of a project it did not configure, so there all projects are configured, as in the release build. 1.9 has the Android SDK in the repository's own way: jbdeps/android-sdk/downloadAndroidSdk fetches it (dl.google.com), and the recipe runs that script where the tag has it. 1.9 and the tag v1.10.0-alpha01 ask for a development build of the Compose compiler (kotlin-compose-compiler-plugin-embeddable 2.1.22-338, 2.2.10-441), which Gradle finds in the repository listed after maven.pkg.jetbrains.space, a host that is gone: the proxy answers \"not found\" for that host (GONE_HOSTS in rebuild-gradle.mjs), so Gradle goes on to the next one (redirector.kotlinlang.org), as it does without a proxy. From v1.10.0-beta02 on the compiler is a release on Maven Central (kotlinComposeCompiler or kotlin in gradle/libs.versions.toml). Not covered: desktop, iOS and debug files; releases after 1.12 until one is tried; and 1.8 and older (1.7.0 downloads more from the host that is gone, and two of its modules do not build). Tried with 1.9.1 and 1.9.3 (ui, ui-backhandler-android) and with 1.10 to 1.12."
+}

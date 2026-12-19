@@ -12,14 +12,14 @@
 //   node index.mjs status                                               tally of results and verdicts
 //   node index.mjs verdicts [--verdict V] [--top N]                     results with what they say (db.mjs VERDICTS), most wallets first
 //   node index.mjs run --recipe ID [--top N] [--retry]                  build the next N commits a recipe covers
-//   node index.mjs try RECIPE.json (--version V | --package name@version...)   run a recipe being written; nothing is saved, the rebuilt tarballs are kept
+//   node index.mjs try RECIPE.json (--version V | --package name@version...)   run a recipe being written; nothing is saved, the rebuilt tarballs are kept (a Gradle recipe: --package gradle:group:artifact@version, the jars and aars are kept)
 //   node index.mjs recipes                                              the recipes in use: recipes/ and those signed by the listed authors
 //   node index.mjs publish RECIPE.json                                  sign a recipe (DEP_RECIPE_NSEC) and send it to the relays
 import fs from 'fs';
 import path from 'path';
 import minimist from 'minimist';
 import { openDb, saveCandidates, pending, saveRebuild, tally, verdicts, VERDICTS, WORK_DIR, DB_PATH, DATA_DIR, ECOSYSTEMS, labelOf } from './db.mjs';
-import { loadRecipes, parseRecipe, covers, planJobs } from './recipes.mjs';
+import { loadRecipes, parseRecipe, covers, planJobs, RECIPE_ECOSYSTEMS } from './recipes.mjs';
 import { nextRecipeJob, runRecipeJob } from './recipe-jobs.mjs';
 import { rebuildWithRecipe } from './rebuild-recipe.mjs';
 import { signedRecipes, recipesInUse, publishRecipe, loadAuthors } from './recipe-events.mjs';
@@ -32,7 +32,7 @@ import { syncGoogle } from './google.mjs';
 import { rebuildNpm, sourceOf } from './rebuild.mjs';
 import { rebuildCargo, cargoSourceOf } from './rebuild-cargo.mjs';
 import { rebuildPip, pipSourceOf } from './rebuild-pip.mjs';
-import { rebuildGradle, gradleSourceOf, gradleImageExists, GRADLE_IMAGE } from './rebuild-gradle.mjs';
+import { rebuildGradle, rebuildGradleWithRecipe, gradleSourceOf, gradleImageExists, centralBlockedUntil, GRADLE_IMAGE } from './rebuild-gradle.mjs';
 
 // Rootful podman would make a container escape a root compromise of this host.
 if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
@@ -53,6 +53,15 @@ if (['run', 'serve'].includes(cmd) && ecosystem.includes('gradle') && !gradleIma
   if (!ecosystem.length) process.exit(1);
 }
 const db = openDb();
+// What is built right now: while Maven Central is left alone after a "too many requests" (rebuild-gradle.mjs,
+// noteCentralBlock), everything but Maven artifacts.
+let saidBlocked = 0;
+const building = () => {
+  const until = ecosystem.includes('gradle') ? centralBlockedUntil() : 0;
+  if (!until) return ecosystem;
+  if (until !== saidBlocked) { saidBlocked = until; console.error(`gradle: Maven Central answered "too many requests" (HTTP 429), Maven artifacts wait until ${new Date(until).toISOString()}`); }
+  return ecosystem.filter(e => e !== 'gradle');
+};
 
 /**
  * Rebuild one candidate in the sandbox, keep its log, save the result. Throws when the registry
@@ -99,8 +108,10 @@ const named = (s) => {
   return { ecosystem: eco || argv.ecosystem || 'npm', name: rest.slice(0, at), version: rest.slice(at + 1), wallets: null };
 };
 
-const nextJob = (deferred, more = {}) => nextRecipeJob({ db, recipes, listTags: lsRemoteTags, deferred, scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), log: (m) => console.error(m), ...more });
-const runJob = (job, more = {}) => runRecipeJob({ db, job, build: rebuildWithRecipe, workRoot: WORK_DIR, ...more });
+// A recipe is npm's (one build of a commit, every package of it) or Gradle's (one artifact a build, rebuild-gradle.mjs).
+const buildOf = (recipe) => (recipe.ecosystem === 'gradle' ? rebuildGradleWithRecipe : rebuildWithRecipe);
+const nextJob = (deferred, more = {}) => nextRecipeJob({ db, recipes, listTags: lsRemoteTags, deferred, ecosystems: building(), scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), log: (m) => console.error(m), ...more });
+const runJob = (job, more = {}) => runRecipeJob({ db, job, build: buildOf(job.recipe), workRoot: WORK_DIR, ...more });
 
 async function syncAll() {
   const rows = await collectCandidates({ base: argv.export || EXPORT_BASE, releases: argv.releases, ecosystems: ECOSYSTEMS, log: console.error });
@@ -144,20 +155,29 @@ if (cmd === 'sync') {
   // For whoever writes a recipe: run it on named versions, show every package's result, save nothing.
   const recipe = parseRecipe(JSON.parse(fs.readFileSync(argv._[1], 'utf8')));
   const explicit = [].concat(argv.package || []).map(named);
-  const packages = explicit.length ? explicit : db.prepare(`SELECT name, version, wallets FROM candidates WHERE ecosystem = 'npm' AND version = ?`).all(String(argv.version || '')).filter(c => covers(recipe, c.name, c.version));
+  const stray = explicit.filter(p => p.ecosystem !== recipe.ecosystem);
+  if (stray.length) { console.error(`The recipe is for ${recipe.ecosystem}: name its versions ${recipe.ecosystem === 'npm' ? 'name@version' : `${recipe.ecosystem}:group:artifact@version`}.`); process.exit(1); }
+  if (recipe.ecosystem === 'gradle' && !gradleImageExists()) { console.error(`gradle: the image ${GRADLE_IMAGE} is not built on this host (README, "Maven and Gradle")`); process.exit(1); }
+  const packages = explicit.length ? explicit : db.prepare(`SELECT name, version, wallets FROM candidates WHERE ecosystem = ? AND version = ?`).all(recipe.ecosystem, String(argv.version || '')).filter(c => covers(recipe, c.name, c.version));
   if (!packages.length) { console.error('Nothing to build: name versions with --package name@version, or --version V after a sync (the versions wallets ship).'); process.exit(1); }
   const outside = packages.filter(p => !covers(recipe, p.name, p.version));
   if (outside.length) { console.error(`The recipe does not cover ${outside.map(p => `${p.name}@${p.version}`).join(', ')} (packages, versions).`); process.exit(1); }
   const { jobs, untagged } = planJobs(recipe, packages, await lsRemoteTags(recipe.repo));
-  for (const c of untagged) console.log(`✗ ${c.name}@${c.version}: The recipe's repository has no tag for this version`);
+  for (const c of untagged) console.log(`✗ ${labelOf({ ...c, ecosystem: recipe.ecosystem })}: The recipe's repository has no tag for this version`);
   const count = { failed: untagged.length };
-  for (const job of jobs) {
-    const r = await rebuildWithRecipe({ recipe, ref: job.ref, commit: job.commit, packages: job.packages, workRoot: path.join(WORK_DIR, 'try'), keep: true });
-    for (const row of r.rows) { count[row.result] = (count[row.result] || 0) + 1; console.log(`${mark(row.result)} ${row.name}@${row.version}: ${row.note}`); }
-    console.log(`== ${job.ref} (${r.rows[0]?.commit || 'not cloned'}) ${r.seconds}s; log ${r.log}; rebuilt tarballs ${r.out}/<n>.tgz, n = the "== pack <n> <directory>" lines of the log`);
+  // (a Gradle recipe builds one artifact at a time; what it built stays next to the log until the next try of that artifact)
+  for (const job of recipe.ecosystem === 'gradle' ? jobs.flatMap(j => j.packages.map(p => ({ ...j, packages: [p] }))) : jobs) {
+    // (thrown: nothing was built and nothing is said about the versions, as when Maven Central refuses downloads)
+    const r = await buildOf(recipe)({ recipe, ref: job.ref, commit: job.commit, packages: job.packages, workRoot: path.join(WORK_DIR, 'try'), keep: true })
+      .catch((e) => { count.error = (count.error || 0) + 1; console.error(`! ${job.packages.map(p => labelOf({ ...p, ecosystem: recipe.ecosystem })).join(', ')}: ${e.message}`); return null; });
+    if (!r) continue;
+    for (const row of r.rows) { count[row.result] = (count[row.result] || 0) + 1; console.log(`${mark(row.result)} ${labelOf(row)}: ${row.note}`); }
+    console.log(recipe.ecosystem === 'gradle'
+      ? `== ${job.ref} (${r.rows[0]?.commit || 'not cloned'}) ${r.seconds}s, ${r.rows[0]?.toolchain || 'not built'}; log ${r.log}; what the build made ${r.out}/<n>.jar or .aar, named in ${r.out}/list.txt`
+      : `== ${job.ref} (${r.rows[0]?.commit || 'not cloned'}) ${r.seconds}s; log ${r.log}; rebuilt tarballs ${r.out}/<n>.tgz, n = the "== pack <n> <directory>" lines of the log`);
   }
   console.log(JSON.stringify({ recipe: recipe.key, ...count }));
-  if (!count.reproduced || count.failed || count['not-covered']) process.exitCode = 2;
+  if (!count.reproduced || count.failed || count['not-covered'] || count.error) process.exitCode = 2;
 } else if (cmd === 'run') {
   const wanted = [].concat(argv.package || []).map(named);
   if (!wanted.length) await refreshRecipes();
@@ -179,10 +199,10 @@ if (cmd === 'sync') {
   if (removed) console.error(`removed ${removed} container(s) left by an earlier run`);
   await serveLoop({
     db, sync: syncAll, step: (c) => rebuildAndSave(c, { interrupted: () => stop }), log: (m) => console.error(m),
-    // (recipes are npm's)
-    recipes: ecosystem.includes('npm') ? { next: async (deferred) => { await refreshRecipes(); return nextJob(deferred); }, run: (job) => runJob(job, { interrupted: () => stop }), keys: recipeKeys } : null,
+    // (recipes are npm's and Gradle's; nextJob takes those of the ecosystems this run builds)
+    recipes: ecosystem.some(e => RECIPE_ECOSYSTEMS.includes(e)) ? { next: async (deferred) => { await refreshRecipes(); return nextJob(deferred); }, run: (job) => runJob(job, { interrupted: () => stop }), keys: recipeKeys } : null,
     publish: process.env.DEP_REBUILDER_PUBLISH_TARGET ? async () => publishFeed(db, path.join(DATA_DIR, 'site')) : null,
-    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), ecosystem,
+    scope: argv.scope, minWallets: Number(argv['min-wallets'] || 1), ecosystem: building,
     shouldStop: () => stop,
     sleep: (ms) => new Promise(res => { if (stop) return res(); const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; }),
   });

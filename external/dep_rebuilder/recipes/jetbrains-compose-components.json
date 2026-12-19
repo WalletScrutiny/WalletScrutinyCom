@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "jetbrains-compose-components",
+  "ecosystem": "gradle",
+  "repo": "https://github.com/JetBrains/compose-multiplatform",
+  "packages": [
+    "org.jetbrains.compose.components:components-resources",
+    "org.jetbrains.compose.components:components-resources-android",
+    "org.jetbrains.compose.components:components-ui-tooling-preview",
+    "org.jetbrains.compose.components:components-ui-tooling-preview-android"
+  ],
+  "versions": {
+    "min": "1.10.0",
+    "below": "1.13.0"
+  },
+  "ref": "v{version}",
+  "dir": "components",
+  "build": [
+    "export JAVA_HOME=/opt/jdk17",
+    "case \"$ARTIFACT\" in components-resources*) p=:resources:library;; *) p=:ui-tooling-preview:library;; esac",
+    "case \"$ARTIFACT\" in *-android) pub=AndroidRelease;; *) pub=KotlinMultiplatform;; esac",
+    "gradle --no-configuration-cache --no-build-cache \"-Pcompose.version=$VERSION\" \"-Pdeploy.version=$VERSION\" \"$p:publish${pub}PublicationToMavenLocal\""
+  ],
+  "notes": "The components directory of compose-multiplatform is a Gradle build of its own (components/gradlew); it takes the version to publish as deploy.version and the Compose it builds against as compose.version (components/gradle.properties, settings.gradle.kts). The release sets both to the release's version: the published POM depends on runtime and foundation of that version. The Android file is the androidRelease publication, the module file the kotlinMultiplatform one. Tried with 1.10.1, 1.10.2, 1.11.1 and 1.12.0."
+}

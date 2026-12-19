@@ -9,7 +9,7 @@ const HOUR = 3600 * 1000;
 /**
  * Injected so the loop can be tested without containers or a network:
  *   sync()          refresh candidates and Google's list
- *   step(candidate) rebuild one version (of any of `ecosystem`, one or a list) and save the result; may throw
+ *   step(candidate) rebuild one version (of any of `ecosystem`: one, a list, or a function that says which right now) and save the result; may throw
  *   sleep(ms)       resolves early when the loop is asked to stop
  *   recipes         { next(deferred), run(job), keys() }: the next build of a recipe (one commit of a
  *                   repository, many packages; `key` names it) and running it. These come before
@@ -58,7 +58,7 @@ export async function serveLoop({ db, sync, step, sleep, shouldStop, publish = n
       }
       continue;
     }
-    const next = pending(db, { ecosystem, limit: deferred.size + 1, scope, minWallets, recipeKeys: recipes?.keys?.() ?? null }).find(c => !deferred.has(labelOf(c)));
+    const next = pending(db, { ecosystem: typeof ecosystem === 'function' ? ecosystem() : ecosystem, limit: deferred.size + 1, scope, minWallets, recipeKeys: recipes?.keys?.() ?? null }).find(c => !deferred.has(labelOf(c)));
     if (dirty && (now() - lastPublish >= publishEveryMs || !next)) await publishNow();
     if (!next) { await sleep(Math.min(idleMs, Math.max(nextSyncAt - now(), 1000))); continue; }
     try {

@@ -8,10 +8,12 @@
 #   == jdk also <n>                     another JDK to try when the classes come out different
 #   == env <NAME>                       a variable the build scripts read that looks like a credential
 # Arguments: the checkout, then the JDK the published file names (0: none) and why, then "maven" when the
-# published file says Maven made it. Has no single quote: it is passed to python -c in single quotes.
+# published file says Maven made it, then the directory a recipe names as the start of the build (none: found
+# here). Has no single quote: it is passed to python -c in single quotes.
 import os, re, sys
 
 src, hint_jdk, hint_why, made_by = sys.argv[1], int(sys.argv[2] or 0), sys.argv[3], sys.argv[4]
+at = sys.argv[5] if len(sys.argv) > 5 else ""
 JDKS = [8, 11, 17, 21, 25]  # the JDKs of the build image (dep-rebuilder-jdk.Containerfile)
 SKIP = re.compile(r"^(examples?|samples?|demos?|tests?|docs?|\.(?!github$).*|node_modules|build)$", re.I)
 MAX_READ = 1 << 20
@@ -48,7 +50,16 @@ wrappers = sorted((p for p in every if os.path.basename(p) == "gradlew" and not 
 plain = lambda f: os.path.isfile(os.path.join(src, f)) and not os.path.islink(os.path.join(src, f))
 pom = plain("pom.xml")
 gradle_build = any(plain(f) for f in ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"])
-if pom and (made_by == "maven" or not (wrappers or gradle_build)):
+if at:
+    # A recipe says where its Gradle build starts: that directory of the checkout, reached through no link.
+    inside = not os.path.isabs(at) and os.path.realpath(os.path.join(src, at)) == os.path.join(os.path.realpath(src), at)
+    here = lambda f: plain(os.path.join(at, f))
+    if not (inside and os.path.isdir(os.path.join(src, at)) and any(here(f) for f in ["gradlew", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"])):
+        print("== tool none")
+        sys.exit(0)
+    tool, where = "gradle", at
+    wrappers = [os.path.join(at, "gradlew")] if here("gradlew") else []
+elif pom and (made_by == "maven" or not (wrappers or gradle_build)):
     tool, where = "maven", "."
 elif wrappers:
     tool, where = "gradle", os.path.dirname(wrappers[0]) or "."
