@@ -42,6 +42,7 @@ export const GRADLE_LIMITS = {
 };
 const MAX_FILE_BYTES = 256 * 2 ** 20;
 const MAX_OUTPUTS = 400;
+const MAX_ARTIFACT_BYTES = 1024 * 2 ** 20; // a jar or aar unpacked, the jars inside an aar included
 const JDKS = [8, 11, 17, 21, 25]; // of the image
 /** Whether the image of the build is on this host. It is built there (README, "Maven and Gradle"), not pulled: without it every build would fail the same way. */
 export const gradleImageExists = (cli = CONTAINER_CLI) => spawnSync(cli, ['image', 'inspect', GRADLE_IMAGE], { stdio: 'ignore' }).status === 0;
@@ -85,16 +86,24 @@ export async function findArtifact(name, version, fetchImpl = fetch) {
 
 /**
  * The files of a jar or aar as Map path → content. A jar inside an aar (classes.jar, libs/*.jar) is read as
- * files of its own, under "classes.jar!/path": a jar packed again carries the time it was packed.
+ * files of its own, under "classes.jar!/path": a jar packed again carries the time it was packed. Throws when
+ * all of it together is more than `maxBytes`.
  */
-export function artifactFiles(buf) {
+export function artifactFiles(buf, { maxBytes = MAX_ARTIFACT_BYTES } = {}) {
   const files = new Map();
+  // (zipFiles stops at 1 GB for each archive it reads: an aar of a few MB with many jars in it would be that many GB in this process)
+  let room = maxBytes;
+  const add = (name, body) => {
+    room -= body.length;
+    if (room < 0) throw new Error(`Not a plain zip archive: more than ${Math.round(maxBytes / 2 ** 20)} MB unpacked, the jars inside it included`);
+    files.set(name, body);
+  };
   for (const [name, body] of zipFiles(buf, { jar: true })) {
     if (/^(classes\.jar|lint\.jar|libs\/[^/]+\.jar)$/.test(name)) {
       let inner;
-      try { inner = zipFiles(body, { jar: true }); } catch { files.set(name, body); continue; }
-      for (const [n, b] of inner) files.set(`${name}!/${n}`, b);
-    } else files.set(name, body);
+      try { inner = zipFiles(body, { jar: true }); } catch { add(name, body); continue; }
+      for (const [n, b] of inner) add(`${name}!/${n}`, b);
+    } else add(name, body);
   }
   return files;
 }

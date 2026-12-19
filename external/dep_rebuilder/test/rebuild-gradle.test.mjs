@@ -245,6 +245,10 @@ test('compareArtifacts, manifests as data, and the hints of the published file',
   assert.deepEqual([...a.keys()], Object.keys(JAR));
   const lint = artifactFiles(zip({ 'classes.jar': zip(JAR), 'lint.jar': zip({ 'x/Check.class': CLASS('c') }) }));
   assert.ok(lint.has('lint.jar!/x/Check.class'), 'the lint checks in an aar are compared by their files too');
+  // every jar in an aar unpacks into this process: one limit for all of them
+  const many = zip({ 'classes.jar': zip({ 'a.bin': Buffer.alloc(600) }), 'libs/a.jar': zip({ 'a.bin': Buffer.alloc(600) }), 'libs/b.jar': zip({ 'a.bin': Buffer.alloc(600) }) });
+  assert.equal(artifactFiles(many, { maxBytes: 1800 }).size, 3);
+  assert.throws(() => artifactFiles(many, { maxBytes: 1799 }), /more than 0 MB unpacked, the jars inside it included/);
   // Maven's archiver writes mode 0o177777 on some directory entries
   const dirs = zip({ 'META-INF/maven/': '', ...JAR });
   dirs.writeUInt32LE(((0o177777 << 16) | 0x10) >>> 0, dirs.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 38);
