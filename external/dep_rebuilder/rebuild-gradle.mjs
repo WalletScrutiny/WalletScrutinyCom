@@ -40,6 +40,7 @@ export const GRADLE_LIMITS = {
   diskBytes: Number(process.env.DEP_REBUILDER_GRADLE_DISK_GB || 20) * 2 ** 30,
   phaseMs: Number(process.env.DEP_REBUILDER_GRADLE_PHASE_MIN || 45) * 60 * 1000,
 };
+export const RECIPE_SANDBOX = 'clone+tools: network, no code of the repository runs; build: the recipe\'s commands, only Maven repositories, through a proxy';
 const MAX_FILE_BYTES = 256 * 2 ** 20;
 const MAX_OUTPUTS = 400;
 const MAX_ARTIFACT_BYTES = 1024 * 2 ** 20; // a jar or aar unpacked, the jars inside an aar included
@@ -319,8 +320,8 @@ async function startProxy({ cli, net, ip, name, workDir, logFile }) {
  * failure happened: source, clone, tools (the steps that need the network, which the service tries a second
  * time later), build or compare. `unsupported`: no Maven repository we read has the version as a jar or aar.
  */
-export async function rebuildGradle({ name, version, source, workRoot, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS }) {
-  const skip = (note) => ({ ecosystem: 'gradle', name, version, result: 'unsupported', note, phase: 'source', seconds: 0 });
+export async function rebuildGradle({ name, version, source, workRoot, recipe = null, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS }) {
+  const skip = (note) => ({ ecosystem: 'gradle', name, version, result: 'unsupported', note, phase: 'source', seconds: 0, ...(recipe ? { recipe: recipe.key, recipeEvent: recipe.event || null } : {}) });
   if (!isGradleName(name) || !isGradleVersion(version)) return skip('Not a Maven name and version');
   const where = await findArtifact(name, version, fetchImpl);
   if (where.none) return skip(where.none);
@@ -330,14 +331,14 @@ export async function rebuildGradle({ name, version, source, workRoot, fetchImpl
   const dir = path.join(workRoot, slug);
   removeTree(dir);
   try {
-    return await rebuildIn(dir, { name, version, source, where, slug, fetchImpl, cli, limits });
+    return await rebuildIn(dir, { name, version, source, where, slug, recipe, fetchImpl, cli, limits });
   } catch (e) {
     removeTree(dir);
     throw e;
   }
 }
 
-async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, cli, limits }) {
+async function rebuildIn(dir, { name, version, source, where, slug, recipe, fetchImpl, cli, limits }) {
   const { ext, url } = where;
   const v = version.split('@')[0];
   const workDir = path.join(dir, 'work'), outDir = path.join(dir, 'out');
@@ -351,7 +352,8 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   if (where.sha1 && createHash('sha1').update(registryBuf).digest('hex') !== where.sha1) throw new Error(`${name}@${version}: the downloaded file does not have the repository's checksum`);
   const x = sha256(registryBuf);
   const row = { ecosystem: 'gradle', name, version, sha256: x, artifact: path.basename(url), commit: null, ref: null, repoUrl: source?.repoUrl || null, toolchain: null,
-    sandbox: 'clone+tools: network, no code of the repository runs; build: only Maven repositories, through a proxy', log: logFile };
+    sandbox: recipe ? RECIPE_SANDBOX : 'clone+tools: network, no code of the repository runs; build: only Maven repositories, through a proxy', log: logFile,
+    ...(recipe ? { recipe: recipe.key, recipeEvent: recipe.event || null } : {}) };
   const done = (result, note, phase = null) => {
     removeTree(workDir);
     removeTree(path.join(dir, 'proxy'));
@@ -369,11 +371,11 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   }
   row.ref = tag.ref; row.commit = tag.commit;
   const hints = publishedHints(published);
-  fs.writeFileSync(logFile, `== ${name}@${version} ${url} sha256 ${x}\n== image ${GRADLE_IMAGE}\n`);
+  fs.writeFileSync(logFile, `== ${name}@${version} ${url} sha256 ${x}\n== image ${GRADLE_IMAGE}\n${recipe ? `== recipe ${recipe.key} ${recipe.repo} ${tag.ref}\n` : ''}`);
   const cname = `dr-${process.pid}-${slug.replace(/[^a-zA-Z0-9.-]/g, '_')}`.slice(0, 90);
   const net = { name: `${cname}-net`, made: null };
   const HOW = { clone: 'network, git only', tools: 'network, no code of the repository runs', build: 'only Maven repositories, through the proxy' };
-  const env = { REPO: source.repoUrl, REF: tag.ref, NAME: name, HINT_JDK: String(hints.jdk || 0), HINT_WHY: hints.why, MADE_BY: hints.madeBy };
+  const env = { REPO: source.repoUrl, REF: tag.ref, NAME: name, HINT_JDK: String(hints.jdk || 0), HINT_WHY: hints.why, MADE_BY: hints.madeBy, AT: recipe?.dir || '' };
   // Each run of a phase logs to a file of its own, read whole (head and tail when it is long) and then added to
   // build.log: what is read of a run is that run's, however long the runs before it were.
   const said_ = {};
@@ -403,6 +405,7 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
   const cloned = logOf('clone').split('\n').map(l => /^commit ([0-9a-f]{40})(?: |$)/.exec(l)?.[1]).find(Boolean);
   if (cloned) row.commit = cloned;
   const tool = said(/^== tool (gradle|maven|none)$/);
+  if (recipe && tool !== 'gradle') return done('failed', `The repository has no Gradle build ${recipe.dir ? `in ${recipe.dir}` : 'at its top'}`, 'clone');
   if (tool !== 'gradle' && tool !== 'maven') return done('failed', 'The repository has neither a Gradle wrapper nor a pom.xml at its top', 'clone');
   const at = said(/^== project directory: (.+)$/);
   if (!at || !plainPath(at)) return done('failed', 'The clone step did not say where the build starts', 'clone');
@@ -434,12 +437,21 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
     for (let attempt = 0; attempt < 5; attempt++) {
       triedJdks.add(jdk);
       tried.push(`${tool === 'gradle' ? `Gradle ${gradle}` : 'Maven'}, JDK ${jdk}${task && task !== 'publishToMavenLocal' ? `, ${task}` : ''}`);
-      run = await runIn('build', { TOOL: tool, DIR: at === '.' ? '' : at, JDK: String(jdk), TASK: task, PROXY: 'proxy:3128', DUMMY_ENV: dummy.join(' ') }, ['--add-host', `proxy:${net.made.proxy}`, ...(cli === 'docker' ? [] : ['--dns', 'none'])]);
+      // (a recipe: its commands instead of the task, once; what they are told is the artifact and the tag)
+      const told = recipe ? { RECIPE_BUILD: recipe.build.join('\n'), VERSION: v } : {};
+      run = await runIn('build', { TOOL: tool, DIR: at === '.' ? '' : at, JDK: String(jdk), TASK: recipe ? '' : task, PROXY: 'proxy:3128', DUMMY_ENV: dummy.join(' '), ...told }, ['--add-host', `proxy:${net.made.proxy}`, ...(cli === 'docker' ? [] : ['--dns', 'none'])]);
       if (stopped(run, 'build')) return stopped(run, 'build');
       const log = logOf('build');
+      if (recipe) {
+        // The Java the recipe's last gradle call ran on (the commands may choose another JDK of the image): gradle-sandbox.sh
+        // says it once more after the build, where a long log is not cut and nothing the build prints can follow.
+        const ran = /^== recipe java \S+ version "(?:1\.)?(\d{1,2})[."]/m.exec(log.slice(log.lastIndexOf('\n== build exit ') + 1))?.[1];
+        tried[tried.length - 1] = `Gradle ${gradle}, JDK ${ran || jdk}`;
+      }
       const exit = Number([...log.matchAll(/^== build exit (\d+)$/gm)].pop()?.[1] ?? run.code); // (the script's line is the last: the build's own output comes before it)
       if (downloadedItself(workDir, name, v, ext)) return done('failed', `The build downloaded ${name}:${v} itself from a Maven repository: what it made proves nothing`, 'build');
-      for (const c of readOutputs(outDir)) {
+      // (a recipe's build that failed made nothing to judge: what it left before it stopped is no statement about the artifact)
+      for (const c of recipe && exit !== 0 ? [] : readOutputs(outDir)) {
         if (c.unreadable) { unreadable ??= c.unreadable; continue; }
         let cmp;
         try { cmp = compareArtifacts(published, artifactFiles(c.buf), registryBuf, c.buf); } catch (e) { unreadable ??= `The rebuilt file could not be read: ${String(e.message).slice(0, 120)}`; continue; }
@@ -451,6 +463,7 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
       if (best) fs.appendFileSync(logFile, `== closest so far: ${bestTry.path} ${JSON.stringify({ ...best, missing: best.missing.slice(0, 50), extra: best.extra.slice(0, 50), changed: best.changed.slice(0, 50), lineEndings: best.lineEndings.slice(0, 50) }).slice(0, 20000)}\n`);
       if (best && gradleReproducedNote(best, ext)) break;
       if (exit !== 0 && !(task === 'assemble' && lastFailure)) lastFailure = gradleFailureLine(log.replace(/^=== phase .*$/m, ''));
+      if (recipe) break; // the publisher's build as the recipe writes it down: no other JDK, no other task
       const asked = exit !== 0 ? jdkAskedFor(log, jdk) : null;
       if (asked && !triedJdks.has(asked)) { jdk = asked; continue; }
       // Classes that came out different: javac and kotlinc write other bytecode on another JDK. The next JDK the clone step named.
@@ -460,7 +473,7 @@ async function rebuildIn(dir, { name, version, source, where, slug, fetchImpl, c
       if (tool === 'gradle' && !best && task !== 'assemble') { task = 'assemble'; continue; } // what a project builds when its publications cannot be made here (signing, other platforms)
       break;
     }
-    row.toolchain = `${tried[bestTry && gradleReproducedNote(best, ext) ? bestTry.attempt : tried.length - 1]}${jdkWhy ? ` (JDK: ${jdkWhy})` : ''}`;
+    row.toolchain = `${tried[bestTry && gradleReproducedNote(best, ext) ? bestTry.attempt : tried.length - 1]}${recipe ? '' : jdkWhy ? ` (JDK: ${jdkWhy})` : ''}`;
     const proxySaid = fs.existsSync(proxyLog) ? boundedLog(proxyLog) : '';
     fs.appendFileSync(logFile, `\n=== proxy\n${proxySaid}`);
     const refused = [...new Set([...proxySaid.matchAll(/^== proxy refused (\S{1,100})$/gm)].map(m => m[1]))];
@@ -493,4 +506,18 @@ function* readOutputs(outDir) {
     if (st.size > MAX_FILE_BYTES) { yield { unreadable: `The rebuilt file is larger than ${MAX_FILE_BYTES / 2 ** 20} MB` }; continue; }
     yield { path: shown, buf: fs.readFileSync(p) };
   }
+}
+
+/**
+ * One artifact the way a recipe says (recipes.mjs, ecosystem gradle): the recipe's repository at `ref` instead of
+ * what the POM names, its directory, and its commands in the build step instead of publishToMavenLocal. Everything
+ * else is rebuildGradle's: the steps, the proxy, the comparison. Takes and returns what a recipe build does
+ * (recipe-jobs.mjs): `packages` is one artifact, `rows` its row.
+ */
+export async function rebuildGradleWithRecipe({ recipe, ref, commit = null, packages, workRoot, fetchImpl = fetch, cli = CONTAINER_CLI, limits = GRADLE_LIMITS }) {
+  if (packages.length !== 1) throw new Error('a gradle recipe builds one artifact at a time');
+  const [{ name, version }] = packages;
+  const source = { repoUrl: recipe.repo, tagOf: async () => ({ ref, commit: isCommit(commit) ? commit : null, unlisted: null }) };
+  const row = await rebuildGradle({ name, version, source, workRoot, recipe, fetchImpl, cli, limits });
+  return { log: row.log || null, out: row.log ? path.join(path.dirname(row.log), 'out') : null, seconds: row.seconds, rows: [row] };
 }

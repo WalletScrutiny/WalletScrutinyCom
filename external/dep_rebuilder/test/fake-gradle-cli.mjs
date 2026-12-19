@@ -3,7 +3,8 @@
 // FAKE_GRADLE says, a JSON object:
 //   clone      'fails'; lines: what the clone step prints after the commit (default: a Gradle 8.7 wrapper, JDK 11)
 //   tools      'fails'
-//   build      { "<JDK>/<TASK>": { log, exit, out: [..] } } per try ('' TASK for Maven), default { exit 0, out: ['published'] }.
+//   build      { "<JDK>/<TASK>": { log, exit, out: [..], after } } per try ('' TASK for Maven and for a recipe), default { exit 0, out: ['published'] }.
+//              after: what the script says after the build's exit code (the Java of a recipe's last gradle call).
 //              out: names of FAKE_<NAME> files (published, other, ...) the build leaves, or 'link' for a symbolic link.
 //   downloaded true: the build's Gradle cache gets the published file, as if it was downloaded
 //   proxy      lines the proxy prints
@@ -61,5 +62,6 @@ if (env.PHASE === 'clone') {
   }
   if (list.length) fs.writeFileSync(path.join(out, 'list.txt'), `${list.join('\n')}\n`);
   console.log(`== build exit ${how.exit ?? 0}`);
+  if (how.after) console.log(how.after);
   if (!list.length) { console.log('Error: the build left no jar or aar'); process.exit(1); }
 }

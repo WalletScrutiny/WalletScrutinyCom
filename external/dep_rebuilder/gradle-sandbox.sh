@@ -11,8 +11,12 @@
 #          build scripts to know what to download, so this is where the repository's code runs, with that
 #          network. A fresh copy of the checkout each time (rebuild-gradle.mjs may build twice). What the build
 #          made, every jar and aar, is copied to /out with a list; rebuild-gradle.mjs compares them.
-# Inputs: REPO, REF (tag or commit), NAME (group:artifact), HINT_JDK, HINT_WHY, MADE_BY (clone); GRADLE,
-# GRADLE_SHA256 (tools); TOOL (gradle | maven), DIR, JDK, TASK, PROXY (host:port), DUMMY_ENV (build).
+#          With a recipe (README, "Recipes for Gradle") its commands run here instead of publishToMavenLocal, in the
+#          same container and on the same network; `gradle` in them is the Gradle of the tools step with the
+#          arguments every build here gets.
+# Inputs: REPO, REF (tag or commit), NAME (group:artifact), HINT_JDK, HINT_WHY, MADE_BY, AT (a recipe's directory)
+# (clone); GRADLE, GRADLE_SHA256 (tools); TOOL (gradle | maven), DIR, JDK, TASK, PROXY (host:port), DUMMY_ENV,
+# and of a recipe RECIPE_BUILD (its commands) and VERSION (build).
 set -eu
 export HOME=/work/home GIT_TERMINAL_PROMPT=0
 mkdir -p "$HOME"
@@ -40,7 +44,7 @@ clone)
       || echo "== submodules could not be fetched"
   fi
   git log -1 --format='commit %H %cI'
-  python3 -I -c '__GRADLE_PREPARE__' /work/src "${HINT_JDK:-0}" "${HINT_WHY:-}" "${MADE_BY:-}"
+  python3 -I -c '__GRADLE_PREPARE__' /work/src "${HINT_JDK:-0}" "${HINT_WHY:-}" "${MADE_BY:-}" "${AT:-}"
   ;;
 tools)
   [ -d "$T" ] && [ ! -L "$T" ] || { echo "Error: the clone step left nothing to work with"; exit 3; }
@@ -97,13 +101,31 @@ allprojects {
   }
 }
 EOF
-    "$T/gradle-dist/"*/bin/gradle --no-daemon --console=plain --continue -I "$T/init.gradle" -Dmaven.repo.local="$T/m2" \
-      -Porg.gradle.java.installations.paths="$JDKS" -Porg.gradle.java.installations.auto-download=false -Porg.gradle.java.installations.auto-detect=false \
-      ${TASK:-publishToMavenLocal} 2>&1
+    if [ -n "${RECIPE_BUILD:-}" ]; then
+      # The recipe's commands, in the directory the recipe names. What they are told: the artifact (GROUP, ARTIFACT,
+      # VERSION) and the tag (REF). The JDKs of the image are /opt/jdk<N>: a recipe that needs another one than
+      # the clone step chose sets JAVA_HOME. Each call of gradle says which Java ran it, and the last one is said again
+      # after the build, for the result's toolchain.
+      export T JDKS REF GROUP="${NAME%%:*}" ARTIFACT="${NAME#*:}" VERSION="${VERSION:-}"
+      rm -f "$T/recipe-java"
+      gradle() {
+        "${JAVA_HOME:?}/bin/java" -version 2>&1 | grep -m1 -i version > "$T/recipe-java" || true
+        echo "== recipe gradle on $(cat "$T/recipe-java")"
+        PATH="$JAVA_HOME/bin:$PATH" "$T/gradle-dist/"*/bin/gradle --no-daemon --console=plain -I "$T/init.gradle" -Dmaven.repo.local="$T/m2" \
+          -Porg.gradle.java.installations.paths="$JDKS" -Porg.gradle.java.installations.auto-download=false -Porg.gradle.java.installations.auto-detect=false "$@"
+      }
+      export -f gradle
+      bash -eu -o pipefail -c "$RECIPE_BUILD" </dev/null 2>&1
+    else
+      "$T/gradle-dist/"*/bin/gradle --no-daemon --console=plain --continue -I "$T/init.gradle" -Dmaven.repo.local="$T/m2" \
+        -Porg.gradle.java.installations.paths="$JDKS" -Porg.gradle.java.installations.auto-download=false -Porg.gradle.java.installations.auto-detect=false \
+        ${TASK:-publishToMavenLocal} 2>&1
+    fi
   fi
   rc=$?
   set -e
   echo "== build exit $rc"
+  if [ -n "${RECIPE_BUILD:-}" ] && [ -f "$T/recipe-java" ] && [ ! -L "$T/recipe-java" ]; then echo "== recipe java $(head -c 200 "$T/recipe-java" | head -n 1)"; fi
   # What the build made: the local Maven repository it published to, and the output directories of each project.
   # (Maven's local repository also holds everything it downloaded: for Maven only its target directories.)
   i=0

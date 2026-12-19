@@ -9,7 +9,7 @@ import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { parseRecipe, covers, recipeFor, loadRecipes, planJobs, refOf, RECIPES_DIR } from '../recipes.mjs';
+import { parseRecipe, covers, recipeFor, loadRecipes, planJobs, refOf, RECIPES_DIR, RECIPE_ECOSYSTEMS } from '../recipes.mjs';
 import { rebuildWithRecipe, filesWithContent } from '../rebuild-recipe.mjs';
 import { openDb, saveCandidates, saveRebuild, saveRecipeSkip, pending, pendingForRecipe } from '../db.mjs';
 import { nextRecipeJob, runRecipeJob } from '../recipe-jobs.mjs';
@@ -311,6 +311,13 @@ test('a recipe\'s failed clone or fetch gets one more try a day later, whatever 
   saveRebuild(db, { ecosystem: 'npm', name: '@mono/clone', version: '1.0.0', result: 'failed', note: 'n', phase: 'clone', recipe: 'mono@aaa' });
   db.exec(`UPDATE rebuilds SET finished_at = datetime('now', '-2 days')`);
   assert.deepEqual(all(), ['@mono/fetch'], 'a second failure stands');
+  // a Gradle recipe's steps with a network are the clone and the download of its Gradle
+  saveCandidates(db, ['clone', 'tools', 'build', 'compare'].map(p => ({ ecosystem: 'gradle', name: `org.x:${p}`, version: '1.0.0', wallets: 1, wallets_any: 1 })));
+  for (const p of ['clone', 'tools', 'build', 'compare']) saveRebuild(db, { ecosystem: 'gradle', name: `org.x:${p}`, version: '1.0.0', result: 'failed', note: 'n', phase: p, recipe: 'fork@bbb' });
+  const mine = () => pendingForRecipe(db, 'fork@bbb', () => true, { ecosystem: 'gradle' }).map(x => x.name);
+  assert.deepEqual(mine(), []);
+  db.exec(`UPDATE rebuilds SET finished_at = datetime('now', '-2 days')`);
+  assert.deepEqual(mine(), ['org.x:clone', 'org.x:tools']);
 });
 
 test('a database from before recipes gets the columns', () => {
@@ -504,4 +511,194 @@ test('the recipe\'s script gives its commands no input, not even the list it pac
   assert.match(out, /== pack 0 packages\/a\n== pack 1 packages\/b\n== pack 1 failed\n== pack 2 packages\/c\n$/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'out')).sort(), ['0.tgz', '2.tgz']);
   assert.throws(() => execFileSync('bash', ['-c', script], { encoding: 'utf8', stdio: 'pipe', env: { ...env, BUILD: 'false\necho after', PACK: 'true', DIRS: '' } }), 'a build command that fails stops the build');
+});
+
+// Recipes for Gradle (rebuild-gradle.mjs runs them; the build itself is in rebuild-gradle.test.mjs)
+const gradleDoc = (over = {}) => ({ schema: 1, id: 'fork', ecosystem: 'gradle', repo: 'https://github.com/x/fork', packages: ['org.x.ui:*', 'org.x.lib:lib'], ref: 'v{version}', build: ['gradle ":$ARTIFACT:publishToMavenLocal"'], ...over });
+
+test('a Gradle recipe names Maven artifacts, a directory and tags of its own; it has no fetch, pack or image, and an npm recipe none of its fields', () => {
+  const r = parseRecipe(gradleDoc({ except: ['*-desktop'], refs: { 'org.x.lib:*@2.9.6': 'v1.9.3' }, dir: 'components', versions: { min: '1.9.0' } }));
+  assert.deepEqual([r.ecosystem, r.dir, r.refs, r.except, r.image, r.pack, r.fetch], ['gradle', 'components', { 'org.x.lib:*@2.9.6': 'v1.9.3' }, ['*-desktop'], null, null, []]);
+  assert.match(r.key, /^fork@[0-9a-f]{12}$/);
+  assert.deepEqual(RECIPE_ECOSYSTEMS, ['npm', 'gradle']);
+  for (const [over, why] of [
+    [{ fetch: ['x'] }, /no fetch/], [{ pack: 'x' }, /no pack/], [{ image: 'node:20-bookworm' }, /no image/], [{ build: [] }, /needs build/], [{ build: undefined }, /needs build/],
+    [{ packages: ['org.x:a:b'] }, /packages/], [{ packages: ['@x/y'] }, /packages/], [{ packages: ['org.x/y:z'] }, /packages/], [{ packages: ['*:*:*'] }, /packages/], [{ except: 'x' }, /except/], [{ except: ['a b'] }, /except/],
+    [{ dir: '../up' }, /dir/], [{ dir: '/abs' }, /dir/], [{ dir: 'a/./b' }, /dir/], [{ dir: 'a b' }, /dir/], [{ dir: '' }, /dir/],
+    [{ ref: '{name}-{version}' }, /\{version\} only/], [{ ref: 'v{version}{x}' }, /ref/],
+    [{ refs: [] }, /refs/], [{ refs: { 'org.x:y': 'v1' } }, /refs/], [{ refs: { 'org.x:y@1.0': '--upload-pack=x' } }, /refs/], [{ refs: { 'org.x:y@1.0': 'a b' } }, /refs/], [{ refs: { 'org.x:y@1 0': 'v1' } }, /refs/], [{ refs: { 'org.x:y@1.0': 1 } }, /refs/],
+  ]) assert.throws(() => parseRecipe(gradleDoc(over)), why, JSON.stringify(over));
+  assert.throws(() => parseRecipe(doc({ refs: { 'mono@1.0.0': 'v1' } })), /refs is for gradle/);
+  assert.throws(() => parseRecipe(doc({ dir: 'packages' })), /dir is for gradle/);
+  assert.throws(() => parseRecipe(doc({ except: ['a/b/c'] })), /except/);
+});
+
+test('a recipe written before the fields for Gradle keeps the key its results are filed under; the new fields change a key', () => {
+  // (the keys of these two as the runner before Gradle recipes made them)
+  assert.equal(parseRecipe(doc()).key, 'mono@d39175710678');
+  assert.equal(parseRecipe(doc({ versions: { min: '7.20.0', below: '8.0.0' }, ref: 'v{version}', image: 'node:20-bookworm', pack: 'yarn pack', notes: 'n' })).key, 'mono@a0d6665155f1');
+  const key = (over) => parseRecipe(gradleDoc(over)).key;
+  assert.equal(key({ notes: 'one' }), key({ notes: 'two' }));
+  for (const over of [{ except: ['*-desktop'] }, { dir: 'components' }, { refs: { 'org.x.lib:lib@2.0.0': 'v1.0.0' } }, { build: ['gradle assemble'] }]) assert.notEqual(key({}), key(over), JSON.stringify(over));
+  assert.notEqual(parseRecipe(doc()).key, parseRecipe(doc({ except: ['@mono/x'] })).key);
+});
+
+test('except takes names out of what a recipe covers; a recipe is found among those of its ecosystem only', () => {
+  const g = parseRecipe(gradleDoc({ except: ['*-desktop', '*:ui-uikit'], versions: { min: '1.9.0' } }));
+  assert.ok(covers(g, 'org.x.ui:ui', '1.9.0') && covers(g, 'org.x.ui:ui-android', '1.10.0-rc01') && covers(g, 'org.x.lib:lib', '2.0.0'));
+  assert.ok(!covers(g, 'org.x.ui:ui-desktop', '1.9.0') && !covers(g, 'org.x.ui:ui-uikit', '1.9.0') && !covers(g, 'org.x.ui:ui', '1.8.2') && !covers(g, 'org.x.lib:other', '2.0.0') && !covers(g, 'org.x.uiz:ui', '1.9.0'));
+  const n = parseRecipe(doc({ packages: ['*', '@mono/*'], except: ['@mono/private-*'] }));
+  assert.ok(covers(n, '@mono/core', '1.0.0') && !covers(n, '@mono/private-x', '1.0.0'));
+  assert.equal(recipeFor([n, g], 'org.x.ui:ui', '1.9.0'), n, 'npm when nothing is said, as before');
+  assert.equal(recipeFor([n, g], 'org.x.ui:ui', '1.9.0', 'gradle'), g);
+  assert.equal(recipeFor([n], 'org.x.ui:ui', '1.9.0', 'gradle'), null);
+});
+
+test('the tag of a Gradle recipe: what refs says for that very version, else ref; without either none, and never one found by the name', () => {
+  const tags = new Map([['v1.9.3', 'a'.repeat(40)], ['v2.9.6', 'b'.repeat(40)], ['lib@2.0.0', 'c'.repeat(40)], ['2.0.0', 'c'.repeat(40)]]);
+  const r = parseRecipe(gradleDoc({ refs: { 'org.x.lib:*@2.9.6': 'v1.9.3', 'org.x.lib:lib@3.0.0': 'v1.10.0' } }));
+  assert.equal(refOf(r, tags, 'org.x.lib:lib', '2.9.6'), 'v1.9.3', 'not v2.9.6, which is there too');
+  assert.equal(refOf(r, tags, 'org.x.lib:lib', '2.9.6@aar'), 'v1.9.3', 'the file asked for is not part of the version');
+  assert.equal(refOf(r, tags, 'org.x.ui:ui', '2.9.6'), 'v2.9.6', 'refs is per name');
+  assert.equal(refOf(r, tags, 'org.x.ui:ui', '1.9.3@aar'), 'v1.9.3');
+  assert.equal(refOf(r, tags, 'org.x.lib:lib', '3.0.0'), null, 'the tag refs names is not in the repository: no other is taken');
+  const only = parseRecipe(gradleDoc({ ref: undefined, refs: { 'org.x.lib:*@2.9.6': 'v1.9.3' } }));
+  assert.equal(refOf(only, tags, 'org.x.lib:lib', '2.9.6'), 'v1.9.3');
+  assert.equal(refOf(only, tags, 'org.x.lib:lib', '2.0.0'), null);
+  const plan = planJobs(r, [{ name: 'org.x.lib:lib', version: '2.9.6', wallets: 2 }, { name: 'org.x.ui:ui', version: '1.9.3', wallets: 1 }, { name: 'org.x.ui:ui', version: '4.0.0', wallets: 9 }], tags);
+  assert.deepEqual(plan.jobs.map(j => [j.ref, j.packages.map(p => p.name).join()]), [['v1.9.3', 'org.x.lib:lib,org.x.ui:ui']]);
+  assert.deepEqual(plan.untagged.map(p => p.version), ['4.0.0']);
+});
+
+test('the JetBrains Compose recipes: what Android apps list of 1.10 to 1.12, each from its repository and tag; desktop, hot reload and other versions are nobody\'s', () => {
+  const shipped = loadRecipes(RECIPES_DIR);
+  const of = (name, version) => recipeFor(shipped, name, version, 'gradle')?.id ?? null;
+  assert.deepEqual([
+    of('org.jetbrains.compose.components:components-resources', '1.10.1'), of('org.jetbrains.compose.components:components-resources-android', '1.12.0'), of('org.jetbrains.compose.components:components-ui-tooling-preview-android', '1.10.0'),
+    of('org.jetbrains.compose.ui:ui', '1.10.0'), of('org.jetbrains.compose.ui:ui-backhandler-android', '1.10.1'), of('org.jetbrains.compose.foundation:foundation-layout', '1.12.0'), of('org.jetbrains.compose.material:material', '1.10.1'),
+    of('org.jetbrains.compose.annotation-internal:annotation', '1.10.1'), of('org.jetbrains.compose.collection-internal:collection', '1.10.1'),
+    of('org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose', '2.11.0'), of('org.jetbrains.androidx.savedstate:savedstate', '1.3.6'), of('org.jetbrains.androidx.navigation:navigation-compose', '2.9.2'), of('org.jetbrains.compose.material3:material3', '1.10.0-alpha05'),
+  ], [...Array(3).fill('jetbrains-compose-components'), ...Array(6).fill('jetbrains-compose-core'), ...Array(4).fill('jetbrains-compose-libraries')]);
+  for (const [name, version] of [['org.jetbrains.compose.ui:ui-desktop', '1.10.1'], ['org.jetbrains.compose.ui:ui-android-debug', '1.10.1'], ['org.jetbrains.compose.ui:ui-uikit', '1.10.1'], ['org.jetbrains.compose.ui:ui-jvm', '1.10.1'], ['org.jetbrains.compose.material3.adaptive:adaptive', '1.2.0-alpha06'], ['org.jetbrains.compose.material:material-icons-core', '1.10.1'],
+    ['org.jetbrains.compose.ui:ui', '1.9.3'], ['org.jetbrains.compose.runtime:runtime', '1.7.3'], ['org.jetbrains.compose.ui:ui', '1.13.0'], ['org.jetbrains.compose.components:components-resources', '1.9.3'], ['org.jetbrains.compose.components:components-resources-desktop', '1.10.1'],
+    ['org.jetbrains.compose.hot-reload:hot-reload-core', '1.10.1'], ['org.jetbrains.compose:compose-gradle-plugin', '1.10.1'], ['org.jetbrains.androidx.lifecycle:lifecycle-runtime-desktop', '2.9.6'], ['org.jetbrains.kotlinx:kotlinx-coroutines-core', '1.10.2'],
+  ]) assert.equal(of(name, version), null, `${name}@${version}`);
+  assert.equal(recipeFor(shipped, 'org.jetbrains.compose.ui:ui', '1.10.1'), null, 'not an npm recipe\'s');
+  const by = Object.fromEntries(shipped.map(r => [r.id, r]));
+  const tags = new Map(['v1.10.1', 'v1.10.3', 'v1.9.3', 'v1.12.0', 'v1.12.0-beta02'].map(t => [t, 'a'.repeat(40)]));
+  assert.equal(refOf(by['jetbrains-compose-core'], tags, 'org.jetbrains.compose.ui:ui', '1.10.1'), 'v1.10.1');
+  assert.equal(refOf(by['jetbrains-compose-components'], tags, 'org.jetbrains.compose.components:components-resources', '1.12.0'), 'v1.12.0');
+  // A library of the AndroidX fork has its own version: the Compose release it came with is its tag, and one the recipe does not name
+  // has none (what came with Compose 1.9 among them: it is covered by name, gets no tag, and so waits).
+  assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.10.0'), 'v1.10.3');
+  assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.lifecycle:lifecycle-runtime-android', '2.11.0'), 'v1.12.0-beta02');
+  assert.equal(refOf(by['jetbrains-compose-libraries'], tags, 'org.jetbrains.androidx.navigation:navigation-compose', '2.9.2'), 'v1.10.1');
+  for (const [name, version] of [['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '2.9.6'], ['org.jetbrains.androidx.savedstate:savedstate', '1.3.6'], ['org.jetbrains.androidx.lifecycle:lifecycle-viewmodel', '1.10.1'], ['org.jetbrains.compose.material3:material3', '1.9.0']])
+    assert.equal(refOf(by['jetbrains-compose-libraries'], tags, name, version), null, `${name}@${version}`);
+  assert.equal(by['jetbrains-compose-components'].dir, 'components');
+});
+
+function gradleJobsFixture() {
+  const db = openDb(':memory:');
+  const c = (ecosystem, name, version, wallets) => ({ ecosystem, name, version, wallets, wallets_any: wallets });
+  saveCandidates(db, [c('gradle', 'org.jetbrains.compose.ui:ui', '1.0.0', 5), c('gradle', 'org.jetbrains.compose.ui:ui-android', '1.0.0', 9), c('gradle', 'org.jetbrains.compose.ui:ui-desktop', '1.0.0', 99), c('gradle', 'org.jetbrains.compose.ui:ui', '2.0.0', 7),
+    c('gradle', 'org.jetbrains.compose.ui:ui', '3.0.0', 50), c('npm', 'org.jetbrains.compose.ui:ui', '1.0.0', 80), c('npm', 'mono', '1.0.0', 1)]);
+  const tags = new Map([['v1.0.0', 'a'.repeat(40)], ['v2.0.0', 'b'.repeat(40)]]);
+  const listed = [];
+  const fork = parseRecipe(gradleDoc({ packages: ['org.jetbrains.compose.ui:*'], except: ['*-desktop'] }));
+  return { db, tags, listed, listTags: async (repo) => { listed.push(repo); return tags; }, recipes: [parseRecipe(doc({ ref: 'v{version}' })), fork], fork };
+}
+
+test('a Gradle recipe\'s builds are one artifact each, of versions the generic build leaves out; a run of other ecosystems does not start them', async () => {
+  const f = gradleJobsFixture();
+  assert.deepEqual(pending(f.db, { ecosystem: ['gradle'], limit: 50 }), [], 'JetBrains Compose is not in the generic queue (db.mjs GRADLE_NOT_YET)');
+  const job = await nextRecipeJob({ ...f, ecosystems: ['gradle'] });
+  assert.equal(job.recipe, f.fork);
+  assert.deepEqual([job.ref, job.commit, job.packages.map(p => `${p.name}@${p.version}`)], ['v1.0.0', 'a'.repeat(40), ['org.jetbrains.compose.ui:ui-android@1.0.0']]);
+  assert.equal(job.key, `${f.fork.key} v1.0.0 org.jetbrains.compose.ui:ui-android@1.0.0`);
+  const deferred = new Set([job.key]);
+  const second = await nextRecipeJob({ ...f, ecosystems: ['gradle'], deferred });
+  assert.deepEqual(second.packages.map(p => `${p.name}@${p.version}`), ['org.jetbrains.compose.ui:ui@1.0.0'], 'one set aside: the other artifact of that commit');
+  deferred.add(second.key);
+  assert.deepEqual((await nextRecipeJob({ ...f, ecosystems: ['gradle'], deferred })).packages.map(p => `${p.name}@${p.version}`), ['org.jetbrains.compose.ui:ui@2.0.0']);
+  assert.deepEqual(f.db.prepare(`SELECT ecosystem, name, version, reason FROM recipe_skips`).all(), [{ ecosystem: 'gradle', name: 'org.jetbrains.compose.ui:ui', version: '3.0.0', reason: 'no tag for this version' }]);
+  assert.equal((await nextRecipeJob({ ...f, ecosystems: ['npm'] })).recipe.id, 'mono', 'the npm package of the same name is not the Gradle recipe\'s');
+  assert.equal(await nextRecipeJob({ ...f, ecosystems: ['cargo', 'pip'] }), null);
+  assert.equal((await nextRecipeJob({ ...f })).recipe.id, 'mono', 'every ecosystem: the first recipe with work');
+  // what the build of one artifact leaves: its row under the recipe's key, the log under a name of its own
+  const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-job-'));
+  const made = [];
+  const build = async ({ recipe, ref, packages }) => {
+    const dir = path.join(workRoot, `one-${made.length}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'build.log'), `log of ${packages[0].name}\n`);
+    made.push(packages);
+    return { log: path.join(dir, 'build.log'), seconds: 3, rows: [{ ecosystem: 'gradle', ...packages[0], result: made.length === 1 ? 'reproduced' : 'failed', note: 'n', recipe: recipe.key, ref, phase: made.length === 1 ? null : 'compare' }] };
+  };
+  const printed = [];
+  await runRecipeJob({ db: f.db, job, build, workRoot, print: (m) => printed.push(m) });
+  await runRecipeJob({ db: f.db, job: second, build, workRoot, print: (m) => printed.push(m) });
+  const saved = f.db.prepare(`SELECT name, result, recipe, log FROM rebuilds WHERE ecosystem = 'gradle' ORDER BY name`).all();
+  assert.deepEqual(saved.map(r => [r.name, r.result, r.recipe]), [['org.jetbrains.compose.ui:ui', 'failed', f.fork.key], ['org.jetbrains.compose.ui:ui-android', 'reproduced', f.fork.key]]);
+  assert.deepEqual(saved.map(r => path.basename(r.log)), ['recipe-fork-v1.0.0-org.jetbrains.compose.ui_ui@1.0.0.log', 'recipe-fork-v1.0.0-org.jetbrains.compose.ui_ui-android@1.0.0.log']);
+  assert.equal(fs.readFileSync(saved[1].log, 'utf8'), 'log of org.jetbrains.compose.ui:ui-android\n');
+  assert.deepEqual((await nextRecipeJob({ ...f, ecosystems: ['gradle'] })).packages.map(p => `${p.name}@${p.version}`), ['org.jetbrains.compose.ui:ui@2.0.0'], 'both are settled for this recipe, the failed one too');
+  assert.match(printed[0], /^✓ recipe fork v1\.0\.0: 1 of 1 reproduced, 3s$/);
+  // a version there was nothing to build for (no jar or aar of it) has no log, and its row names none: not the log of an earlier build
+  const third = await nextRecipeJob({ ...f, ecosystems: ['gradle'] });
+  const nothing = async ({ recipe, ref, packages }) => ({ log: null, out: null, seconds: 0, rows: [{ ecosystem: 'gradle', ...packages[0], result: 'unsupported', note: 'a POM only', recipe: recipe.key, ref, phase: 'source' }] });
+  await runRecipeJob({ db: f.db, job: third, build: nothing, workRoot, print: () => {} });
+  assert.deepEqual(f.db.prepare(`SELECT result, recipe, log FROM rebuilds WHERE ecosystem = 'gradle' AND version = '2.0.0'`).all(), [{ result: 'unsupported', recipe: f.fork.key, log: null }]);
+  assert.equal(await nextRecipeJob({ ...f, ecosystems: ['gradle'] }), null, 'and it is settled');
+});
+
+// The commands of the JetBrains recipes, run for real with a gradle that says how it was called: which project,
+// publication and versions each kind of artifact gets in each generation of the fork's build. (That these are the
+// publisher's is what the builds on the build server showed; this keeps the table from changing by accident.)
+test('the JetBrains recipes ask Gradle for the publication of the one artifact, by what the tag\'s build is', () => {
+  const by = Object.fromEntries(loadRecipes(RECIPES_DIR).map(r => [r.id, r]));
+  const tree = (gradle, { decorated }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-jb-'));
+    fs.mkdirSync(path.join(dir, 'gradle/wrapper'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'gradle/wrapper/gradle-wrapper.properties'), `distributionUrl=https\\://services.gradle.org/distributions/gradle-${gradle}-bin.zip\n`);
+    fs.mkdirSync(path.join(dir, 'buildSrc/private/src/main/kotlin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'buildSrc/private/src/main/kotlin/Helpers.kt'), decorated ? 'publications.findByName("kotlinMultiplatformDecorated")\n' : '// generatePomFileForKotlinMultiplatformDecoratedPublication\n');
+    return dir;
+  };
+  const T110 = tree('8.13', { decorated: true }), T111 = tree('9.4.0', { decorated: true }), T112 = tree('9.5.0', { decorated: false });
+  const asked = (recipe, cwd, name, version, ref) => {
+    const [GROUP, ARTIFACT] = name.split(':');
+    const out = execFileSync('bash', ['-eu', '-o', 'pipefail', '-c', recipe.build.join('\n')], { cwd, encoding: 'utf8', input: '',
+      env: { PATH: process.env.PATH, GROUP, ARTIFACT, VERSION: version, REF: ref, 'BASH_FUNC_gradle%%': '() { echo "java=${JAVA_HOME##*/}"; printf "%s\n" "$@"; }' } }).trim().split('\n');
+    const args = out.slice(out.findIndex(l => l.startsWith('java=')));
+    return [args[0], ...args.slice(1).filter(a => !['--no-configuration-cache', '--no-build-cache', '-Pcompose.platforms=all'].includes(a))].join(' ').replaceAll('-Pjetbrains.publication.version.', '-P…');
+  };
+  const core = by['jetbrains-compose-core'], libs = by['jetbrains-compose-libraries'], C = 'org.jetbrains.compose', X = 'org.jetbrains.androidx';
+  for (const [recipe, cwd, name, version, ref, want] of [
+    // 1.10: Gradle 8, JDK 17, androidRelease and the decorated module publication
+    [core, T110, `${C}.ui:ui`, '1.10.1', 'v1.10.1', 'java=jdk17 :compose:ui:ui:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
+    [core, T110, `${C}.ui:ui-backhandler-android`, '1.10.1', 'v1.10.1', 'java=jdk17 :compose:ui:ui-backhandler:publishAndroidReleasePublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
+    [core, T110, `${C}.ui:ui-backhandler`, '1.10.1', 'v1.10.1', 'java=jdk17 :compose:ui:ui-backhandler:publishKotlinMultiplatformPublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
+    [core, T110, `${C}.annotation-internal:annotation`, '1.10.1', 'v1.10.1', 'java=jdk17 :annotation:annotation:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.1 -P…COMPOSE=1.10.1'],
+    [core, T110, `${C}.collection-internal:collection`, '1.10.0', 'v1.10.0', 'java=jdk17 :collection:collection:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.0 -P…COMPOSE=1.10.0'],
+    [libs, T110, `${X}.lifecycle:lifecycle-viewmodel-compose`, '2.10.0', 'v1.10.3', 'java=jdk17 :lifecycle:lifecycle-viewmodel-compose:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.3 -P…LIFECYCLE=2.10.0'],
+    [libs, T110, `${X}.navigation:navigation-compose`, '2.9.2', 'v1.10.1', 'java=jdk17 :navigation:navigation-compose:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.1 -P…NAVIGATION=2.9.2'],
+    [libs, T110, `${C}.material3:material3`, '1.10.0-alpha05', 'v1.10.0-beta02', 'java=jdk17 :compose:material3:material3:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.10.0-beta02 -P…COMPOSE_MATERIAL3=1.10.0-alpha05'],
+    // 1.11: Gradle 9 and JDK 21, the android publication, the module still decorated; every project is configured
+    [core, T111, `${C}.ui:ui`, '1.11.1', 'v1.11.1', 'java=jdk21 --no-configure-on-demand :compose:ui:ui:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.11.1 -P…COMPOSE=1.11.1'],
+    [core, T111, `${C}.ui:ui-backhandler-android`, '1.11.1', 'v1.11.1', 'java=jdk21 --no-configure-on-demand :compose:ui:ui-backhandler:publishAndroidPublicationToMavenLocal -P…COMPOSE=1.11.1 -P…COMPOSE=1.11.1'],
+    [core, T111, `${C}.ui:ui-backhandler`, '1.11.1', 'v1.11.1', 'java=jdk21 --no-configure-on-demand :compose:ui:ui-backhandler:publishKotlinMultiplatformPublicationToMavenLocal -P…COMPOSE=1.11.1 -P…COMPOSE=1.11.1'],
+    [libs, T111, `${X}.navigationevent:navigationevent-compose`, '1.1.0', 'v1.11.0', 'java=jdk21 --no-configure-on-demand :navigationevent:navigationevent-compose:publishKotlinMultiplatformDecoratedPublicationToMavenLocal -P…COMPOSE=1.11.0 -P…NAVIGATION_EVENT=1.1.0'],
+    // 1.12: no decorated publication any more
+    [core, T112, `${C}.ui:ui`, '1.12.0', 'v1.12.0', 'java=jdk21 :compose:ui:ui:publishKotlinMultiplatformPublicationToMavenLocal -P…COMPOSE=1.12.0 -P…COMPOSE=1.12.0'],
+    [core, T112, `${C}.ui:ui-android`, '1.12.0', 'v1.12.0', 'java=jdk21 :compose:ui:ui:publishAndroidPublicationToMavenLocal -P…COMPOSE=1.12.0 -P…COMPOSE=1.12.0'],
+    [libs, T112, `${X}.lifecycle:lifecycle-runtime-android`, '2.11.0', 'v1.12.0-beta02', 'java=jdk21 :lifecycle:lifecycle-runtime:publishAndroidPublicationToMavenLocal -P…COMPOSE=1.12.0-beta02 -P…LIFECYCLE=2.11.0'],
+    [libs, T112, `${X}.lifecycle:lifecycle-common-jvm`, '2.11.0', 'v1.12.0-beta02', 'java=jdk21 :lifecycle:lifecycle-common:publishJvmPublicationToMavenLocal -P…COMPOSE=1.12.0-beta02 -P…LIFECYCLE=2.11.0'],
+  ]) assert.equal(asked(recipe, cwd, name, version, ref), want, `${name}@${version}`);
+  const comp = by['jetbrains-compose-components'], K = `${C}.components`;
+  assert.equal(asked(comp, T110, `${K}:components-resources-android`, '1.10.1', 'v1.10.1'), 'java=jdk17 -Pcompose.version=1.10.1 -Pdeploy.version=1.10.1 :resources:library:publishAndroidReleasePublicationToMavenLocal');
+  assert.equal(asked(comp, T110, `${K}:components-ui-tooling-preview`, '1.12.0', 'v1.12.0'), 'java=jdk17 -Pcompose.version=1.12.0 -Pdeploy.version=1.12.0 :ui-tooling-preview:library:publishKotlinMultiplatformPublicationToMavenLocal');
+  // the releases the recipes were tried with, and no later one until it is
+  assert.deepEqual(['1.9.3', '1.10.0', '1.10.0-rc01', '1.12.0', '1.12.3', '1.13.0', '1.13.0-alpha01'].map(v => covers(core, `${C}.ui:ui`, v)), [false, true, true, true, true, false, false]);
+  assert.deepEqual(['1.9.3', '1.10.0', '1.12.0', '1.13.0'].map(v => covers(comp, `${K}:components-resources`, v)), [false, true, true, false]);
 });

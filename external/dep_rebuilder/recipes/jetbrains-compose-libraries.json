@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "jetbrains-compose-libraries",
+  "ecosystem": "gradle",
+  "repo": "https://github.com/JetBrains/compose-multiplatform-core",
+  "packages": [
+    "org.jetbrains.androidx.lifecycle:*",
+    "org.jetbrains.androidx.navigation:*",
+    "org.jetbrains.androidx.navigationevent:*",
+    "org.jetbrains.androidx.savedstate:*",
+    "org.jetbrains.compose.material3:*"
+  ],
+  "except": [
+    "*-desktop",
+    "*-android-debug"
+  ],
+  "refs": {
+    "org.jetbrains.androidx.lifecycle:*@2.10.0": "v1.10.3",
+    "org.jetbrains.androidx.lifecycle:*@2.10.0-alpha08": "v1.11.0-alpha02",
+    "org.jetbrains.androidx.lifecycle:*@2.10.0-beta01": "v1.10.2",
+    "org.jetbrains.androidx.lifecycle:*@2.11.0": "v1.12.0-beta02",
+    "org.jetbrains.androidx.lifecycle:*@2.11.0-beta01": "v1.11.0-rc01",
+    "org.jetbrains.androidx.navigation:*@2.9.2": "v1.10.1",
+    "org.jetbrains.androidx.navigationevent:*@1.1.0": "v1.11.0",
+    "org.jetbrains.compose.material3:*@1.10.0-alpha05": "v1.10.0-beta02"
+  },
+  "build": [
+    "a=${ARTIFACT%-android}; a=${a%-jvm}",
+    "if grep -q \"distributions/gradle-9\" gradle/wrapper/gradle-wrapper.properties; then export JAVA_HOME=/opt/jdk21; android=Android; else export JAVA_HOME=/opt/jdk17; android=AndroidRelease; fi",
+    "if grep -rqs '\"kotlinMultiplatformDecorated\"' buildSrc/private/src; then root=KotlinMultiplatformDecorated; else root=KotlinMultiplatform; fi",
+    "more=; if [ \"$android$root\" = AndroidKotlinMultiplatformDecorated ]; then more=--no-configure-on-demand; fi",
+    "if [ \"$a\" = ui-backhandler ]; then root=KotlinMultiplatform; fi",
+    "case \"$ARTIFACT\" in *-android) pub=$android;; *-jvm) pub=Jvm;; *) pub=$root;; esac",
+    "case \"$GROUP\" in org.jetbrains.compose.*) g=${GROUP#org.jetbrains.}; p=:${g//./:}:$a;; *) p=:${GROUP#org.jetbrains.androidx.}:$a;; esac",
+    "case \"$GROUP\" in *.material3) lib=COMPOSE_MATERIAL3;; *.navigationevent) lib=NAVIGATION_EVENT;; *) lib=${GROUP##*.}; lib=${lib^^};; esac",
+    "gradle --no-configuration-cache --no-build-cache $more \"$p:publish${pub}PublicationToMavenLocal\" -Pcompose.platforms=all \"-Pjetbrains.publication.version.COMPOSE=${REF#v}\" \"-Pjetbrains.publication.version.$lib=$VERSION\""
+  ],
+  "notes": "The libraries JetBrains builds in the same repository as Compose and releases with a Compose release under versions of their own. refs names, for each version wallets ship, the Compose release whose notes first list it (CHANGELOG.md of JetBrains/compose-multiplatform, \"Dependencies\" or \"Components\"): a version that is not there has no tag and waits, as do those that came with Compose 1.9 (lifecycle 2.9, savedstate 1.3, navigation 2.9.0, material3 1.9) and material3 adaptive, whose only version wallets ship (1.2.0-alpha06) came with v1.10.0-alpha01. A -jvm file is the jvm publication of its module. The build itself, the publication to ask for in each release and what is not covered and why are the same as for the Compose modules: see the notes of jetbrains-compose-core."
+}

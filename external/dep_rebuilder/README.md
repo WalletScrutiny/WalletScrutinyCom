@@ -648,9 +648,10 @@ JetBrains Compose fork and Kotlin itself (built in vendor monorepos, ~2000 of
 the export's versions), and Google's closed-source artifacts. JetBrains Compose
 and JetBrains' AndroidX libraries (`org.jetbrains.compose`,
 `org.jetbrains.androidx` and their subgroups, `GRADLE_NOT_YET` in `db.mjs`)
-are left out of the queue until they have one: they come from the same
-repository, and the one Compose version tried took 7.5 minutes to fail.
-`--package` still builds one.
+are left out of this queue: they come from the same repository, and the one
+Compose version tried took 7.5 minutes to fail. What Android apps list of them
+is built by recipes instead ([Recipes for Gradle](#recipes-for-gradle)); the
+rest waits for one. `--package` still builds one the generic way.
 
 
 ## Recipes
@@ -668,9 +669,10 @@ A recipe is one JSON document in `recipes/` (`recipes/babel.json` is the first; 
 |---|---|
 | `schema` | `1` |
 | `id` | a short name; results are filed under it |
-| `ecosystem` | `npm` |
+| `ecosystem` | `npm`, or `gradle` ([Recipes for Gradle](#recipes-for-gradle), which has fields of its own) |
 | `repo` | the repository, a plain `https` URL |
 | `packages` | the names it builds, `*` (at most two in a name) for any part of a name: `["@babel/*"]` |
+| `except` | optional: names of `packages` it does not build, written the same way |
 | `versions` | optional `min` and `below` (`{"min": "7.22.5", "below": "7.28.5"}`): the releases this build is right for. Another range of the same repository is another recipe. |
 | `ref` | optional: the tag of a version, `{version}` and `{name}` filled in (`v{version}`). Without it, the tag the identity check finds. |
 | `image` | optional: an official Node image (`node:20-bookworm`). Without it, the major of the Node the publisher used. |
@@ -724,6 +726,80 @@ repository has no tag for the version, or no package of that name at the tag
 no result from the recipe. They are remembered (table `recipe_skips`), so they
 are not planned again, and stay with the generic build.
 
+### Recipes for Gradle
+
+A Maven artifact whose POM names the wrong repository, or whose repository
+publishes it with a task of its own, has a recipe with `"ecosystem": "gradle"`.
+JetBrains Compose is the case it was made for: every POM names
+`compose-multiplatform`, while all but four artifacts are built in
+`compose-multiplatform-core`, JetBrains' fork of the AndroidX repository, one
+Gradle project and one publication each.
+
+Such a recipe changes three things of the [Maven and Gradle](#maven-and-gradle)
+build and nothing else: where the source is, where in the checkout the build
+starts, and what the build step runs. The steps, the container, the proxy and
+its list of hosts, the limits and the comparison are the same.
+
+| field | |
+|---|---|
+| `packages`, `except` | `group:artifact`, `*` for any part: `["org.jetbrains.compose.ui:*"]`, without `["*-desktop"]` |
+| `ref` | the tag of a version, `{version}` filled in (`v{version}`). There is no identity check that finds a tag by a Maven name: without `ref`, only the versions of `refs` are built. |
+| `refs` | optional: versions released under another tag, `"<name or pattern>@<version>": "<tag>"`. JetBrains' lifecycle 2.10.0 is `"org.jetbrains.androidx.lifecycle:*@2.10.0": "v1.10.3"`, the Compose release it came with. |
+| `dir` | optional: the directory of the repository the Gradle build starts in (`components`). Its wrapper names the Gradle. |
+| `build` | commands run in that directory, in the build step. No `fetch`, `pack` or `image`. |
+
+The commands run with `bash -eu -o pipefail`, without input. They are told the
+artifact and the tag in `GROUP`, `ARTIFACT`, `VERSION` and `REF`. `gradle` in
+them is the Gradle the tools step downloaded and checked, with the arguments
+every build here gets (no daemon, the init script that turns off signing, tests
+and documentation, the local Maven repository the result is read from, only the
+JDKs of the image); the recipe adds its tasks and properties. `JAVA_HOME` is the
+JDK the clone step chose, and a recipe that knows better sets it to another of
+the image (`export JAVA_HOME=/opt/jdk21`). The row's toolchain names the Java
+the last `gradle` call ran on.
+
+| Phase | Network | What runs |
+|---|---|---|
+| clone | yes | `git clone` of the recipe's `repo` at the tag; no repository code |
+| tools | yes | the Gradle the wrapper in `dir` names, downloaded and checked; no repository code |
+| build | **the proxy only** | the recipe's `build` commands |
+
+A recipe is trusted with no more than the repository it names: its commands run
+where that repository's build scripts run anyway, in the same container and
+behind the same proxy, and never in a step with an open network. What it does
+add is the choice of the repository, which the generic build takes from the POM.
+So the feed names the recipe of every result, as for npm.
+
+One build makes one artifact, and it runs once: no second JDK and no
+`assemble` when it fails or differs, because the recipe is the statement of how
+the publisher built it. A build whose commands fail is a failed build, whatever
+it left behind: nothing of it is compared. A build of the Compose fork compiles
+what the artifact depends on, three to eight minutes each on the build server.
+Versions are still taken in the order of the commits that settle the most
+wallets. A failed clone or Gradle download gets one more try a day later.
+`versions` and the range check read a version by its first three numbers
+(`1.10.1`, `2.9.0-beta01`); a version written another way is not covered.
+
+**JetBrains Compose** (`recipes/jetbrains-compose-*.json`): three recipes for
+what Android apps list of Compose 1.10 to 1.12. `components` builds the resources
+and tooling-preview libraries from `compose-multiplatform`; `core` builds the
+`org.jetbrains.compose` groups from the fork at the tag of their version;
+`libraries` builds lifecycle, navigation, savedstate and material3, whose
+versions are their own, from the tag of the Compose release that came with them
+(`refs`, read from the changelog of `compose-multiplatform`; a version it does
+not name has no tag and is not built). The fork's build changed with every
+minor release (the publication names, the JDK), which the recipes' `notes`
+spell out, so a release after 1.12 waits until someone has tried it and raised
+`below`. Left out: the desktop artifacts (`*-desktop`, Skiko), hot reload
+(another repository), and Compose 1.9 and older with the libraries of their
+time. 1.9 builds outside the sandbox and not in it: Gradle finds its Compose
+compiler only in a repository listed after `maven.pkg.jetbrains.space`, a host
+that no longer exists. Without a proxy Gradle goes on to the next repository;
+behind ours it gets a 502 for that host and stops, and the next host
+(`redirector.kotlinlang.org`) is not on the list. The tag `v1.10.0-alpha01` asks
+for such a development build of the compiler too, so material3 adaptive
+1.2.0-alpha06, which came with it, is left out as well.
+
 ### Recipes over Nostr
 
 A recipe does not have to be a file here. Whoever is in
@@ -756,7 +832,8 @@ an older one leaves the recipe as it is. This needs Node 22 or later (its
   fetch exactly what was run and by whose key.
 
 **What the list grants.** A listed key can make the build server run commands
-of its choosing in the sandbox, in the fetch step with the network open. That
+of its choosing in the sandbox, in the fetch step with the network open (a
+Gradle recipe's: in the build step, behind the proxy). That
 is the same as merging a recipe file, without the review. So the list is short,
 it is changed only by a merge request, and removing a key stops its recipes at
 the next start (results already recorded stay; `DELETE FROM rebuilds WHERE
@@ -775,7 +852,9 @@ node index.mjs try my-recipe.json --package @babel/core@7.27.1 --package @babel/
 `try` saves nothing. It prints every package's result, the log, and the
 directory with the rebuilt tarballs (`<n>.tgz`, numbered as the log's
 `== pack <n> <directory>` lines), to compare with the registry's by hand; the
-checkout is not kept. The
+checkout is not kept. A Gradle recipe is tried one artifact at a time,
+`--package gradle:org.jetbrains.compose.ui:ui@1.10.1`, and what its build made
+is kept as `<n>.jar` or `<n>.aar` with a `list.txt` that says which is which. The
 skill `.agents/skills/dependency-recipe` is the procedure for an agent.
 
 ## Result

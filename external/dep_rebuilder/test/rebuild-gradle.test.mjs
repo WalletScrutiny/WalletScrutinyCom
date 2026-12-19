@@ -11,9 +11,10 @@ import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { rebuildGradle, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
+import { rebuildGradle, rebuildGradleWithRecipe, RECIPE_SANDBOX, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
   fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE, gradleImageExists } from '../rebuild-gradle.mjs';
 import { crc32 } from '../rebuild-pip.mjs';
+import { parseRecipe } from '../recipes.mjs';
 import { openDb, saveCandidates, saveRebuild, pending, labelOf, ECOSYSTEMS } from '../db.mjs';
 import { feedRows } from '../site-export.mjs';
 import { LIMITS, sandboxArgs } from '../sandbox.mjs';
@@ -46,7 +47,7 @@ const CLASS = (body) => Buffer.concat([Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0
 const MF = 'Manifest-Version: 1.0\r\nAutomatic-Module-Name: x.lib\r\n\r\n';
 const JAR = { 'META-INF/MANIFEST.MF': MF, 'x/Lib.class': CLASS('lib'), 'x/Util.class': CLASS('util'), 'x/res.txt': 'hello\n' };
 
-async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null } = {}) {
+async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null, recipe = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-'));
   const published = ext === 'aar' ? zip({ 'AndroidManifest.xml': '<manifest/>', 'classes.jar': zip(files), 'R.txt': '' }) : zip(files);
   const made = { published, ...Object.fromEntries(Object.entries(builds).map(([k, b]) => [k, b])) };
@@ -61,9 +62,11 @@ async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', 
     return { ok: true, status: 200, arrayBuffer: async () => published };
   };
   const src = source === undefined ? { repoUrl: 'https://github.com/x/lib', tagOf: async () => ({ ref: 'v1.0', commit: 'a'.repeat(40), unlisted: null }) } : source;
-  const r = await rebuildGradle({ name, version, source: src, workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } });
+  // (a recipe: what the service does with one, the tag being what its planning found)
+  const res = recipe ? await rebuildGradleWithRecipe({ recipe, ref: 'r1.0', commit: 'b'.repeat(40), packages: [{ name, version }], workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } }) : null;
+  const r = recipe ? res.rows[0] : await rebuildGradle({ name, version, source: src, workRoot: path.join(root, 'work'), fetchImpl, cli, limits: { ...LIMITS, phaseMs: 20000 } });
   const calls = fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
-  return { r, calls, asked, root };
+  return { r, calls, asked, root, res };
 }
 const runs = (calls) => calls.filter(c => c.cmd === 'run');
 
@@ -205,6 +208,70 @@ test('the clone and tools steps: failure, no build, no official Gradle', async (
   assert.equal(r.result, 'reproduced');
   assert.ok(!runs(calls).some(c => c.PHASE === 'tools'), 'Maven comes with the image');
   assert.equal(r.toolchain, 'Maven, JDK 8 (JDK: the manifest)');
+});
+
+// A recipe for Gradle (recipes.mjs): the repository, tag and directory it names, its commands as the build.
+const RECIPE = (over = {}) => parseRecipe({ schema: 1, id: 'fork', ecosystem: 'gradle', repo: 'https://github.com/x/fork', packages: ['org.x:*'], ref: 'r{version}', build: ['export JAVA_HOME=/opt/jdk21', 'gradle ":$ARTIFACT:publishToMavenLocal"'], ...over });
+const ON21 = '== recipe java openjdk version "21.0.2" 2024-01-16'; // (what gradle-sandbox.sh says after the build)
+
+test('a recipe\'s build: its repository, tag and directory, its commands in the build step, on the same closed network', async () => {
+  const recipe = RECIPE({ dir: 'components' });
+  const { r, res, calls, asked } = await build({ build: { '11/': { log: '== recipe gradle on openjdk version "17.0.9"\n== recipe java openjdk version "8.0.1"', after: ON21, out: ['published'] } } }, { recipe });
+  assert.equal(r.result, 'reproduced', r.note);
+  assert.deepEqual([r.recipe, r.repoUrl, r.ref, r.commit, r.sandbox, r.phase], [recipe.key, 'https://github.com/x/fork', 'r1.0', 'c'.repeat(40), RECIPE_SANDBOX, null]);
+  assert.equal(r.toolchain, 'Gradle 8.7, JDK 21', 'the Java the recipe\'s last gradle call ran on as the script says it after the build: not the one the clone step chose, and nothing the build printed');
+  assert.deepEqual([res.rows.length, res.log, res.out, res.seconds], [1, r.log, path.join(path.dirname(r.log), 'out'), r.seconds]);
+  assert.ok(fs.readFileSync(r.log, 'utf8').includes(`== recipe ${recipe.key} https://github.com/x/fork r1.0\n`));
+  assert.ok(!asked.some(u => /github|scm/.test(u)), 'the POM is read for the file to compare, not for where the source is');
+  const [clone, tools, b, ...more] = runs(calls);
+  assert.deepEqual([clone.PHASE, clone.REPO, clone.REF, clone.AT, clone.network], ['clone', 'https://github.com/x/fork', 'r1.0', 'components', 'default']);
+  assert.equal(tools.PHASE, 'tools');
+  const internal = calls.find(c => c.cmd === 'network' && c.sub === 'create');
+  assert.deepEqual([b.PHASE, b.network, b.RECIPE_BUILD, b.VERSION, b.TASK, b.NAME, b.REF, b.PROXY, b.dns], ['build', internal.name, 'export JAVA_HOME=/opt/jdk21\ngradle ":$ARTIFACT:publishToMavenLocal"', '1.0', '', 'org.x:lib', 'r1.0', 'proxy:3128', 'none']);
+  assert.ok(!('RECIPE_BUILD' in clone) && !('RECIPE_BUILD' in tools), 'the commands reach no step with an open network');
+  assert.equal(more.length, 0);
+  // without a recipe nothing of this is said
+  const plain = await build();
+  const pb = runs(plain.calls)[2];
+  assert.ok(!('RECIPE_BUILD' in pb) && !('VERSION' in pb) && plain.r.recipe === undefined && runs(plain.calls)[0].AT === '');
+});
+
+test('a recipe\'s build runs once: no other JDK when the classes differ, no other task when it fails', async () => {
+  const lines = ['== tool gradle', '== project directory: .', '== gradle 8.7', '== jdk 17 (ci.yml)', '== jdk also 11'];
+  let t = await build({ lines, build: { '17/': { out: ['other'] } } }, { recipe: RECIPE(), builds: { other: zip({ ...JAR, 'x/Lib.class': CLASS('else') }) } });
+  assert.equal(t.r.result, 'failed', t.r.note);
+  assert.equal(t.r.phase, 'compare');
+  assert.match(t.r.note, /x\/Lib\.class/);
+  assert.equal(t.r.toolchain, 'Gradle 8.7, JDK 17', 'the JDK of the clone step when the commands chose none');
+  assert.equal(runs(t.calls).filter(c => c.PHASE === 'build').length, 1);
+  assert.equal(t.r.recipe, RECIPE().key);
+  const WRONG = 'FAILURE: Build failed with an exception.\n\n* What went wrong:\nTask \':lib:publishToMavenLocal\' not found in project \':lib\'.';
+  t = await build({ lines, build: { '17/': { log: WRONG, after: ON21, exit: 1, out: [] } } }, { recipe: RECIPE() });
+  assert.deepEqual([t.r.result, t.r.phase, t.r.recipe], ['failed', 'build', RECIPE().key]);
+  assert.match(t.r.note, /^build failed: Task ':lib:publishToMavenLocal' not found in project/);
+  assert.equal(t.r.toolchain, 'Gradle 8.7, JDK 21');
+  assert.equal(runs(t.calls).filter(c => c.PHASE === 'build').length, 1, 'not install, not assemble');
+  // A build that failed is a failed build whatever it left behind: the file of a step before the failure is not judged,
+  // not as reproduced and not as differing (which a recipe's result would publish as not reproducible).
+  for (const out of ['published', 'other']) {
+    t = await build({ lines, build: { '17/': { log: WRONG, exit: 1, out: [out] } } }, { recipe: RECIPE(), builds: { other: zip({ ...JAR, 'x/Lib.class': CLASS('else') }) } });
+    assert.deepEqual([t.r.result, t.r.phase], ['failed', 'build'], out);
+    assert.match(t.r.note, /^build failed: Task/);
+  }
+  // (the generic build goes on after a task that failed, --continue, and judges what it has)
+  t = await build({ lines, build: { '17/publishToMavenLocal': { log: WRONG, exit: 1, out: ['published'] } } });
+  assert.equal(t.r.result, 'reproduced');
+});
+
+test('a recipe whose directory has no Gradle build fails at the clone; a version there is nothing to compare for is filed under the recipe too', async () => {
+  let t = await build({ lines: ['== tool none'] }, { recipe: RECIPE({ dir: 'components' }) });
+  assert.deepEqual([t.r.result, t.r.phase, t.r.note], ['failed', 'clone', 'The repository has no Gradle build in components']);
+  assert.equal(runs(t.calls).length, 1);
+  t = await build({ lines: ['== tool maven', '== project directory: .'] }, { recipe: RECIPE() });
+  assert.deepEqual([t.r.result, t.r.phase, t.r.note], ['failed', 'clone', 'The repository has no Gradle build at its top']);
+  t = await build({}, { recipe: RECIPE(), pom: '<project><packaging>pom</packaging></project>' });
+  assert.deepEqual([t.r.result, t.r.recipe, t.calls.length, t.res.log, t.res.out], ['unsupported', RECIPE().key, 0, null, null]);
+  await assert.rejects(rebuildGradleWithRecipe({ recipe: RECIPE(), ref: 'r1.0', packages: [{ name: 'org.x:a', version: '1.0' }, { name: 'org.x:b', version: '1.0' }], workRoot: os.tmpdir(), cli }), /one artifact at a time/);
 });
 
 test('without the image of the build nothing is built and no result is kept', async () => {
@@ -352,6 +419,8 @@ test('the sandbox script carries its helper and parses; the build step is the on
   assert.equal(steps.length, 4);
   assert.ok(steps[2].includes('services.gradle.org/distributions') && steps[2].includes('sha256sum -c'), 'the tools step checks what it downloads');
   assert.ok(!/gradlew/.test(steps[3]), 'the repository\'s wrapper is never started');
+  assert.ok(steps[1].includes(`"\${MADE_BY:-}" "\${AT:-}"`), 'the clone step tells its helper the directory a recipe names');
+  assert.ok(!steps[1].includes('RECIPE_BUILD') && !steps[2].includes('RECIPE_BUILD') && steps[3].includes('bash -eu -o pipefail -c "$RECIPE_BUILD" </dev/null'), 'a recipe\'s commands run in the build step only');
   const args = sandboxArgs({ image: 'i', name: 'n', workDir: '/tmp/w', env: {}, network: 'dr-net', cli: 'podman', uid: 1, gid: 1 });
   assert.equal(args[args.indexOf('--network') + 1], 'dr-net');
   assert.ok(!sandboxArgs({ image: 'i', name: 'n', workDir: '/tmp/w', env: {}, cli: 'podman', uid: 1, gid: 1 }).includes('--network'));
@@ -399,6 +468,79 @@ test('gradle-prepare.py follows no link', { skip: !python }, () => {
   fs.symlinkSync('/etc/passwd', path.join(r.src, '.travis.yml'));
   const again = spawnSync('python3', ['-I', '-c', PREPARE, r.src, '0', '', ''], { encoding: 'utf8' });
   assert.deepEqual(again.stdout.trim().split('\n'), ['== tool gradle', '== project directory: .', '== jdk 11 (nothing names one)', '== jdk also 17']);
+});
+
+test('gradle-prepare.py: the directory a recipe names is where the build starts, when it is one of the checkout with a Gradle build', { skip: !python }, () => {
+  const files = { gradlew: '', 'gradle/wrapper/gradle-wrapper.properties': WRAPPER('8.7'), 'pom.xml': '<project/>', 'components/gradlew': '', 'components/gradle/wrapper/gradle-wrapper.properties': WRAPPER('8.13'),
+    'plain/build.gradle.kts': '', 'docs/readme.md': '' };
+  let r = prepare(files, ['0', '', 'maven', 'components']);
+  assert.equal(r.status, 0, r.err);
+  assert.deepEqual(r.lines.slice(0, 3), ['== tool gradle', '== project directory: components', '== gradle 8.13'], 'not the wrapper at the top, and not Maven whatever the published file says');
+  r = prepare(files, ['0', '', '', 'plain']);
+  assert.deepEqual(r.lines.slice(0, 2), ['== tool gradle', '== project directory: plain']);
+  assert.deepEqual(r.lines.slice(2, 4), ['== gradle 8.14.3', '== gradle without a wrapper: none named'], 'no wrapper there: the Gradle is not the one of another directory\'s wrapper');
+  for (const at of ['docs', 'missing', '..', 'components/..', '/etc']) assert.deepEqual(prepare(files, ['0', '', '', at]).lines, ['== tool none'], at);
+  const inside = prepare(files);
+  assert.deepEqual(spawnSync('python3', ['-I', '-c', PREPARE, inside.src, '0', '', '', path.join(inside.src, 'components')], { encoding: 'utf8' }).stdout.trim(), '== tool none', 'not by its full path either');
+  r = prepare(files);
+  assert.deepEqual(r.lines.slice(0, 2), ['== tool gradle', '== project directory: .'], 'without a directory as before');
+  // a link to a directory outside the checkout is not a directory of it
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-elsewhere-'));
+  fs.writeFileSync(path.join(elsewhere, 'gradlew'), '');
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-prepare-'));
+  fs.symlinkSync(elsewhere, path.join(src, 'components'));
+  assert.equal(spawnSync('python3', ['-I', '-c', PREPARE, src, '0', '', '', 'components'], { encoding: 'utf8' }).stdout.trim(), '== tool none');
+});
+
+// The build step of the script itself, on this host: /work, /out and the JDKs of the image under a temporary
+// directory, a java that says its version and a Gradle that notes how it was called and "publishes" a jar.
+function recipeStep(commands, { jdk = '11', stale = null } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-step-'));
+  const script = GRADLE_SCRIPT.replaceAll('/work', `${root}/work`).replaceAll('/out/', `${root}/out/`).replaceAll('/opt/', `${root}/opt/`);
+  const exe = (f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text, { mode: 0o755 }); };
+  for (const n of ['11', '21']) exe(`opt/jdk${n}/bin/java`, `#!/bin/sh\necho 'openjdk version "${n}.0.2" 2024-01-16' >&2\n`);
+  exe('work/dr/gradle-dist/gradle-8.7/bin/gradle', `#!/bin/bash\n{ echo "java $JAVA_HOME"; echo "pwd $PWD"; printf 'arg %s\\n' "$@"; } >> "${root}/called"\nfor a in "$@"; do case "$a" in -Dmaven.repo.local=*) mkdir -p "\${a#*=}/org/x/lib/1.0" && echo jar > "\${a#*=}/org/x/lib/1.0/lib-1.0.jar";; esac; done\necho gradle ran\n`);
+  for (const d of ['work/src/components', 'out']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  fs.writeFileSync(path.join(root, 'work/src/components/marker'), '');
+  if (stale) fs.writeFileSync(path.join(root, 'work/dr/recipe-java'), stale);
+  const env = { PATH: process.env.PATH, PHASE: 'build', TOOL: 'gradle', DIR: 'components', JDK: jdk, TASK: '', PROXY: 'proxy:3128', DUMMY_ENV: 'TOKEN', NAME: 'org.x:lib', REF: 'r1.0', VERSION: '1.0', RECIPE_BUILD: commands.join('\n') };
+  const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', input: 'typed-in\n', env });
+  const called = fs.existsSync(path.join(root, 'called')) ? fs.readFileSync(path.join(root, 'called'), 'utf8').trim().split('\n') : [];
+  return { status: r.status, out: r.stdout, called, root, files: fs.readdirSync(path.join(root, 'out')).sort() };
+}
+
+test('the build step runs a recipe\'s commands in its directory: gradle is the checked one with our arguments, on the JDK the commands choose', () => {
+  const r = recipeStep(['ls marker', 'cat', 'echo "told $GROUP $ARTIFACT $VERSION $REF $TOKEN"', 'export JAVA_HOME="${JAVA_HOME%11}21"', 'gradle -Pv="$VERSION" ":$ARTIFACT:publishToMavenLocal"']);
+  assert.equal(r.status, 0, r.out);
+  assert.ok(!r.out.includes('typed-in'), 'the commands get no input');
+  assert.match(r.out, /== jdk 11: openjdk version "11\.0\.2".*\nmarker\ntold org\.x lib 1\.0 r1\.0 dummy\n== recipe gradle on openjdk version "21\.0\.2" 2024-01-16\ngradle ran\n== build exit 0\n== recipe java openjdk version "21\.0\.2" 2024-01-16\n$/);
+  assert.deepEqual(r.called.slice(0, 2), [`java ${r.root}/opt/jdk21`, `pwd ${r.root}/work/b/components`]);
+  const args = r.called.slice(2).map(l => l.slice(4));
+  assert.deepEqual(args.slice(0, 4), ['--no-daemon', '--console=plain', '-I', `${r.root}/work/dr/init.gradle`]);
+  assert.ok(args.includes(`-Dmaven.repo.local=${r.root}/work/dr/m2`) && args.includes('-Porg.gradle.java.installations.auto-download=false') && args.includes(`-Porg.gradle.java.installations.paths=${r.root}/opt/jdk11,${r.root}/opt/jdk21`));
+  assert.deepEqual(args.slice(-2), ['-Pv=1.0', ':lib:publishToMavenLocal'], 'then what the recipe asks for, and nothing after it');
+  assert.ok(!args.includes('--continue') && !args.includes('publishToMavenLocal'));
+  assert.deepEqual(r.files, ['1.jar', 'list.txt']);
+});
+
+test('a recipe\'s command that fails stops its build, and a build without a file to compare is none', () => {
+  let r = recipeStep(['false', 'gradle assemble']);
+  assert.match(r.out, /== build exit 1\nError: the build left no jar or aar\n$/);
+  assert.ok(!r.out.includes('== recipe java'), 'no gradle call: no Java is named');
+  assert.deepEqual([r.status, r.called, r.files], [1, [], []]);
+  r = recipeStep(['false', 'gradle assemble'], { stale: 'openjdk version "8.0.1"\n' });
+  assert.ok(!r.out.includes('== recipe java'), 'nor the Java of a gradle call of an earlier try, left in the tools directory');
+  r = recipeStep(['echo "$UNSET_BY_ANYONE"', 'gradle assemble']);
+  assert.deepEqual([r.status, r.called], [1, []], 'as does a variable nobody set');
+  r = recipeStep(['false | cat', 'gradle assemble']);
+  assert.deepEqual([r.status, r.called], [1, []], 'and a failure in a pipe');
+  r = recipeStep(['gradle assemble', 'false', 'gradle more']);
+  assert.match(r.out, /== build exit 1\n== recipe java openjdk version "11\.0\.2" 2024-01-16\n$/);
+  assert.equal(r.called.filter(l => l.startsWith('pwd ')).length, 1);
+  assert.deepEqual([r.status, r.files], [0, ['1.jar', 'list.txt']], 'what a gradle call before the failure left is listed; the host does not judge it (rebuild-gradle.mjs)');
+  // the Java is said once, by the script, after everything the commands print
+  r = recipeStep(['gradle a', 'echo "== build exit 0"', 'echo \'== recipe java openjdk version "8.0.1"\'']);
+  assert.match(r.out, /== recipe java openjdk version "8\.0\.1"\n== build exit 0\n== recipe java openjdk version "11\.0\.2" 2024-01-16\n$/);
 });
 
 test('gradle-proxy.js tunnels to the hosts on its list only, port 443 only', async () => {

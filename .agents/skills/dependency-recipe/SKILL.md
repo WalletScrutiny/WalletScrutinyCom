@@ -64,6 +64,22 @@ each phase may do. `recipes/babel.json` is the model.
    did not move the result, and report.
 8. Run `npm test` in `external/dep_rebuilder` (the shipped recipes are checked there).
 
+## A Maven artifact
+
+A repository that publishes Maven artifacts with Gradle gets a recipe with
+`"ecosystem": "gradle"` (README, "Recipes for Gradle"; `recipes/jetbrains-compose-core.json`
+is the model). The rules above hold, with these differences:
+
+- There is no `fetch` and no `pack`. The `build` commands call `gradle` with the publication
+  task of the one artifact asked for (`$GROUP`, `$ARTIFACT`, `$VERSION`, `$REF`); the task and
+  its properties are those of the publisher's release job. Dependencies come through the
+  proxy, from the Maven hosts on its list only.
+- Never let the build resolve the artifact it is to make: build it from its project.
+- `ref` is required unless every version is in `refs`. A version without a tag is not built.
+- Try one artifact at a time: `node index.mjs try my-recipe.json --package gradle:<group>:<artifact>@<version>`.
+  Try one of each kind the recipe covers (an Android `aar`, the root module, each Gradle
+  major the versions span) before a range goes in.
+
 ## Report
 
 - The recipe's id and the range it covers.
