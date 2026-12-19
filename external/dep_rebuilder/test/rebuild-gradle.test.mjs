@@ -6,6 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import net from 'net';
+import tls from 'tls';
 import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
@@ -331,6 +332,18 @@ test('Maven artifacts are candidates, queued and published like the others', () 
   assert.deepEqual(pending(db, { ecosystem: ECOSYSTEMS }), []);
 });
 
+test('JetBrains Compose waits for a recipe: left out of the queue, nothing saved', () => {
+  const db = openDb(':memory:');
+  const names = ['org.jetbrains.compose:compose-gradle-plugin', 'org.jetbrains.compose.ui:ui', 'org.jetbrains.compose.material3.adaptive:adaptive',
+    'org.jetbrains.composer:x', 'org.jetbrains.kotlinx:kotlinx-coroutines-core', 'org.jetbrains.compose.ui-x:y'];
+  saveCandidates(db, names.map(name => ({ ecosystem: 'gradle', name, version: '1.0', wallets: 1, wallets_any: 1 })));
+  saveCandidates(db, [{ ecosystem: 'npm', name: 'org.jetbrains.compose.ui:ui', version: '1.0', wallets: 1, wallets_any: 1 }]);
+  assert.deepEqual(pending(db, { ecosystem: ECOSYSTEMS }).map(labelOf).sort(),
+    ['gradle:org.jetbrains.composer:x@1.0', 'gradle:org.jetbrains.kotlinx:kotlinx-coroutines-core@1.0', 'org.jetbrains.compose.ui:ui@1.0'].sort(),
+    'the group and its subgroups only; another ecosystem keeps a name like it');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM rebuilds').get().n, 0);
+});
+
 test('the sandbox script carries its helper and parses; the build step is the only one on the build network', () => {
   assert.ok(!GRADLE_SCRIPT.includes('__GRADLE_'));
   assert.equal(spawnSync('bash', ['-n'], { input: GRADLE_SCRIPT }).status, 0);
@@ -407,4 +420,40 @@ test('gradle-proxy.js tunnels to the hosts on its list only, port 443 only', asy
     assert.match(out, /== proxy refused evil\.example\.com:443\n/);
     assert.match(out, /== proxy refused plain http repo1\.maven\.org/);
   } finally { proxy.kill(); }
+});
+
+test('gradle-proxy.js lets a tunnel through only when the TLS handshake names the host of the CONNECT', async () => {
+  const got = [];
+  const upstream = net.createServer((c) => { const i = got.push(Buffer.alloc(0)) - 1; c.on('data', (d) => { got[i] = Buffer.concat([got[i], d]); }); c.on('error', () => {}); });
+  await new Promise(r => upstream.listen(0, '127.0.0.1', r));
+  const proxy = spawn(process.execPath, ['-e', PROXY_SCRIPT], { env: { ...process.env, ALLOWED_HOSTS: 'localhost', UPSTREAM_PORT: String(upstream.address().port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  proxy.stdout.on('data', (d) => { out += d; });
+  // A tunnel to localhost, then a handshake (`servername`) or other bytes (`raw`); true when the tunnel was closed on us.
+  const tunnel = ({ servername, raw }) => new Promise((resolve) => {
+    const s = net.connect(3128, '127.0.0.1', () => s.write('CONNECT localhost:443 HTTP/1.1\r\n\r\n'));
+    s.once('data', (d) => {
+      assert.equal(String(d).split('\r\n')[0], 'HTTP/1.1 200 Connection Established');
+      if (raw) s.write(raw);
+      else tls.connect({ socket: s, servername, rejectUnauthorized: false }).on('error', () => {});
+      setTimeout(() => resolve(s.destroyed || s.readableEnded), 500);
+    });
+    s.on('close', () => resolve(true));
+    s.on('error', () => resolve(true));
+  });
+  try {
+    for (let i = 0; i < 50 && !out.includes('listening'); i++) await new Promise(r => setTimeout(r, 100));
+    assert.equal(await tunnel({ servername: 'localhost' }), false);
+    assert.equal(got.length, 1);
+    assert.equal(got[0][0], 0x16, 'the ClientHello reached the host');
+    assert.equal(await tunnel({ servername: 'www.google.com' }), true);
+    assert.equal(await tunnel({ servername: 'LocalHost.' }), false, 'the same name, in capitals and with the root dot');
+    assert.equal(await tunnel({ raw: 'GET / HTTP/1.1\r\nHost: www.google.com\r\n\r\n' }), true);
+    assert.equal(await tunnel({ raw: Buffer.from([0x16, 3, 1, 0, 4, 1, 0, 0, 200]) }), true, 'a hello longer than its record');
+    assert.equal(got.length, 5, 'each tunnel connects upstream');
+    assert.deepEqual(got.map(b => b.length > 0), [true, false, true, false, false], 'only the hellos that name the host get there');
+    assert.match(out, /== proxy refused server name www\.google\.com via localhost\n/);
+    assert.match(out, /== proxy refused no TLS handshake via localhost\n/);
+    assert.match(out, /== proxy refused a ClientHello in more than one record via localhost\n/);
+  } finally { proxy.kill(); upstream.close(); }
 });
