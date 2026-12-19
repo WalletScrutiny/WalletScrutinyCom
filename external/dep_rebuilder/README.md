@@ -10,7 +10,10 @@ directory and [recipes](#recipes) for repositories that build many packages at
 once, **cargo** (crates.io), where every crate is packed again with
 `cargo package` from the commit it names ([Crates](#crates)), and **pip**
 (PyPI), where the wheel that runs anywhere, else the source archive, is built
-again from the tag of the version ([PyPI](#pypi)). Maven is not built yet.
+again from the tag of the version ([PyPI](#pypi)), and **Maven artifacts**
+(the export's `gradle` rows), where the jar or aar is built again with the
+repository's own Gradle or Maven build from the tag of the version
+([Maven and Gradle](#maven-and-gradle)).
 
 ## Run it
 
@@ -33,7 +36,7 @@ commits, `--retry` also what failed with the recipe as it is). `try` is for
 writing a recipe, see [Recipes](#recipes).
 
 `run` options: `--scope app|any` (default `app`: only versions that end up in a wallet's app, not build
-tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--ecosystem npm|cargo|pip` (only that one; without it all, in one queue; `list` takes it too), `--package name@version` (explicit, repeatable; a crate is `--package cargo:name@version`, a PyPI version `--package pip:name@version`). In lists and logs a crate is written `cargo:name@version`, a PyPI version `pip:name@version`, an npm package `name@version`.
+tooling; `@types/*` count as build tooling, they are type declarations the compiler reads and no app runs), `--min-wallets N`, `--retry` (rebuild failures again), `--match TEXT` (only package names that contain it, e.g. `--retry --match stablelib`; `list` takes it too), `--ecosystem npm|cargo|pip|gradle` (only that one; without it all, in one queue; `list` takes it too), `--package name@version` (explicit, repeatable; a crate is `--package cargo:name@version`, a PyPI version `--package pip:name@version`, a Maven artifact `--package gradle:group:artifact@version`). In lists and logs a crate is written `cargo:name@version`, a PyPI version `pip:name@version`, a Maven artifact `gradle:group:artifact@version`, an npm package `name@version`.
 
 The export gives a pip row no scope (a requirements file does not say what ends up in the app, and nobody has sorted them yet), so with `--scope app` a pip version counts for every wallet that lists it and that the export does not call build or tests (`candidates.mjs` `inApp`).
 
@@ -46,7 +49,9 @@ Environment: `DEP_REBUILDER_EXPORT` (export URL or directory, default the live
 `./data`), `DEP_REBUILDER_MEMORY`, `_CPUS`, `_PIDS`, `_DISK_GB` (default 8),
 `_PHASE_MIN` (default 20), `DEP_REBUILDER_CLI` (`podman`),
 `DEP_REBUILDER_RECIPE_RELAYS` and `DEP_REBUILDER_RECIPE_AUTHORS` (the list's
-file), see [Recipes over Nostr](#recipes-over-nostr).
+file), see [Recipes over Nostr](#recipes-over-nostr). For Maven artifacts
+`DEP_REBUILDER_GRADLE_IMAGE`, `DEP_REBUILDER_GRADLE_MEMORY` (default 12g),
+`_CPUS` (4), `_DISK_GB` (20) and `_PHASE_MIN` (45).
 
 ## Run it as a service
 
@@ -515,6 +520,125 @@ What is behind most of "differs" and "build failed", and not done yet:
 - One package under two spellings (`PyYAML`, `pyyaml`) is two rows.
 - File modes are not compared, and the line ending rule is for every file,
   not only for the text Python reads.
+
+### Maven and Gradle
+
+The export's `gradle` rows are Maven artifacts, `group:artifact`, from
+whatever repository the app's build fetched them. `findArtifact` takes the
+first of Maven Central, Google's Maven repository and JitPack that has the
+version's POM (the order `sourceRepos.mjs` reads them in), and the file its
+packaging names: an `aar`, else a `jar` (`bundle` and plugin packagings are
+jars). A version that is only a POM, or packaged as anything else, is
+`unsupported`. The repository's `.sha1` is checked, but not JitPack's: it can
+be of an earlier build of the same version.
+
+A Maven artifact does not name the commit it was built from. The repository
+is the one the POM names (for a JitPack name, `com.github.<user>:<repo>` or
+`com.github.<user>.<repo>:<module>`, that repository; a JitPack version that is a commit is that commit), the commit the
+tag of the version, found as for PyPI (`gradleTag`). The build is the
+repository's own: Gradle when it has a wrapper or Gradle build files, Maven
+when it has a `pom.xml` at the top and the published file says Maven made it
+or there is no Gradle (`gradle-sandbox.sh`, `rebuild-gradle.mjs`):
+
+| Phase | Network | What runs |
+|---|---|---|
+| clone | yes | git only: the tag, with its submodules. Then `gradle-prepare.py`, with the image's `python3 -I`, reads the build files as text: which build, where it starts (the directory of `gradlew`), the Gradle the wrapper names, the JDK, and the credential variables the build scripts read. |
+| tools | yes | the Gradle distribution the wrapper names, from services.gradle.org, checked against the wrapper's checksum or else the one Gradle publishes next to it. The repository's `gradle-wrapper.jar` never runs. No code of the repository runs. Maven comes with the image. |
+| build | **only Maven repositories, through a proxy** | `publishToMavenLocal` (Maven: `install`), without signing, tests or documentation tasks. This is where the repository's code runs. |
+
+Unlike npm, cargo and pip, the build cannot be split into a download with a
+network and a build without: Gradle runs the build scripts to know what to
+download, and a plugin can fetch more while the build runs. So the build step
+runs on an internal network of its own (`podman network create --internal
+--disable-dns`), whose only other host is a proxy (`gradle-proxy.js`, in a
+container that is also on the default network). The build container has no
+resolver at all (`--dns none`) and finds the proxy by an `/etc/hosts` line:
+podman's resolver answers names of the world on an internal network too,
+which would be a way out by DNS queries. The proxy opens a tunnel to port 443 of the
+hosts in `ALLOWED_HOSTS` and nothing else: Maven Central, Google's
+repository (also the Android SDK), the Gradle plugin portal, JitPack,
+Sonatype's and JetBrains' repositories, and the Kotlin/Native compiler
+download. No plain HTTP, no other port, no address written as a number. Every
+JVM gets the proxy as a system property, everything else as `https_proxy`; a
+host it refuses is listed in the log and at the end of a failure's note ("the
+proxy refused …"). What the repository's code can still do with that network
+is download from those hosts, which every Gradle build does anyway, and send
+data to them in a request (JitPack builds what is asked of it, so a request
+there reaches a repository its owner can see). A build that downloaded the
+very artifact it was to make (it is in the Gradle cache or Maven's local
+repository, as when a sample app in the repository uses the released
+version) is `failed`: what it made proves nothing.
+
+So a Gradle "reproduced" is weaker than an npm, cargo or pip one, whose build
+step has no network: a build script written to fetch the published file and
+hide it (packed differently, then unpacked into the output) would pass. It
+would have to be in the public source at the tag, where it can be found. A
+proxy that reads the requests (TLS terminated with a certificate of ours in
+the image's JDKs) could refuse the artifact's own path; that is not built.
+
+Which JDK: the one the published file names (`Build-Jdk-Spec`, `Build-Jdk`,
+`Created-By`), else `jitpack.yml`, `.travis.yml`, `.java-version`,
+`.sdkmanrc`, `.tool-versions`, a `java-version` in a GitHub workflow (release
+workflows first), the oldest JDK of a workflow's matrix, and last a guess from
+the Gradle version. Never older than the class files of the published file
+need. The image (`config/dep-rebuilder-jdk.Containerfile`) has JDK 8, 11, 17,
+21 and 25 side by side, and Gradle toolchains are pointed at them. Then up to
+five tries:
+
+- a build that fails and asks for another JDK ("requires Java 17") gets
+  that one, one whose JDK is too new for its Gradle the next older one;
+- when class files come out different, the next JDK the workflows name, or
+  the neighbours of a guess (javac and kotlinc write other bytecode on another
+  JDK; `bitcoinj-core` is identical with 11, not with 17);
+- a build without `publishToMavenLocal` gets `install` (the old `maven`
+  plugin), one whose publication fails gets `assemble`.
+
+Every jar and aar the build made (in the local Maven repository, `build/libs`,
+`build/outputs/aar`, `target`) is compared, and the closest one is judged: by
+its files, not its name (JitPack and some builds name them differently).
+Build scripts that read credentials to publish get a dummy value for each
+(`== env NAME` in the log).
+
+`reproduced` when every file is identical (the zip around them is not
+compared: jars carry the time they were packed; a jar inside an aar,
+`classes.jar`, `lint.jar`, `libs/*.jar`, is compared by its files too), or
+when files differ only in build metadata that is not in the code: manifest
+attributes about the build (`Created-By`, `Built-By`, `Build-Jdk`,
+`Bnd-LastModified` and the like; every other attribute is compared), and
+Maven's copy of the POM in `META-INF/maven/`. The note says which. Line
+endings in text files count as for the other ecosystems, never in class
+files. Anything else is "Rebuilt tarball differs: …" with the verdict
+`unknown-command`.
+
+Setup on the build server, once (as the service user):
+
+```
+podman build -t localhost/dep-rebuilder-jdk:1 -f config/dep-rebuilder-jdk.Containerfile config
+```
+
+The image is built there and not pulled, so build it before the first
+deploy with this code. While it is missing, `run` and `serve` say so and
+leave Maven artifacts out (nothing is saved as failed for it); restart the
+service once it is built.
+
+Measured 2026-12-18 on 20 releases from public repositories that wallets
+ship (picked at random from the ~1950 such versions of the export, Maven
+Central and JitPack), on the build server, 11 s to 10 minutes a build:
+13 reproduced (7 byte-identical, 6 with every file identical, one of them
+apart from build metadata). Of the others:
+
+- differs: `kmp-tor` `runtime-core` in one Kotlin/Native file that lists its
+  symbols in another order (upstream); `Java-WebSocket` 1.5.2, whose tag
+  still says `1.5.2-SNAPSHOT` in the OSGi manifest; `kotlin-bip39`'s
+  Kotlin metadata jar; `moneta-bp`, built with JDK 7, which the image lacks;
+- build failed: a JetBrains Space repository that no longer exists; a build
+  script fetched from raw.githubusercontent.com, which the proxy refuses;
+  Error Prone crashing on JDK 11 where the project's CI used 14.
+
+Not in the sample, and not expected to work without recipes: AndroidX, the
+JetBrains Compose fork and Kotlin itself (built in vendor monorepos, ~2000 of
+the export's versions), and Google's closed-source artifacts.
+
 
 ## Recipes
 

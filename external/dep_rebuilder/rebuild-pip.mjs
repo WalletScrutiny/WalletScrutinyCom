@@ -112,8 +112,10 @@ export const crc32 = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.leng
  * file. Throws on anything else, and on what a wheel does not have: zip64 records, links,
  * encryption, a comment, a second name for an entry in its extra field. (One zip64 field is
  * read: the sizes some tools repeat in an entry's header, when they are the directory's.)
+ * `jar`: a directory entry may carry any Unix mode (Maven's archiver writes 0o177777 on some); a class
+ * loader goes by the name, and directories are not among the files returned.
  */
-export function zipFiles(buf) {
+export function zipFiles(buf, { jar = false } = {}) {
   const bad = (what) => { throw new Error(`Not a plain zip archive: ${what}`); };
   const end = buf.length - 22;
   if (end < 0 || buf.readUInt32LE(end) !== 0x06054b50) bad('no end record at its very end');
@@ -160,7 +162,7 @@ export function zipFiles(buf) {
     if (/[\0-\x1f\x7f\\]/.test(e.name) || parts.some(p => p === '' || p === '.' || p === '..')) bad('an entry whose path is not a plain relative one');
     // (the type an installer makes of it: a regular file, or nothing said; a directory only under a name that ends in a slash)
     const type = mode & 0o170000;
-    if (!(type === 0 || type === 0o100000 || (type === 0o040000 && e.directory))) bad('a link or another entry that is no file');
+    if (!(type === 0 || type === 0o100000 || (e.directory && (type === 0o040000 || jar)))) bad('a link or another entry that is no file');
     // (and the older attributes next to it: read-only and archive mean nothing to an installer; a volume label is skipped by some, a directory is no file)
     if (attributes & 0xff & ~(e.directory ? 0x31 : 0x21)) bad('a link or another entry that is no file');
     if (e.directory && e.usize) bad('a directory with a size');

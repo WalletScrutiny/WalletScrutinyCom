@@ -8,8 +8,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.DEP_REBUILDER_DATA || path.join(here, 'data');
 export const DB_PATH = process.env.DEP_REBUILDER_DB || path.join(DATA_DIR, 'dep-rebuilder.db');
 export const WORK_DIR = process.env.DEP_REBUILDER_WORK || path.join(DATA_DIR, 'work');
-// The ecosystems there is a build for: rebuild.mjs (npm), rebuild-cargo.mjs (cargo), rebuild-pip.mjs (pip).
-export const ECOSYSTEMS = ['npm', 'cargo', 'pip'];
+// The ecosystems there is a build for: rebuild.mjs (npm), rebuild-cargo.mjs (cargo), rebuild-pip.mjs (pip), rebuild-gradle.mjs (gradle: Maven artifacts).
+export const ECOSYSTEMS = ['npm', 'cargo', 'pip', 'gradle'];
 /** What names one version in logs and lists: name@version, with the ecosystem in front when it is not npm. */
 export const labelOf = (c) => `${c.ecosystem && c.ecosystem !== 'npm' ? `${c.ecosystem}:` : ''}${c.name}@${c.version}`;
 
