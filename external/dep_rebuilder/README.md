@@ -616,6 +616,11 @@ Setup on the build server, once (as the service user):
 podman build -t localhost/dep-rebuilder-jdk:1 -f config/dep-rebuilder-jdk.Containerfile config
 ```
 
+The image is built there and not pulled, so build it before the first
+deploy with this code. While it is missing, `run` and `serve` say so and
+leave Maven artifacts out (nothing is saved as failed for it); restart the
+service once it is built.
+
 Measured 2026-12-18 on 20 releases from public repositories that wallets
 ship (picked at random from the ~1950 such versions of the export, Maven
 Central and JitPack), on the build server, 11 s to 10 minutes a build:

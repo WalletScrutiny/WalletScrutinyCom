@@ -43,6 +43,8 @@ export const GRADLE_LIMITS = {
 const MAX_FILE_BYTES = 256 * 2 ** 20;
 const MAX_OUTPUTS = 400;
 const JDKS = [8, 11, 17, 21, 25]; // of the image
+/** Whether the image of the build is on this host. It is built there (README, "Maven and Gradle"), not pulled: without it every build would fail the same way. */
+export const gradleImageExists = (cli = CONTAINER_CLI) => spawnSync(cli, ['image', 'inspect', GRADLE_IMAGE], { stdio: 'ignore' }).status === 0;
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const isCommit = (c) => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c);
 const plainPath = (d) => typeof d === 'string' && /^[\w.@/+-]+$/.test(d) && !d.split('/').includes('..') && !d.startsWith('/');
@@ -304,6 +306,8 @@ export async function rebuildGradle({ name, version, source, workRoot, fetchImpl
   if (!isGradleName(name) || !isGradleVersion(version)) return skip('Not a Maven name and version');
   const where = await findArtifact(name, version, fetchImpl);
   if (where.none) return skip(where.none);
+  // (thrown, so no result is kept: the version is tried again once the image is there)
+  if (!gradleImageExists(cli)) throw new Error(`the image ${GRADLE_IMAGE} is not built on this host (README, "Maven and Gradle")`);
   const slug = `gradle+${name.replace(':', '+')}@${version}`.replace(/[^a-zA-Z0-9.@+-]/g, '_');
   const dir = path.join(workRoot, slug);
   removeTree(dir);

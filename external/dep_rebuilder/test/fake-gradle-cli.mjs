@@ -7,6 +7,7 @@
 //              out: names of FAKE_<NAME> files (published, other, ...) the build leaves, or 'link' for a symbolic link.
 //   downloaded true: the build's Gradle cache gets the published file, as if it was downloaded
 //   proxy      lines the proxy prints
+//   noImage    true: the image of the build is not on this host
 // Every call is a line of FAKE_CALLS: { cmd, ...environment, network, out, proxy }.
 import fs from 'fs';
 import path from 'path';
@@ -18,6 +19,7 @@ if (args[0] === 'network') {
   record({ cmd: 'network', sub: args[1], internal: args.includes('--internal'), noDns: args.includes('--disable-dns'), subnet, name: args[args.length - 1], to: args[1] === 'connect' ? args[2] : null });
   process.exit(0);
 }
+if (args[0] === 'image') process.exit(JSON.parse(process.env.FAKE_GRADLE || '{}').noImage ? 1 : 0); // image inspect: is the build's image there
 if (args[0] !== 'run') process.exit(0); // rm -f of a container
 const env = Object.fromEntries(args.flatMap((a, i) => (args[i - 1] === '-e' ? [a.split(/=(.*)/s).slice(0, 2)] : [])));
 const mount = (inside) => args.find((a, i) => args[i - 1] === '-v' && a.endsWith(`:${inside}:rw`))?.slice(0, -`:${inside}:rw`.length);

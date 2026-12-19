@@ -11,7 +11,7 @@ import { createHash } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { rebuildGradle, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
-  fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE } from '../rebuild-gradle.mjs';
+  fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE, gradleImageExists } from '../rebuild-gradle.mjs';
 import { crc32 } from '../rebuild-pip.mjs';
 import { openDb, saveCandidates, saveRebuild, pending, labelOf, ECOSYSTEMS } from '../db.mjs';
 import { feedRows } from '../site-export.mjs';
@@ -192,6 +192,14 @@ test('the clone and tools steps: failure, no build, no official Gradle', async (
   assert.equal(r.result, 'reproduced');
   assert.ok(!runs(calls).some(c => c.PHASE === 'tools'), 'Maven comes with the image');
   assert.equal(r.toolchain, 'Maven, JDK 8 (JDK: the manifest)');
+});
+
+test('without the image of the build nothing is built and no result is kept', async () => {
+  let calls;
+  await assert.rejects(build({ noImage: true }).then((b) => { calls = b.calls; }), /the image localhost\/dep-rebuilder-jdk:1 is not built on this host/);
+  assert.equal(calls, undefined);
+  assert.ok(!fs.existsSync(process.env.FAKE_CALLS), 'no container was started');
+  assert.ok(gradleImageExists(cli) === false && (process.env.FAKE_GRADLE = '{}') && gradleImageExists(cli) === true);
 });
 
 test('versions there is nothing to compare for are unsupported, and nothing is built', async () => {

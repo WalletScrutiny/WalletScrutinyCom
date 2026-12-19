@@ -32,7 +32,7 @@ import { syncGoogle } from './google.mjs';
 import { rebuildNpm, sourceOf } from './rebuild.mjs';
 import { rebuildCargo, cargoSourceOf } from './rebuild-cargo.mjs';
 import { rebuildPip, pipSourceOf } from './rebuild-pip.mjs';
-import { rebuildGradle, gradleSourceOf } from './rebuild-gradle.mjs';
+import { rebuildGradle, gradleSourceOf, gradleImageExists, GRADLE_IMAGE } from './rebuild-gradle.mjs';
 
 // Rootful podman would make a container escape a root compromise of this host.
 if (process.getuid() === 0 && !process.env.DEP_REBUILDER_ALLOW_ROOT) {
@@ -44,7 +44,14 @@ if (!process.env.XDG_RUNTIME_DIR) process.env.XDG_RUNTIME_DIR = `/run/user/${pro
 const argv = minimist(process.argv.slice(2), { boolean: ['retry'], string: ['package', 'match', 'scope', 'export', 'releases', 'out', 'recipe', 'version', 'verdict', 'ecosystem'], default: { top: 10, scope: 'app', releases: 'all' } });
 const cmd = argv._[0];
 if (argv.ecosystem && !ECOSYSTEMS.includes(argv.ecosystem)) { console.error(`--ecosystem is one of ${ECOSYSTEMS.join(', ')}`); process.exit(1); }
-const ecosystem = argv.ecosystem ? [argv.ecosystem] : ECOSYSTEMS; // what list, run and serve take versions of
+let ecosystem = argv.ecosystem ? [argv.ecosystem] : ECOSYSTEMS; // what list, run and serve take versions of
+// Gradle and Maven builds need an image that is built on this host (README, "Maven and Gradle"). Without it run and
+// serve leave Maven artifacts alone: every one of them would be saved as failed, and not tried again.
+if (['run', 'serve'].includes(cmd) && ecosystem.includes('gradle') && !gradleImageExists()) {
+  console.error(`gradle: the image ${GRADLE_IMAGE} is not built on this host (README, "Maven and Gradle"), so Maven artifacts are left out`);
+  ecosystem = ecosystem.filter(e => e !== 'gradle');
+  if (!ecosystem.length) process.exit(1);
+}
 const db = openDb();
 
 /**
