@@ -12,6 +12,9 @@
 # Installed: walletscrutiny-dep-rebuilder.service (node index.mjs serve,
 # Restart=always), enabled on each deploy so it comes back after a reboot.
 #
+# The image Gradle and Maven builds run in is built on that host by this script,
+# as the service user, when it is missing (a few minutes; once per image tag).
+#
 # SSH config for that host uses User root. The tests run first and a failure
 # aborts the deploy.
 #
@@ -60,6 +63,9 @@ fi
 grep -q "^${SERVICE_USER}:" /etc/subuid || usermod --add-subuids 100000-165535 "$SERVICE_USER"
 grep -q "^${SERVICE_USER}:" /etc/subgid || usermod --add-subgids 100000-165535 "$SERVICE_USER"
 loginctl enable-linger "$SERVICE_USER"
+# Without /var/lib/cni, rootless podman 4 covers all of /var/lib while it sets up a network, and with it this
+# user's home: a container on a network that was created there (the proxy of a Gradle build) fails with "network not found".
+mkdir -p /var/lib/cni
 
 chown -R root:root "$TARGET_DIR"
 # node_modules and the REVISION file are written by the service user
@@ -76,11 +82,27 @@ systemctl enable "$SERVICE_NAME"
 echo "Verifying imports..."
 (cd "$APP" && runuser -u "$SERVICE_USER" -- node --input-type=module -e 'await import("./db.mjs"); await import("./rebuild.mjs"); console.log("import check passed");')
 
+# The image Gradle and Maven builds run in (README, "Maven and Gradle") is built here, in the service
+# user's container storage, not pulled. Its name is the code's, so the deploy that brings a new tag builds it.
+# With a clean environment and from a directory that user can read: with root's XDG_RUNTIME_DIR, or from
+# /root, rootless podman fails for another user.
+as_service() { (cd "$APP" && runuser -u "$SERVICE_USER" -- env -i HOME="/var/lib/${SERVICE_USER}" PATH="$PATH" "$@"); }
+IMAGE="$(as_service node --input-type=module -e 'console.log((await import("./rebuild-gradle.mjs")).GRADLE_IMAGE);')"
+IMAGE_WARNING=""
+if as_service podman image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "The image ${IMAGE} is there."
+else
+  echo "Building the image ${IMAGE} (a few minutes, once per image tag)..."
+  as_service podman build -t "$IMAGE" -f config/dep-rebuilder-jdk.Containerfile config \
+    || IMAGE_WARNING="Warning: the image ${IMAGE} was not built (see above), so Maven artifacts are left out. npm, cargo and pip are not affected. Deploy again to retry."
+fi
+
 if [ "$RESTART" = "1" ] || ! systemctl is-active --quiet "$SERVICE_NAME"; then
   systemctl restart "$SERVICE_NAME"
 fi
 sleep 3
 systemctl --no-pager --full status "$SERVICE_NAME" | head -12 || true
+[ -z "$IMAGE_WARNING" ] || echo "$IMAGE_WARNING" >&2
 echo "Follow it: journalctl -u ${SERVICE_NAME} -f      Progress: sudo -u ${SERVICE_USER} node ${APP}/index.mjs status (DEP_REBUILDER_DATA=/var/lib/${SERVICE_USER}/data)"
 REMOTE
 echo "Done. Target: ${HOST}:${TARGET_DIR}"

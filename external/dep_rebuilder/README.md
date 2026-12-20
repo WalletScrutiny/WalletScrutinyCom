@@ -89,9 +89,11 @@ The script runs the tests, copies `external/dep_rebuilder` and
 `external/source_analysis` (whose comparison code is reused) to
 `/opt/dep-rebuilder`, creates the unprivileged user `dep-rebuilder` (home
 `/var/lib/dep-rebuilder`: database, logs, container storage; subuid/subgid
-ranges; lingering, which rootless podman needs), runs `npm ci`, installs and
-enables `walletscrutiny-dep-rebuilder.service` (`Restart=always`, starts on
-boot) and restarts it. `RESTART=0` leaves a running service alone.
+ranges; lingering, which rootless podman needs), runs `npm ci`, builds the
+image for Gradle and Maven builds when it is missing
+([Maven and Gradle](#maven-and-gradle)), installs and enables
+`walletscrutiny-dep-rebuilder.service` (`Restart=always`, starts on boot) and
+restarts it. `RESTART=0` leaves a running service alone.
 
 ```
 journalctl -u walletscrutiny-dep-rebuilder -f
@@ -677,16 +679,18 @@ endings in text files count as for the other ecosystems, never in class
 files. Anything else is "Rebuilt tarball differs: …" with the verdict
 `unknown-command`.
 
-Setup on the build server, once (as the service user):
+The image is built on the build server and not pulled. The deploy script
+builds it, as the service user, when it is missing (a few minutes, once per
+image tag); if that fails the deploy goes on and says so at its end. By hand,
+as the service user, in `external/dep_rebuilder`:
 
 ```
 podman build -t localhost/dep-rebuilder-jdk:1 -f config/dep-rebuilder-jdk.Containerfile config
 ```
 
-The image is built there and not pulled, so build it before the first
-deploy with this code. While it is missing, `run` and `serve` say so and
-leave Maven artifacts out (nothing is saved as failed for it); restart the
-service once it is built.
+While the image is missing, `run` and `serve` say so and leave Maven
+artifacts out (nothing is saved as failed for it); restart the service once
+it is built.
 
 Measured 2026-12-18 on 20 releases from public repositories that wallets
 ship (picked at random from the ~1950 such versions of the export, Maven
