@@ -1,13 +1,13 @@
 ---
 layout: archive
-title: "Dependencies"
+title: "Dependency status"
 permalink: /dependencies/
 ---
 
 <p class="reproduced__intro">
   Every package version that wallets ship and that WalletScrutiny's own rebuilder tried to rebuild from source
   in a sandbox, with the verdict we got. Find a package by name or version, or show only one status.
-  Versions Google's OSS Rebuild already attests are not repeated. <a href="/reproduced/#dependencies">Newest rebuilds</a>.
+  Versions Google's OSS Rebuild already attests are not repeated. <a href="/reproduced/#dependencies">Latest rebuilds</a>.
 </p>
 <div id="allDependencies" class="all-deps">
   <p class="reproduced__status">Loading…</p>

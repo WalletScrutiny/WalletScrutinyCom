@@ -238,6 +238,56 @@
   }
 }
 
+// The card that is a box with two links instead of one link: the first link
+// stretches over the whole card, the second sits above it.
+.home-feature--links {
+  position: relative;
+
+  &:hover,
+  &:focus-within {
+    transform: translateY(-3px);
+    box-shadow: 0 22px 34px -18px var(--home-feature-fill);
+  }
+
+  .home-feature__more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.2rem;
+  }
+}
+
+.home-feature__link {
+  color: inherit;
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    color: inherit;
+    text-decoration: underline;
+
+    .home-feature__arrow {
+      transform: translateX(3px);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 3px;
+  }
+
+  &--card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  &:not(.home-feature__link--card) {
+    position: relative;
+    z-index: 1;
+  }
+}
+
 .home-feature__icon {
   grid-row: 1 / -1;
   display: grid;

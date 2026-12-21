@@ -22,12 +22,16 @@
   <div class="home-intro__new">
     <p class="home-section__eyebrow" id="homeIntroNew">New on WalletScrutiny</p>
     <nav class="home-features" aria-labelledby="homeIntroNew">
-      <a class="home-feature home-feature--reproduced" href="{{ site.baseurl }}/reproduced/">
+      {%- comment -%} a card with two links: the first covers the whole card, the second sits above it {%- endcomment -%}
+      <div class="home-feature home-feature--reproduced home-feature--links">
         <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="code-compare" %}</span>
         <span class="home-feature__title">Reproduced wallets and dependencies</span>
         <span class="home-feature__text">Wallet versions and the packages they ship, rebuilt from source and found identical to the published files.</span>
-        <span class="home-feature__more">See what was reproduced <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></span>
-      </a>
+        <span class="home-feature__more">
+          <a class="home-feature__link home-feature__link--card" href="{{ site.baseurl }}/reproduced/">See what was reproduced <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></a>
+          <a class="home-feature__link" href="{{ site.baseurl }}/dependencies/">Dependency status <span class="home-feature__arrow" aria-hidden="true">{% include icon.html name="arrow-right" %}</span></a>
+        </span>
+      </div>
       <a class="home-feature home-feature--news" href="{{ site.baseurl }}/news/">
         <span class="home-feature__icon" aria-hidden="true">{% include icon.html name="triangle-exclamation" %}</span>
         <span class="home-feature__title">Vulnerability news</span>

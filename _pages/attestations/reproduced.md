@@ -25,6 +25,7 @@ permalink: /reproduced/
     Packages that wallets ship, which WalletScrutiny's own rebuilder tried to rebuild from source in a sandbox,
     newest first, each with the verdict we got: "Reproduced" means byte for byte identical to the file the registry serves.
     The date is when we tried. Versions Google's OSS Rebuild already attests are not repeated.
+    <a href="/dependencies/">See the status of every dependency</a>.
   </p>
   <div id="reproducedDependencies" class="reproduced">
     <p class="reproduced__status">Loading…</p>
