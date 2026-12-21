@@ -6,7 +6,7 @@ export const SORTS = {
   wallets: (a, b) => (b.wallets ?? 0) - (a.wallets ?? 0) || SORTS.name(a, b),
   newest: (a, b) => b.date - a.date || SORTS.name(a, b),
 };
-export const DEFAULT_SORT = 'name';
+export const DEFAULT_SORT = 'wallets';
 
 /** 1.10.0 after 1.9.0: numeric parts compared as numbers, the rest as text. */
 export function compareVersions(a, b) {
@@ -46,28 +46,28 @@ export function filterDependencies(rows, { query = '', ecosystem = '', verdict =
   return { rows: shown, counts, ecosystems, matched: found.length };
 }
 
-/** The page state in its URL (?q=&type=&status=&sort=), anything unknown left at its default; [sorts] is SORTS unless the list has its own. */
-export function stateFromSearch(search, verdicts, sorts = SORTS) {
+/** The page state in its URL (?q=&type=&status=&sort=), anything unknown left at its default; [sorts] and [defaultSort] are this list's unless the list has its own. */
+export function stateFromSearch(search, verdicts, sorts = SORTS, defaultSort = DEFAULT_SORT) {
   const params = new URLSearchParams(search);
   const ecosystem = params.get('type') ?? '';
   const verdict = params.get('status') ?? '';
-  const sort = params.get('sort') ?? DEFAULT_SORT;
+  const sort = params.get('sort') ?? defaultSort;
   return {
     query: params.get('q') ?? '',
     // which types there are is known only once the file is read: a type it lacks then shows nothing
     ecosystem: /^[a-z0-9-]+$/.test(ecosystem) ? ecosystem : '',
     verdict: verdicts.includes(verdict) ? verdict : '',
-    sort: Object.hasOwn(sorts, sort) ? sort : DEFAULT_SORT,
+    sort: Object.hasOwn(sorts, sort) ? sort : defaultSort,
   };
 }
 
 /** The URL's query for a state, defaults left out ('' when all are defaults). */
-export function searchFromState({ query, ecosystem = '', verdict, sort }) {
+export function searchFromState({ query, ecosystem = '', verdict, sort }, defaultSort = DEFAULT_SORT) {
   const params = new URLSearchParams();
   if (query.trim()) params.set('q', query.trim());
   if (ecosystem) params.set('type', ecosystem);
   if (verdict) params.set('status', verdict);
-  if (sort !== DEFAULT_SORT) params.set('sort', sort);
+  if (sort !== defaultSort) params.set('sort', sort);
   const text = params.toString();
   return text ? `?${text}` : '';
 }

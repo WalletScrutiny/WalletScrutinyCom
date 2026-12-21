@@ -84,7 +84,7 @@ function inShownTab(root) {
 /**
  * The search box, type and sort selects, status buttons and list of one tab in [root], kept in step
  * with the URL while the tab is shown. [list] says what is listed: { rows, verdicts, words (verdict →
- * [label, meaning]), sorts (key → label), filter, typeLabel (type → option text), allTypes, search
+ * [label, meaning]), sorts (key → label), defaultSort (the sort without ?sort=, DEFAULT_SORT if unset), filter, typeLabel (type → option text), allTypes, search
  * (placeholder, label), noun, noMatch, lines (rows → list lines), rowNode, painted }, and [list.sub],
  * if any, a second row of status buttons shown under one status: { param (its URL key), when (the
  * status it is under), verdicts, words, label (its group's aria-label) }; [filter] then also gets
@@ -94,7 +94,7 @@ function renderFilteredList(root, list, { location, history }) {
   const { rows: allRows, verdicts, words, sorts, filter, noun } = list;
   const { sub } = list;
   const search0 = inShownTab(root) ? location.search : '';
-  const state = stateFromSearch(search0, verdicts, sorts);
+  const state = stateFromSearch(search0, verdicts, sorts, list.defaultSort);
   if (sub) {
     const value = new URLSearchParams(search0).get(sub.param) ?? '';
     state.sub = state.verdict === sub.when && sub.verdicts.includes(value) ? value : '';
@@ -137,7 +137,7 @@ function renderFilteredList(root, list, { location, history }) {
     if (!inShownTab(root)) {
       return;
     }
-    let query = searchFromState(state);
+    let query = searchFromState(state, list.defaultSort);
     if (state.sub) {
       query += `${query ? '&' : '?'}${sub.param}=${encodeURIComponent(state.sub)}`;
     }
@@ -246,7 +246,7 @@ export function renderAllWallets(root, rows, { location = window.location, histo
   }
   const words = groupWords();
   renderFilteredList(root, {
-    rows, verdicts: Object.keys(words), words, sorts: WALLET_SORT_LABELS, filter: filterWallets,
+    rows, verdicts: Object.keys(words), words, sorts: WALLET_SORT_LABELS, defaultSort: 'name', filter: filterWallets,
     sub: { param: 'verified', when: VERIFIED_GROUP, verdicts: [...VERIFICATION_VERDICTS, NOT_VERIFIED], words: VERIFICATION_WORDS, label: 'Show only one verification verdict' },
     typeOf: row => row.platform, typeLabel: t => t || 'Other', allTypesLabel: 'All platforms', typeAria: 'Platform',
     search: ['Find a wallet, e.g. bitkit', 'Find a wallet by name, app ID or verified version'],
