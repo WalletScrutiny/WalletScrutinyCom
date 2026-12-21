@@ -90,7 +90,7 @@ function showTabTotal(root, n) {
   let total = tab.querySelector('.reproduced__tab-count');
   if (!total) {
     total = el('span', { className: 'reproduced__tab-count' });
-    tab.append(' ', total);
+    tab.append(total);
   }
   total.textContent = n.toLocaleString('en-US');
 }
