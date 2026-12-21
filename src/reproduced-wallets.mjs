@@ -1,4 +1,4 @@
-// /reproduced/, two tabs. Wallets: the wallet versions verifiers have reproduced, newest first,
+// /reproduced/, two tabs. Wallets: each wallet's newest version verifiers have reproduced, newest first,
 // by month, drawn from the same global load as the Asset Registry (window.allAssetInformation),
 // so it shows what the registry shows. Dependencies: the package versions our dependency rebuilder
 // tried, each with its verdict, from the rebuilds.json it publishes on the web host.
@@ -81,8 +81,8 @@ export function renderReproduced(root, { rows, summary }) {
   renderList(root, {
     rows,
     empty: 'No reproduced wallets found yet.',
-    lead: `${plural(summary.wallets, 'wallet', 'wallets')} with ${plural(summary.versions, 'version', 'versions')} reproduced from source. `
-      + `In the last 30 days: ${plural(summary.recentVersions, 'version', 'versions')} of ${plural(summary.recentWallets, 'wallet', 'wallets')}.`,
+    lead: `${plural(summary.wallets, 'wallet', 'wallets')} reproduced from source, each shown with its newest reproduced version. `
+      + `In the last 30 days: ${plural(summary.recentWallets, 'wallet', 'wallets')}.`,
     toRow: row => ({
       date: row.date, title: row.title, url: row.url, version: row.version, tag: row.platform,
       note: el('span', {}, verifiersNote(row),
