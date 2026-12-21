@@ -3,6 +3,10 @@
 .reproduced__tab { appearance: none; padding: .45em 1.5em; font: inherit; font-weight: 600; line-height: 1.3; background: none; border: 0; border-radius: 999px; color: var(--neutral-3); cursor: pointer; }
 .reproduced__tab:hover { color: inherit; }
 .reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
+/* the whole list's size in a small badge after a tab's name (/dependencies/, all-dependencies.mjs) */
+.reproduced__tab-count { margin-left: .4em; padding: 0 .5em; border-radius: 999px; font-weight: 400; font-variant-numeric: tabular-nums; background: var(--neutral-5); color: var(--neutral-2); }
+/* the Rebuilds filters' pill (_dependencies-panel.scss): on the filled tab it keeps its own light background */
+.reproduced__tab[aria-selected="true"] .reproduced__tab-count { background: var(--neutral-6); }
 .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* the tab not shown when the page opens pulses ten times so people see there is a second tab, until one is clicked (reproduced-wallets.mjs) */
 .reproduced__tab--hint { animation: reproduced-tab-pulse 1.6s ease-out .8s 10; }
