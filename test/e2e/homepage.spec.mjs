@@ -88,8 +88,8 @@ test.describe('Homepage', () => {
     const links = page.locator('.home-features .home-feature');
     await expect(links).toHaveCount(3);
 
-    // a card with two links is a box whose first link covers it
-    const hrefs = await links.evaluateAll((cards) => cards.map((card) => (card.matches('a') ? card : card.querySelector('a')).getAttribute('href')));
+    // a card with two links is a box whose --card link covers it
+    const hrefs = await links.evaluateAll((cards) => cards.map((card) => (card.matches('a') ? card : card.querySelector('.home-feature__link--card')).getAttribute('href')));
     expect(hrefs).toEqual(['/reproduced/', '/news/', '/androidApp/']);
     await expect(links.first().locator('a[href="/dependencies/"]')).toHaveCount(1);
     hrefs.push('/dependencies/');
