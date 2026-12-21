@@ -84,10 +84,11 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('to.bitkit'), {}, scoped), false);
   });
 
-  test('scopes BitForBit to the apps whose alerts Carol triages, Keystone, BlueWallet, Bitkit, Alby Go, Frostsnap, BitBox02, Nunchuk, FreeWallet, Electrum desktop and her other published apps', () => {
+  test('scopes BitForBit to Carol’s approved apps', () => {
     assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
       'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
-      'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum']);
+      'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
+      'cash.p.terminal']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
     assert.equal(isTrustedVerifierEvent(event('world.bitkey.app')), true);
     assert.equal(isTrustedVerifierEvent(event('keystone3.pro')), true);
@@ -101,6 +102,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('nunchuk')), true);
     assert.equal(isTrustedVerifierEvent(event('freewallet')), true);
     assert.equal(isTrustedVerifierEvent(event('electrum')), true);
+    assert.equal(isTrustedVerifierEvent(event('cash.p.terminal')), true);
     assert.equal(isTrustedVerifierEvent(event('org.electrum.electrum')), false);
     assert.equal(isTrustedVerifierEvent(event('com.wallet.crypto.trustapp')), false);
   });
