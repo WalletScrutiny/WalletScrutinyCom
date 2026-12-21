@@ -39,8 +39,8 @@ permalink: /reproduced/
   .reproduced__tab:hover { color: inherit; }
   .reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
   .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  /* the Dependencies tab, while not shown, pulses a few times so people see there is a second tab */
-  .reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: reproduced-tab-pulse 1.6s ease-out .8s 3; }
+  /* the Dependencies tab, while not shown, pulses ten times so people see there is a second tab */
+  .reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: reproduced-tab-pulse 1.6s ease-out .8s 10; }
   @keyframes reproduced-tab-pulse {
     0% { box-shadow: 0 0 0 0 var(--accent); color: var(--accent); }
     70% { box-shadow: 0 0 0 8px transparent; color: var(--accent); }
