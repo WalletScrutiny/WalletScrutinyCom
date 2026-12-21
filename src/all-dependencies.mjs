@@ -81,6 +81,20 @@ function inShownTab(root) {
   return !root.closest('[role="tabpanel"]')?.hidden;
 }
 
+/** Puts [n], the whole list's size, after the name of the tab whose panel holds [root] (/dependencies/). */
+function showTabTotal(root, n) {
+  const tab = document.getElementById(root.closest('[role="tabpanel"]')?.getAttribute('aria-labelledby') ?? '');
+  if (!tab) {
+    return;
+  }
+  let total = tab.querySelector('.reproduced__tab-count');
+  if (!total) {
+    total = el('span', { className: 'reproduced__tab-count' });
+    tab.append(' ', total);
+  }
+  total.textContent = n.toLocaleString('en-US');
+}
+
 /**
  * The search box, type and sort selects, status buttons and list of one tab in [root], kept in step
  * with the URL while the tab is shown. [list] says what is listed: { rows, verdicts, words (verdict →
@@ -203,6 +217,7 @@ function renderFilteredList(root, list, { location, history }) {
 
   root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, type, sort), statuses, ...(subStatuses ? [subStatuses] : []), count, ul, more);
   update();
+  showTabTotal(root, allRows.length);
 }
 
 /** Builds the Dependencies tab's controls and list in [root]. */
