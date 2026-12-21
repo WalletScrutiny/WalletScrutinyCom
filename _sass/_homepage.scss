@@ -769,7 +769,7 @@
     0 0 12px rgba(255, 255, 255, 0.25);
 }
 
-.home-breakdown__segment--allPassed { background: var(--breakdown-all-passed); }
+.home-breakdown__segment--sourceAvailable { background: var(--breakdown-all-passed); }
 .home-breakdown__segment--codeIssues { background: var(--breakdown-code-issues); }
 .home-breakdown__segment--custodials { background: var(--breakdown-custodials); }
 .home-breakdown__segment--nonTransferable { background: var(--breakdown-non-transferable); }
@@ -850,7 +850,7 @@
   }
 }
 
-.home-breakdown__swatch--allPassed { background: var(--breakdown-all-passed); }
+.home-breakdown__swatch--sourceAvailable { background: var(--breakdown-all-passed); }
 .home-breakdown__swatch--codeIssues { background: var(--breakdown-code-issues); }
 .home-breakdown__swatch--custodials { background: var(--breakdown-custodials); }
 .home-breakdown__swatch--nonTransferable { background: var(--breakdown-non-transferable); }

@@ -7,8 +7,8 @@ import { newestVerifications, walletRows, filterWallets } from '../../src/all-wa
 const ev = (pubkey, appId, version, status, created_at) => ({
   kind: 30301, pubkey, created_at, tags: [['i', appId], ['version', version], ['status', status]],
 });
-const bitkit = { appId: 'bitkit', androidAppId: 'to.bitkit', title: 'Bitkit', url: '/mobile/bitkit/', folder: 'mobile', verdict: 'sourceavailable', group: 'allPassed' };
-const blue = { appId: 'blue', title: 'Blue', url: '/desktop/blue/', folder: 'desktop', verdict: 'sourceavailable', group: 'allPassed' };
+const bitkit = { appId: 'bitkit', androidAppId: 'to.bitkit', title: 'Bitkit', url: '/mobile/bitkit/', folder: 'mobile', verdict: 'sourceavailable', group: 'sourceAvailable' };
+const blue = { appId: 'blue', title: 'Blue', url: '/desktop/blue/', folder: 'desktop', verdict: 'sourceavailable', group: 'sourceAvailable' };
 const bank = { appId: 'bank', title: 'Bank', url: '/mobile/bank/', folder: 'mobile', verdict: 'custodial', group: 'custodials' };
 const gone = { appId: 'gone', title: 'Gone', folder: 'mobile', verdict: 'sourceavailable', archived: true };
 const diy = { appId: 'diy', title: 'DIY', folder: 'others', verdict: 'diy' };
@@ -41,14 +41,14 @@ describe('walletRows and filterWallets', () => {
 
   test('one row per product, archived ones left out, a verdict in no group is other', () => {
     assert.deepEqual(rows.map(r => `${r.title}:${r.group}:${r.verification?.verdict ?? '-'}`),
-      ['Bitkit:allPassed:reproducible', 'Blue:allPassed:ftbfs', 'Bank:custodials:-', 'DIY:other:-']);
+      ['Bitkit:sourceAvailable:reproducible', 'Blue:sourceAvailable:ftbfs', 'Bank:custodials:-', 'DIY:other:-']);
   });
 
   test('counts per group, and per verification verdict within the chosen group', () => {
     const all = filterWallets(rows);
-    assert.deepEqual(all.counts, { allPassed: 2, custodials: 1, other: 1 });
+    assert.deepEqual(all.counts, { sourceAvailable: 2, custodials: 1, other: 1 });
     assert.deepEqual(all.rows.map(r => r.title), ['Bank', 'Bitkit', 'Blue', 'DIY']);
-    const passed = filterWallets(rows, { verdict: 'allPassed', sub: 'ftbfs' });
+    const passed = filterWallets(rows, { verdict: 'sourceAvailable', sub: 'ftbfs' });
     assert.deepEqual(passed.rows.map(r => r.title), ['Blue']);
     assert.deepEqual(passed.subCounts, { reproducible: 1, ftbfs: 1 });
     assert.equal(passed.grouped, 2);

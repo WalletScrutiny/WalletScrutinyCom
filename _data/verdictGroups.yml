@@ -1,4 +1,4 @@
-- key: allPassed
+- key: sourceAvailable
   verdicts:
   - sourceavailable
   title: Source available.
