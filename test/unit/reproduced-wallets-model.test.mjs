@@ -55,6 +55,12 @@ describe('reproducedRows', () => {
     assert.deepEqual([summary.wallets, summary.versions, summary.recentVersions, summary.recentWallets], [2, 2, 1, 1]);
   });
 
+  test('alpha, beta and rc versions are left out', () => {
+    const { rows } = reproducedRows(['1.1.0-beta1', '1.1.0-rc2', '2.0.0alpha', '1.0.0+build7', '1.0.1'].map((version, i) =>
+      verification({ id: String(i), version, created_at: NOW - (i + 1) * DAY })), wallets, NOW);
+    assert.deepEqual(rows.map(r => r.version), ['1.0.0+build7', '1.0.1']);
+  });
+
   test('events without an app id or version are ignored', () => {
     const odd = makeEvent({ id: 'x', pubkey: A, kind: verificationKind, created_at: 1, tags: [['status', 'reproducible']] });
     assert.equal(reproducedRows([odd], wallets, NOW).rows.length, 0);

@@ -1,9 +1,10 @@
 // The "Reproduced wallets" page, worked out from the published verifications and the site's
-// wallet list, so the renderer only draws it. One row per wallet version that at least one
-// verifier reproduced; the date is when it was first reproduced.
+// wallet list, so the renderer only draws it. One row per released wallet version that at least
+// one verifier reproduced; the date is when it was first reproduced. Alpha, beta and rc versions
+// are left out.
 
 import { getFirstTagValue } from './verifications_common.mjs';
-import { normalizeVersionName } from './build-verifications-model.mjs';
+import { normalizeVersionName, splitVersionName } from './build-verifications-model.mjs';
 
 const DAY = 24 * 3600;
 
@@ -21,8 +22,8 @@ export function walletIndex(wallets) {
 }
 
 /**
- * [verifications]: kind-30301 events. Newest first; versions with no reproducible verdict are
- * left out, but a version that also has a "not reproducible" or "failed to build" verdict says so.
+ * [verifications]: kind-30301 events. Newest first; pre-releases and versions with no
+ * reproducible verdict are left out, but a version that also has a "not reproducible" or "failed to build" verdict says so.
  */
 export function reproducedRows(verifications, wallets, now = Math.floor(Date.now() / 1000)) {
   const index = walletIndex(wallets);
@@ -30,7 +31,7 @@ export function reproducedRows(verifications, wallets, now = Math.floor(Date.now
   for (const event of verifications) {
     const appId = getFirstTagValue(event, 'i');
     const version = normalizeVersionName(getFirstTagValue(event, 'version'));
-    if (!appId || !version) {
+    if (!appId || !version || splitVersionName(version).suffix) {
       continue;
     }
     const key = `${appId}\n${version}`;
