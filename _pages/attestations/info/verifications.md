@@ -14,12 +14,6 @@ permalink: /verifications/
 </div>
 
 <div class="contribute-grid">
-  <a class="contribute-card" href="/assets/">
-    <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="folder-open" %}</span>
-    <h2 class="contribute-card__title">Asset Registry</h2>
-    <p class="contribute-card__desc">Browse wallet binaries registered on the network.</p>
-    <span class="contribute-card__cta">Open registry {% include icon.html name="arrow-right" %}</span>
-  </a>
   <a class="contribute-card" href="/reproduced/">
     <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="clipboard-check" %}</span>
     <h2 class="contribute-card__title">Reproduced Wallets &amp; Dependencies</h2>
@@ -43,6 +37,12 @@ permalink: /verifications/
     <h2 class="contribute-card__title">New Verification</h2>
     <p class="contribute-card__desc">Publish a signed build verification for a known binary.</p>
     <span class="contribute-card__cta">Start verification {% include icon.html name="arrow-right" %}</span>
+  </a>
+  <a class="contribute-card" href="/assets/">
+    <span class="contribute-card__icon" aria-hidden="true">{% include icon.html name="folder-open" %}</span>
+    <h2 class="contribute-card__title">Asset Registry</h2>
+    <p class="contribute-card__desc">Browse wallet binaries registered on the network.</p>
+    <span class="contribute-card__cta">Open registry {% include icon.html name="arrow-right" %}</span>
   </a>
 </div>
 

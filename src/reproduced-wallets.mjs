@@ -69,8 +69,8 @@ function renderList(root, list, shown = PAGE_ROWS) {
   painted?.(rows.slice(0, shown));
 }
 
-/** The pictures of the verifiers who reproduced it, filled in by renderProfilePictures, then their count. */
-function verifiersNote(row) {
+/** The pictures of the verifiers who gave the row its verdict, filled in by renderProfilePictures, then their count. */
+export function verifiersNote(row) {
   const pubkeys = (row.verifierPubkeys || []).filter(isSha256Hex);
   return el('span', { className: 'reproduced__verifiers' },
     ...pubkeys.map(pubkey => el('span', { className: `reproduced__avatar profile-${pubkey}` })),
@@ -172,12 +172,16 @@ export function verdictBadge(verdict) {
   return el('span', { className: `reproduced__verdict reproduced__verdict--${verdict}`, title: VERDICT_WORDS[verdict][1] }, VERDICT_SHORT[verdict]);
 }
 
-/** How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out. */
+/**
+ * How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out.
+ * Each number links to /dependencies/ showing just those versions.
+ */
 function verdictTable(verdicts, tip) {
-  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0])
+  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [v, verdicts?.[v] ?? 0])
     .sort(([, a], [, b]) => b - a);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
-  const label = ([words, meaning]) => {
+  const label = verdict => {
+    const [words, meaning] = VERDICT_WORDS[verdict];
     if (!tip) {
       return words;
     }
@@ -185,11 +189,12 @@ function verdictTable(verdicts, tip) {
     trigger.setAttribute('aria-label', `What "${words}" means`);
     return el('span', {}, `${words} `, trigger);
   };
-  const row = (cell, name, count) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, count));
+  const count = (n, verdict) => el('a', { href: verdict ? `/dependencies/?status=${verdict}#dependencies` : '/dependencies/#dependencies' }, n.toLocaleString('en-US'));
+  const row = (cell, name, number) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, number));
   return el('table', { className: 'reproduced__verdicts' },
     el('thead', {}, row('th', 'Status', 'Versions')),
-    el('tbody', {}, ...counts.filter(([, n]) => n > 0).map(([words, n]) => row('td', label(words), n.toLocaleString('en-US')))),
-    el('tfoot', {}, row('th', 'Total', total.toLocaleString('en-US'))));
+    el('tbody', {}, ...counts.filter(([, n]) => n > 0).map(([verdict, n]) => row('td', label(verdict), count(n, verdict)))),
+    el('tfoot', {}, row('th', 'Total', count(total))));
 }
 
 export function renderDependencies(root, result, tip = null) {
@@ -239,7 +244,7 @@ export async function loadDependencies(fetchImpl = fetch, tipLoader = loadTip) {
   }
 }
 
-/** Shows one of the two tabs ('wallets' or 'dependencies'); the dependencies file is read on first use. */
+/** Shows one of the two tabs ('wallets' or 'dependencies') of /reproduced/ or /dependencies/; /reproduced/ reads the dependencies file on first use. */
 export function selectTab(name) {
   const tabs = document.querySelectorAll('[data-reproduced-tab]');
   for (const tab of tabs) {
@@ -263,8 +268,11 @@ function initTabs() {
   }
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('reproduced__tab--hint'));
       selectTab(tab.dataset.reproducedTab);
-      history.replaceState(null, '', tab.dataset.reproducedTab === 'wallets' ? location.pathname : `#${tab.dataset.reproducedTab}`);
+      // the query belongs to the tab that was shown (/dependencies/): the shown list puts its own back
+      history.replaceState(null, '', tab.dataset.reproducedTab === 'wallets' ? location.pathname : `${location.pathname}#${tab.dataset.reproducedTab}`);
+      window.dispatchEvent(new CustomEvent('reproducedTabShown'));
     });
     tab.addEventListener('keydown', (event) => {
       const i = tabs.indexOf(tab);
@@ -277,4 +285,6 @@ function initTabs() {
     });
   }
   selectTab(location.hash === '#dependencies' ? 'dependencies' : 'wallets');
+  // the tab the page did not open on pulses, so people see they can switch
+  tabs.filter(t => t.getAttribute('aria-selected') !== 'true').forEach(t => t.classList.add('reproduced__tab--hint'));
 }

@@ -254,6 +254,11 @@ function splitCount(list, reproduced) {
     el('span', { className: 'dp-rb-filter-count--good' }, good.toLocaleString('en-US')),
     bad ? [' + ', el('span', { className: 'dp-rb-filter-count--bad' }, bad.toLocaleString('en-US'))] : null);
 }
+// A package our own rebuilder tried links to its versions in the Dependencies tab of /dependencies/
+function statusLink(d, row) {
+  if (!row?.claims.some(c => c.by === 'ws')) return d.name;
+  return el('a', { href: `/dependencies/?q=${encodeURIComponent(d.name)}#dependencies`, title: `Every version of ${d.name} we rebuilt` }, d.name);
+}
 const MAX_ROWS = 200;
 const FIRST_ROWS = 6;
 
@@ -303,7 +308,7 @@ export function rebuildsElement(data, dependencies = [], { loadDetails = null } 
     more.textContent = `Show ${(shown - rows).toLocaleString('en-US')} more`;
     // the version sits after the name; on phones the wallets count beside them
     body.replaceChildren(...list.slice(0, rows).map(({ d, row }) => el('tr', {},
-      el('td', { className: 'dp-rb-name' }, d.name, el('span', { className: 'dp-pkg-version' }, d.version), d.ecosystem ? el('span', { className: 'dp-rb-eco' }, d.ecosystem) : null),
+      el('td', { className: 'dp-rb-name' }, statusLink(d, row), el('span', { className: 'dp-pkg-version' }, d.version), d.ecosystem ? el('span', { className: 'dp-rb-eco' }, d.ecosystem) : null),
       el('td', { className: 'dp-rb-claims' }, row ? ORDER.flatMap(by => row.claims.filter(c => c.by === by)).map(c => claimLine(c, d.name, loadDetails)) : el('span', { className: 'dpt-note' }, 'Nobody has tried yet')),
       el('td', { className: 'dp-rb-center dp-rb-shared' }, shared(d)),
     )));

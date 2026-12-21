@@ -276,30 +276,31 @@ function productMatchesVerdictGroup(eff_meta, eff_verdict, verdictGroup) {
   return false;
 }
 
+/** The homepage verdict groups a product counts in: the exclusive group it matches, else every group it matches. */
+function verdictGroupKeys(wallet, isMobile) {
+  const { eff_meta, eff_verdict } = computeEffectiveMetaVerdict(wallet, isMobile);
+  const exclusiveMatch = verdictGroups.find((group) =>
+    group.exclusive && productMatchesVerdictGroup(eff_meta, eff_verdict, group)
+  );
+  if (exclusiveMatch) {
+    return [exclusiveMatch.key];
+  }
+  return verdictGroups
+    .filter((group) => !group.exclusive && productMatchesVerdictGroup(eff_meta, eff_verdict, group))
+    .map((group) => group.key);
+}
+
 function buildVerdictGroupCounts(allWallets) {
   const counts = Object.fromEntries(verdictGroups.map(g => [g.key, 0]));
   let totalReviewedProducts = 0;
-  const exclusiveGroups = verdictGroups.filter((g) => g.exclusive);
 
   for (const platform of platforms) {
     const wallets = allWallets[platform] || [];
     const isMobile = platform === 'mobile';
     for (const wallet of wallets) {
       totalReviewedProducts++;
-      const { eff_meta, eff_verdict } = computeEffectiveMetaVerdict(wallet, isMobile);
-      const exclusiveMatch = exclusiveGroups.find((group) =>
-        productMatchesVerdictGroup(eff_meta, eff_verdict, group)
-      );
-      if (exclusiveMatch) {
-        counts[exclusiveMatch.key]++;
-        continue;
-      }
-
-      for (const group of verdictGroups) {
-        if (group.exclusive) continue;
-        if (productMatchesVerdictGroup(eff_meta, eff_verdict, group)) {
-          counts[group.key]++;
-        }
+      for (const key of verdictGroupKeys(wallet, isMobile)) {
+        counts[key]++;
       }
     }
   }
@@ -520,6 +521,8 @@ for (const platform of productPlatforms) {
       icon: isMobile ? (wallet.icon || '') : iconName(wallet.appId),
       meta: wallet.meta || '',
       verdict: primaryVerdict,
+      // the homepage verdict group it counts in, for /dependencies/ (none for a verdict no group has)
+      group: verdictGroupKeys(wallet, isMobile)[0] || '',
       score: compactScore(score),
       features: walletFeatures,
     };

@@ -25,6 +25,7 @@ permalink: /reproduced/
     Packages that wallets ship, which WalletScrutiny's own rebuilder tried to rebuild from source in a sandbox,
     newest first, each with the verdict we got: "Reproduced" means byte for byte identical to the file the registry serves.
     The date is when we tried. Versions Google's OSS Rebuild already attests are not repeated.
+    <a href="/dependencies/#dependencies">See the status of every dependency</a>.
   </p>
   <div id="reproducedDependencies" class="reproduced">
     <p class="reproduced__status">Loading…</p>
@@ -32,12 +33,7 @@ permalink: /reproduced/
 </div>
 
 <style>
-  /* Wallets / Dependencies: a switch with the shown category filled, the look of the dependencies panel's All / Direct switch */
-  .reproduced__tabs { display: flex; width: fit-content; max-width: 100%; margin: 0 auto 1.8em; padding: 4px; gap: 4px; border: 1px solid var(--neutral-5); border-radius: 999px; background: var(--neutral-6); }
-  .reproduced__tab { appearance: none; padding: .45em 1.5em; font: inherit; font-weight: 600; line-height: 1.3; background: none; border: 0; border-radius: 999px; color: var(--neutral-3); cursor: pointer; }
-  .reproduced__tab:hover { color: inherit; }
-  .reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
-  .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  {% include reproduced-tabs.css %}
   .reproduced__lead { font-weight: 600; }
   /* the versions per status, all time: small, with the page's own borders instead of the theme's light-gray ones (bright in dark mode) */
   .reproduced__verdicts { display: table; width: auto; margin: 0 auto 1.2em; font-size: .9em; border: 1px solid var(--neutral-5); }
