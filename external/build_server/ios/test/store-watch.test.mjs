@@ -105,7 +105,7 @@ describe('runStoreWatch', () => {
     const failed = await runStoreWatch([], { storeDir, timeoutMs: 20000, spawnImpl: nodeInstead('console.error("a.b 1.0: ipatool download failed"); process.exit(1)') });
     assert.deepEqual(failed, { ok: false, output: 'a.b 1.0: ipatool download failed\n' });
 
-    const missing = await runStoreWatch([], { storeDir, timeoutMs: 20000, python: path.join(storeDir, 'no-such-python') });
+    const missing = await runStoreWatch([], { storeDir, timeoutMs: 20, python: path.join(storeDir, 'no-such-python') });
     assert.equal(missing.ok, false);
     assert.match(missing.output, /could not run the store watch/);
 
