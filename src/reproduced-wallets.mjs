@@ -268,6 +268,7 @@ function initTabs() {
   }
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('reproduced__tab--hint'));
       selectTab(tab.dataset.reproducedTab);
       // the query belongs to the tab that was shown (/dependencies/): the shown list puts its own back
       history.replaceState(null, '', tab.dataset.reproducedTab === 'wallets' ? location.pathname : `${location.pathname}#${tab.dataset.reproducedTab}`);
@@ -284,4 +285,6 @@ function initTabs() {
     });
   }
   selectTab(location.hash === '#dependencies' ? 'dependencies' : 'wallets');
+  // the tab the page did not open on pulses, so people see they can switch
+  tabs.filter(t => t.getAttribute('aria-selected') !== 'true').forEach(t => t.classList.add('reproduced__tab--hint'));
 }
