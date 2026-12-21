@@ -16,7 +16,7 @@ const names = r => r.rows.map(x => `${x.name}@${x.version}`);
 
 describe('filterDependencies', () => {
   test('by name with 1.10 after 1.9, all statuses, counts per verdict', () => {
-    const r = filterDependencies(rows);
+    const r = filterDependencies(rows, { sort: 'name' });
     assert.deepEqual(names(r), ['@babel/core@7.0.0', 'react@18.2.0', 'react@18.10.0', 'react-dom@18.2.0']);
     assert.deepEqual(r.counts, { reproduced: 2, almost: 1, 'unknown-command': 1 });
     assert.equal(r.matched, 4);
@@ -58,14 +58,20 @@ test('the type narrows the statuses; each type counts the search matches', () =>
 
 describe('page state in the URL', () => {
   test('round trip, defaults left out', () => {
-    const state = { query: ' lodash ', ecosystem: 'npm', verdict: 'almost', sort: 'wallets' };
-    assert.equal(searchFromState(state), '?q=lodash&type=npm&status=almost&sort=wallets');
-    assert.deepEqual(stateFromSearch('?q=lodash&type=npm&status=almost&sort=wallets', VERDICTS), { query: 'lodash', ecosystem: 'npm', verdict: 'almost', sort: 'wallets' });
-    assert.equal(searchFromState({ query: '', verdict: '', sort: 'name' }), '');
+    const state = { query: ' lodash ', ecosystem: 'npm', verdict: 'almost', sort: 'newest' };
+    assert.equal(searchFromState(state), '?q=lodash&type=npm&status=almost&sort=newest');
+    assert.deepEqual(stateFromSearch('?q=lodash&type=npm&status=almost&sort=newest', VERDICTS), { query: 'lodash', ecosystem: 'npm', verdict: 'almost', sort: 'newest' });
+    assert.equal(searchFromState({ query: '', verdict: '', sort: 'wallets' }), '');
+    assert.equal(searchFromState({ query: '', verdict: '', sort: 'name' }), '?sort=name');
+  });
+
+  test('a list with its own default sort', () => {
+    assert.equal(stateFromSearch('', VERDICTS, { name: 'Name' }, 'name').sort, 'name');
+    assert.equal(searchFromState({ query: '', verdict: '', sort: 'name' }, 'name'), '');
   });
 
   test('an unknown status or sort falls back to the default', () => {
-    assert.deepEqual(stateFromSearch('?type=<b>&status=constructor&sort=__proto__', VERDICTS), { query: '', ecosystem: '', verdict: '', sort: 'name' });
+    assert.deepEqual(stateFromSearch('?type=<b>&status=constructor&sort=__proto__', VERDICTS), { query: '', ecosystem: '', verdict: '', sort: 'wallets' });
   });
 });
 
