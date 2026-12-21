@@ -18,7 +18,7 @@ const PAGE_ROWS = 100;
 const VERDICTS = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS];
 const SORT_LABELS = { name: 'Name', wallets: 'Most wallets', newest: 'Newest tried' };
 const WALLET_SORT_LABELS = { name: 'Name', newest: 'Newest verified' };
-// The group whose products are split further by what verifiers found: the source-available ones
+// The group whose products are split further by what verifiers found: Source available
 const VERIFIED_GROUP = 'allPassed';
 
 // The verdict verifiers gave a product's newest verified version, with what it means, and the color of the dependency verdict it matches

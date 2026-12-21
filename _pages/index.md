@@ -23,8 +23,8 @@ author_profile: true
     </div>
     <div class="home-stat">
       <span class="home-stat__value">{{ allPassed | thousands_separated }}</span>
-      <span class="home-stat__label">All tests passed</span>
-      <span class="home-stat__hint">Reproducible or not requiring binaries</span>
+      <span class="home-stat__label">Source available</span>
+      <span class="home-stat__hint">Open to verify whether binaries match</span>
     </div>
     <div class="home-stat">
       <span class="home-stat__value">{{ sourceIssues | thousands_separated }}</span>
