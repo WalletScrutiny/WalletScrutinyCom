@@ -52,7 +52,24 @@ describe('reproducedRows', () => {
     ], wallets, NOW);
     assert.deepEqual(rows.map(r => r.title), ['org.other', 'Example Wallet']);
     assert.equal(rows[0].url, null);
-    assert.deepEqual([summary.wallets, summary.versions, summary.recentVersions, summary.recentWallets], [2, 2, 1, 1]);
+    assert.deepEqual([summary.wallets, summary.recentWallets], [2, 1]);
+  });
+
+  test('alpha, beta and rc versions are left out', () => {
+    const { rows } = reproducedRows(['1.1.0-beta1', '1.1.0-rc2', '2.0.0alpha', '1.0.0+build7'].map((version, i) =>
+      verification({ id: String(i), version, created_at: NOW - (i + 1) * DAY })), wallets, NOW);
+    assert.deepEqual(rows.map(r => r.version), ['1.0.0+build7']);
+  });
+
+  test('one row per wallet, its newest reproduced version, even when an older one was reproduced later', () => {
+    const listed = [{ appId: 'example', androidAppId: 'com.example', iphoneAppId: 'id1', title: 'Example Wallet', url: '/mobile/example/' }];
+    const { rows, summary } = reproducedRows([
+      verification({ id: '1', version: '1.2.0', created_at: NOW - 10 * DAY }),
+      verification({ id: '2', version: '1.10.0', status: 'not_reproducible', created_at: NOW - DAY }),
+      verification({ id: '3', appId: 'id1', version: '1.1.0', platform: 'iphone', created_at: NOW - 2 * DAY }),
+    ], listed, NOW);
+    assert.deepEqual(rows.map(r => [r.title, r.version, r.date]), [['Example Wallet', '1.2.0', NOW - 10 * DAY]]);
+    assert.deepEqual([summary.wallets, summary.recentWallets], [1, 1]);
   });
 
   test('events without an app id or version are ignored', () => {
@@ -80,11 +97,11 @@ describe('renderReproduced', () => {
       rows.push({ appId: `app${i}`, version: '1.0', platform: 'android', title: i === 0 ? '<img src=x onerror=alert(1)>' : `Wallet ${i}`, url: i === 1 ? '/mobile/w1/' : null, date: NOW - i * 3600, lastDate: NOW, verifiers: 1, against: i === 2 ? 1 : 0 });
     }
     const root = document.createElement('div');
-    renderReproduced(root, { rows, summary: { wallets: 120, versions: 120, recentVersions: 120, recentWallets: 120, newest: NOW } });
+    renderReproduced(root, { rows, summary: { wallets: 120, recentWallets: 120, newest: NOW } });
     assert.equal(root.querySelectorAll('li').length, 100);
     assert.equal(root.querySelector('img'), null, 'a wallet title is text, never markup');
     assert.equal(root.querySelector('a').getAttribute('href'), '/mobile/w1/');
-    assert.match(root.textContent, /120 wallets with 120 versions reproduced/);
+    assert.match(root.textContent, /120 wallets reproduced from source/);
     assert.match(root.textContent, /1 verifier could not reproduce it/);
     root.querySelector('button').click();
     assert.equal(root.querySelectorAll('li').length, 120);
