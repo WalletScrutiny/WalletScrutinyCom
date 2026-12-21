@@ -1,0 +1,16 @@
+/* The Wallets / Dependencies tabs of /reproduced/ and /dependencies/: a switch with the shown category filled, the look of the dependencies panel's All / Direct switch */
+.reproduced__tabs { display: flex; width: fit-content; max-width: 100%; margin: 0 auto 1.8em; padding: 4px; gap: 4px; border: 1px solid var(--neutral-5); border-radius: 999px; background: var(--neutral-6); }
+.reproduced__tab { appearance: none; padding: .45em 1.5em; font: inherit; font-weight: 600; line-height: 1.3; background: none; border: 0; border-radius: 999px; color: var(--neutral-3); cursor: pointer; }
+.reproduced__tab:hover { color: inherit; }
+.reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
+.reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* the Dependencies tab, while not shown, pulses ten times so people see there is a second tab */
+.reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: reproduced-tab-pulse 1.6s ease-out .8s 10; }
+@keyframes reproduced-tab-pulse {
+  0% { box-shadow: 0 0 0 0 var(--accent); color: var(--accent); }
+  70% { box-shadow: 0 0 0 8px transparent; color: var(--accent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: none; }
+}

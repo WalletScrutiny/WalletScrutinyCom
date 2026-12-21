@@ -254,10 +254,10 @@ function splitCount(list, reproduced) {
     el('span', { className: 'dp-rb-filter-count--good' }, good.toLocaleString('en-US')),
     bad ? [' + ', el('span', { className: 'dp-rb-filter-count--bad' }, bad.toLocaleString('en-US'))] : null);
 }
-// A package our own rebuilder tried links to its versions on the Dependency status page
+// A package our own rebuilder tried links to its versions in the Dependencies tab of /dependencies/
 function statusLink(d, row) {
   if (!row?.claims.some(c => c.by === 'ws')) return d.name;
-  return el('a', { href: `/dependencies/?q=${encodeURIComponent(d.name)}`, title: `Every version of ${d.name} we rebuilt` }, d.name);
+  return el('a', { href: `/dependencies/?q=${encodeURIComponent(d.name)}#dependencies`, title: `Every version of ${d.name} we rebuilt` }, d.name);
 }
 const MAX_ROWS = 200;
 const FIRST_ROWS = 6;

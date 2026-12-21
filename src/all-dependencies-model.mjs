@@ -46,8 +46,8 @@ export function filterDependencies(rows, { query = '', ecosystem = '', verdict =
   return { rows: shown, counts, ecosystems, matched: found.length };
 }
 
-/** The page state in its URL (?q=&type=&status=&sort=), anything unknown left at its default. */
-export function stateFromSearch(search, verdicts) {
+/** The page state in its URL (?q=&type=&status=&sort=), anything unknown left at its default; [sorts] is SORTS unless the list has its own. */
+export function stateFromSearch(search, verdicts, sorts = SORTS) {
   const params = new URLSearchParams(search);
   const ecosystem = params.get('type') ?? '';
   const verdict = params.get('status') ?? '';
@@ -57,7 +57,7 @@ export function stateFromSearch(search, verdicts) {
     // which types there are is known only once the file is read: a type it lacks then shows nothing
     ecosystem: /^[a-z0-9-]+$/.test(ecosystem) ? ecosystem : '',
     verdict: verdicts.includes(verdict) ? verdict : '',
-    sort: Object.hasOwn(SORTS, sort) ? sort : DEFAULT_SORT,
+    sort: Object.hasOwn(sorts, sort) ? sort : DEFAULT_SORT,
   };
 }
 

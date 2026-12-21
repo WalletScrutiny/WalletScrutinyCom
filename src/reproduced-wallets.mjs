@@ -69,8 +69,8 @@ function renderList(root, list, shown = PAGE_ROWS) {
   painted?.(rows.slice(0, shown));
 }
 
-/** The pictures of the verifiers who reproduced it, filled in by renderProfilePictures, then their count. */
-function verifiersNote(row) {
+/** The pictures of the verifiers who gave the row its verdict, filled in by renderProfilePictures, then their count. */
+export function verifiersNote(row) {
   const pubkeys = (row.verifierPubkeys || []).filter(isSha256Hex);
   return el('span', { className: 'reproduced__verifiers' },
     ...pubkeys.map(pubkey => el('span', { className: `reproduced__avatar profile-${pubkey}` })),
@@ -189,7 +189,7 @@ function verdictTable(verdicts, tip) {
     trigger.setAttribute('aria-label', `What "${words}" means`);
     return el('span', {}, `${words} `, trigger);
   };
-  const count = (n, verdict) => el('a', { href: verdict ? `/dependencies/?status=${verdict}` : '/dependencies/' }, n.toLocaleString('en-US'));
+  const count = (n, verdict) => el('a', { href: verdict ? `/dependencies/?status=${verdict}#dependencies` : '/dependencies/#dependencies' }, n.toLocaleString('en-US'));
   const row = (cell, name, number) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, number));
   return el('table', { className: 'reproduced__verdicts' },
     el('thead', {}, row('th', 'Status', 'Versions')),
@@ -244,7 +244,7 @@ export async function loadDependencies(fetchImpl = fetch, tipLoader = loadTip) {
   }
 }
 
-/** Shows one of the two tabs ('wallets' or 'dependencies'); the dependencies file is read on first use. */
+/** Shows one of the two tabs ('wallets' or 'dependencies') of /reproduced/ or /dependencies/; /reproduced/ reads the dependencies file on first use. */
 export function selectTab(name) {
   const tabs = document.querySelectorAll('[data-reproduced-tab]');
   for (const tab of tabs) {
@@ -269,7 +269,9 @@ function initTabs() {
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
       selectTab(tab.dataset.reproducedTab);
-      history.replaceState(null, '', tab.dataset.reproducedTab === 'wallets' ? location.pathname : `#${tab.dataset.reproducedTab}`);
+      // the query belongs to the tab that was shown (/dependencies/): the shown list puts its own back
+      history.replaceState(null, '', tab.dataset.reproducedTab === 'wallets' ? location.pathname : `${location.pathname}#${tab.dataset.reproducedTab}`);
+      window.dispatchEvent(new CustomEvent('reproducedTabShown'));
     });
     tab.addEventListener('keydown', (event) => {
       const i = tabs.indexOf(tab);

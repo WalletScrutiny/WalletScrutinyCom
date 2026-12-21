@@ -1,19 +1,38 @@
 ---
 layout: archive
-title: "Dependency status"
+title: "Reproduction status"
 permalink: /dependencies/
 ---
 
-<p class="reproduced__intro">
-  Every package version that wallets ship and that WalletScrutiny's own rebuilder tried to rebuild from source
-  in a sandbox, with the verdict we got. Find a package by name or version, or show only one status.
-  Versions Google's OSS Rebuild already attests are not repeated. <a href="/reproduced/#dependencies">Latest rebuilds</a>.
-</p>
-<div id="allDependencies" class="all-deps">
-  <p class="reproduced__status">Loading…</p>
+<div class="reproduced__tabs" role="tablist" aria-label="Whose reproduction status">
+  <button type="button" class="reproduced__tab" role="tab" id="reproduced-tab-wallets" aria-controls="reproduced-panel-wallets" aria-selected="true" data-reproduced-tab="wallets">Wallets</button>
+  <button type="button" class="reproduced__tab" role="tab" id="reproduced-tab-dependencies" aria-controls="reproduced-panel-dependencies" aria-selected="false" tabindex="-1" data-reproduced-tab="dependencies">Dependencies</button>
+</div>
+
+<div id="reproduced-panel-wallets" role="tabpanel" aria-labelledby="reproduced-tab-wallets">
+  <p class="reproduced__intro">
+    Every wallet version that verifiers tried to rebuild from source, with the verdict they published on Nostr.
+    A version counts as reproducible once one verifier reproduced it, even if another could not.
+    Find a wallet by name or version, or show only one status. <a href="/reproduced/">Latest reproduced wallets</a>.
+  </p>
+  <div id="allWallets" class="all-deps">
+    <p class="reproduced__status">Loading…</p>
+  </div>
+</div>
+
+<div id="reproduced-panel-dependencies" role="tabpanel" aria-labelledby="reproduced-tab-dependencies" hidden>
+  <p class="reproduced__intro">
+    Every package version that wallets ship and that WalletScrutiny's own rebuilder tried to rebuild from source
+    in a sandbox, with the verdict we got. Find a package by name or version, or show only one status.
+    Versions Google's OSS Rebuild already attests are not repeated. <a href="/reproduced/#dependencies">Latest rebuilds</a>.
+  </p>
+  <div id="allDependencies" class="all-deps">
+    <p class="reproduced__status">Loading…</p>
+  </div>
 </div>
 
 <style>
+  {% include reproduced-tabs.css %}
   .all-deps__controls { display: flex; flex-wrap: wrap; gap: .6em; margin-bottom: .8em; }
   .all-deps__search, .all-deps__sort { font: inherit; color: inherit; background: transparent; border: 1px solid var(--neutral-5); border-radius: 8px; padding: .4em .7em; min-width: 0; }
   .all-deps__search { flex: 1 1 16em; }
@@ -30,12 +49,18 @@ permalink: /dependencies/
   .all-deps__row { display: grid; grid-template-columns: 1fr auto 7.5em; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
   /* flex gaps only sit between items: a version or badge that wraps to the start of a line stays flush left */
   .all-deps__package { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5em; overflow-wrap: anywhere; }
-  .all-deps__package .reproduced__version, .all-deps__package .reproduced__verdict { margin-left: 0; }
+  .all-deps__package .reproduced__version, .all-deps__package .reproduced__platform, .all-deps__package .reproduced__verdict { margin-left: 0; }
+  .all-deps__package .reproduced__platform { color: var(--neutral-3); font-size: .85em; }
   .all-deps__package .reproduced__version { font-size: .85em; }
   .all-deps__used, .all-deps__date, .all-deps__note { color: var(--neutral-3); font-size: .9em; }
   .all-deps__date { text-align: right; }
   .all-deps__note { grid-column: 1 / -1; font-size: .8em; }
   .reproduced__status { color: var(--neutral-3); }
+  /* the verifiers' pictures before their count; hovering one shows the profile card */
+  .reproduced__avatar { display: inline-block; vertical-align: middle; margin-right: 3px; }
+  .reproduced__avatar .profile-circle-container { display: block; }
+  .reproduced__avatar .profile-circle { display: block; width: 22px; height: 22px; margin: 0; }
+  .reproduced__avatar:last-of-type { margin-right: .3em; }
   {% include reproduced-verdicts.css %}
   @media (max-width: 600px) {
     .all-deps__row { grid-template-columns: 1fr auto; }
