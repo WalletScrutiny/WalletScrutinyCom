@@ -172,12 +172,16 @@ export function verdictBadge(verdict) {
   return el('span', { className: `reproduced__verdict reproduced__verdict--${verdict}`, title: VERDICT_WORDS[verdict][1] }, VERDICT_SHORT[verdict]);
 }
 
-/** How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out. */
+/**
+ * How many versions have each verdict, all time, most versions first, and their total; a status no version has is left out.
+ * Each number links to /dependencies/ showing just those versions.
+ */
 function verdictTable(verdicts, tip) {
-  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [VERDICT_WORDS[v], verdicts?.[v] ?? 0])
+  const counts = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS].map(v => [v, verdicts?.[v] ?? 0])
     .sort(([, a], [, b]) => b - a);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
-  const label = ([words, meaning]) => {
+  const label = verdict => {
+    const [words, meaning] = VERDICT_WORDS[verdict];
     if (!tip) {
       return words;
     }
@@ -185,11 +189,12 @@ function verdictTable(verdicts, tip) {
     trigger.setAttribute('aria-label', `What "${words}" means`);
     return el('span', {}, `${words} `, trigger);
   };
-  const row = (cell, name, count) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, count));
+  const count = (n, verdict) => el('a', { href: verdict ? `/dependencies/?status=${verdict}` : '/dependencies/' }, n.toLocaleString('en-US'));
+  const row = (cell, name, number) => el('tr', {}, el(cell, {}, name), el(cell, { className: 'reproduced__count' }, number));
   return el('table', { className: 'reproduced__verdicts' },
     el('thead', {}, row('th', 'Status', 'Versions')),
-    el('tbody', {}, ...counts.filter(([, n]) => n > 0).map(([words, n]) => row('td', label(words), n.toLocaleString('en-US')))),
-    el('tfoot', {}, row('th', 'Total', total.toLocaleString('en-US'))));
+    el('tbody', {}, ...counts.filter(([, n]) => n > 0).map(([verdict, n]) => row('td', label(verdict), count(n, verdict)))),
+    el('tfoot', {}, row('th', 'Total', count(total))));
 }
 
 export function renderDependencies(root, result, tip = null) {
