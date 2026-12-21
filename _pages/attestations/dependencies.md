@@ -11,10 +11,11 @@ permalink: /dependencies/
 
 <div id="reproduced-panel-wallets" role="tabpanel" aria-labelledby="reproduced-tab-wallets">
   <p class="reproduced__intro">
-    Every wallet version that verifiers tried to rebuild from source, with the verdict they published on Nostr.
-    A version counts as reproducible once one verifier reproduced it, even if another could not.
-    Find a wallet by name or version, or show only one status. <a href="/reproduced/">Latest reproduced wallets</a>.
+    Every product we reviewed, in the verdict groups of the homepage. For the ones whose source is available,
+    what verifiers found when they rebuilt the newest version they tried: reproducible, not reproducible or failed to build.
+    One verifier reproducing a version is enough to count it as reproducible. <a href="/reproduced/">Latest reproduced wallets</a>.
   </p>
+  <script>window.WS_VERDICT_GROUPS = {{ site.data.verdictGroups | jsonify }};</script>
   <div id="allWallets" class="all-deps">
     <p class="reproduced__status">Loading…</p>
   </div>
@@ -43,6 +44,9 @@ permalink: /dependencies/
   .all-deps__status:hover { border-color: var(--accent); }
   .all-deps__status[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
   .all-deps__status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* the verification verdicts under the source-available group, set off from the groups */
+  .all-deps__statuses[hidden] { display: none; }
+  .all-deps__statuses--sub { margin-top: -.3em; padding-left: 1em; border-left: 2px solid var(--accent); }
   .all-deps__status-count { font-variant-numeric: tabular-nums; opacity: .75; }
   .all-deps__count { color: var(--neutral-3); font-size: .9em; margin: 0 0 .4em; }
   .all-deps__list { list-style: none; margin: 0; padding: 0; }

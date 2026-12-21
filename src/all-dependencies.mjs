@@ -1,12 +1,12 @@
-// /dependencies/, two tabs like /reproduced/. Wallets: every wallet version a verifier tried, from
-// the published verifications. Dependencies: every package version our dependency rebuilder tried,
+// /dependencies/, two tabs like /reproduced/. Wallets: every reviewed product in its homepage
+// verdict group, and for the source-available ones what verifiers found. Dependencies: every package version our dependency rebuilder tried,
 // from the same rebuilds.json as the Dependencies tab of /reproduced/. Each has a search box, a type
 // or platform filter (shown once there is more than one), a status filter and a sort. The shown
 // tab's state lives in the URL (?q=&type=&status=&sort=, #dependencies for that tab) so a view can be linked.
 
 import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { filterDependencies, mergeVersions, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
-import { WALLET_VERDICTS, walletStatusRows, filterWallets } from './all-wallets-model.mjs';
+import { VERIFICATION_VERDICTS, NOT_VERIFIED, NO_GROUP, walletRows, filterWallets } from './all-wallets-model.mjs';
 import { FEED_URL, VERDICT_WORDS, verdictBadge, usedByNote, verifiersNote } from './reproduced-wallets.mjs';
 import { verificationKind } from './nostr-constants.mjs';
 import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
@@ -17,18 +17,39 @@ import { el, isSha256Hex } from './html-utils.mjs';
 const PAGE_ROWS = 100;
 const VERDICTS = [...FEED_VERDICTS, ...NOT_COMPARED_VERDICTS];
 const SORT_LABELS = { name: 'Name', wallets: 'Most wallets', newest: 'Newest tried' };
-const WALLET_SORT_LABELS = { name: 'Name', newest: 'Newest tried', verifiers: 'Most verifiers' };
+const WALLET_SORT_LABELS = { name: 'Name', newest: 'Newest verified' };
+// The group whose products are split further by what verifiers found: the source-available ones
+const VERIFIED_GROUP = 'allPassed';
 
-// A wallet version's verdict with what it means, and the color of the dependency verdict it matches
-const WALLET_VERDICT_WORDS = {
-  reproducible: ['Reproducible', 'A verifier built it from source and got the published app.'],
-  not_reproducible: ['Not reproducible', 'Verifiers built it from source, and the result differs from the published app.'],
-  ftbfs: ['Failed to build', 'Verifiers could not build it from the source provided.'],
+// The verdict verifiers gave a product's newest verified version, with what it means, and the color of the dependency verdict it matches
+const VERIFICATION_WORDS = {
+  reproducible: ['Reproducible', 'A verifier built its newest verified version from source and got the published app.'],
+  not_reproducible: ['Not reproducible', 'Verifiers built its newest verified version from source, and the result differs from the published app.'],
+  ftbfs: ['Failed to build', 'Verifiers could not build its newest verified version from the source provided.'],
+  [NOT_VERIFIED]: ['Not verified yet', 'No verifier has published a verdict on any version yet.'],
 };
-const WALLET_VERDICT_CLASS = { reproducible: 'reproduced', not_reproducible: 'not-reproducible', ftbfs: 'unknown-no-output' };
+const VERIFICATION_CLASS = { reproducible: 'reproduced', not_reproducible: 'not-reproducible', ftbfs: 'unknown-no-output' };
 
-function walletVerdictBadge(verdict) {
-  return el('span', { className: `reproduced__verdict reproduced__verdict--${WALLET_VERDICT_CLASS[verdict]}`, title: WALLET_VERDICT_WORDS[verdict][1] }, WALLET_VERDICT_WORDS[verdict][0]);
+function verificationBadge(verdict) {
+  return el('span', { className: `reproduced__verdict reproduced__verdict--${VERIFICATION_CLASS[verdict]}`, title: VERIFICATION_WORDS[verdict][1] }, VERIFICATION_WORDS[verdict][0]);
+}
+
+/** The homepage verdict groups (_data/verdictGroups.yml, put in the page): key → [title, what it means], plus one for a verdict in none. */
+function groupWords() {
+  const groups = (typeof window !== 'undefined' && window.WS_VERDICT_GROUPS) || [];
+  return Object.fromEntries([
+    ...groups.map(g => [g.key, [String(g.title).replace(/\.$/, ''), g.comment || '']]),
+    [NO_GROUP, ['Other', 'A verdict none of the groups above covers.']],
+  ]);
+}
+
+/** The product's review verdict as on its page: the short name on the verdict's color. */
+function reviewBadge(verdict) {
+  const info = (typeof window !== 'undefined' && window.verdicts?.[verdict]) || null;
+  if (!info) {
+    return '';
+  }
+  return el('span', { className: 'reproduced__verdict', style: `background: ${info.color}`, title: info.title }, info.short.replace(/!$/, ''));
 }
 
 function dayLabel(timestamp) {
@@ -64,11 +85,20 @@ function inShownTab(root) {
  * The search box, type and sort selects, status buttons and list of one tab in [root], kept in step
  * with the URL while the tab is shown. [list] says what is listed: { rows, verdicts, words (verdict →
  * [label, meaning]), sorts (key → label), filter, typeLabel (type → option text), allTypes, search
- * (placeholder, label), noun, noMatch, lines (rows → list lines), rowNode, painted }.
+ * (placeholder, label), noun, noMatch, lines (rows → list lines), rowNode, painted }, and [list.sub],
+ * if any, a second row of status buttons shown under one status: { param (its URL key), when (the
+ * status it is under), verdicts, words, label (its group's aria-label) }; [filter] then also gets
+ * state.sub and gives subCounts and grouped.
  */
 function renderFilteredList(root, list, { location, history }) {
   const { rows: allRows, verdicts, words, sorts, filter, noun } = list;
-  const state = stateFromSearch(inShownTab(root) ? location.search : '', verdicts, sorts);
+  const { sub } = list;
+  const search0 = inShownTab(root) ? location.search : '';
+  const state = stateFromSearch(search0, verdicts, sorts);
+  if (sub) {
+    const value = new URLSearchParams(search0).get(sub.param) ?? '';
+    state.sub = state.verdict === sub.when && sub.verdicts.includes(value) ? value : '';
+  }
   const allTypes = [...new Set(allRows.map(list.typeOf))].sort();
   if (!allTypes.includes(state.ecosystem)) {
     state.ecosystem = '';
@@ -83,17 +113,21 @@ function renderFilteredList(root, list, { location, history }) {
   const type = el('select', { className: 'all-deps__sort all-deps__type', 'aria-label': list.typeAria });
   type.hidden = allTypes.length < 2;
   const statuses = el('div', { className: 'all-deps__statuses', role: 'group', 'aria-label': 'Show only one status' });
+  const subStatuses = sub ? el('div', { className: 'all-deps__statuses all-deps__statuses--sub', role: 'group', 'aria-label': sub.label }) : null;
   const count = el('p', { className: 'all-deps__count', 'aria-live': 'polite' });
   const ul = el('ul', { className: 'all-deps__list' });
   const more = el('button', { type: 'button', className: 'btn btn--primary reproduced__more' });
 
-  const statusButton = (verdict, label, n) => {
+  const statusButton = (verdict, label, n, key = 'verdict', meanings = words) => {
     const button = el('button', {
       type: 'button', className: `all-deps__status${verdict ? ` all-deps__status--${verdict}` : ''}`,
-      'aria-pressed': String(state.verdict === verdict), title: verdict ? words[verdict][1] : 'Every status',
+      'aria-pressed': String(state[key] === verdict), title: verdict ? meanings[verdict][1] : 'Every status',
     }, label, ' ', el('span', { className: 'all-deps__status-count' }, n.toLocaleString('en-US')));
     button.addEventListener('click', () => {
-      state.verdict = verdict;
+      state[key] = verdict;
+      if (key === 'verdict' && sub) {
+        state.sub = '';
+      }
       update();
     });
     return button;
@@ -103,7 +137,10 @@ function renderFilteredList(root, list, { location, history }) {
     if (!inShownTab(root)) {
       return;
     }
-    const query = searchFromState(state);
+    let query = searchFromState(state);
+    if (state.sub) {
+      query += `${query ? '&' : '?'}${sub.param}=${encodeURIComponent(state.sub)}`;
+    }
     if (query !== location.search && !(query === '' && location.search === '?')) {
       history.replaceState(null, '', `${location.pathname}${query}${location.hash}`);
     }
@@ -113,13 +150,18 @@ function renderFilteredList(root, list, { location, history }) {
     if (!keepShown) {
       shown = PAGE_ROWS;
     }
-    const { rows, counts, ecosystems, matched } = filter(allRows, state);
+    const { rows, counts, ecosystems, matched, subCounts, grouped } = filter(allRows, state);
     const searched = Object.values(ecosystems).reduce((sum, n) => sum + n, 0);
     type.replaceChildren(el('option', { value: '' }, `${list.allTypesLabel} (${searched.toLocaleString('en-US')})`),
       ...allTypes.map(t => el('option', { value: t }, `${list.typeLabel(t)} (${(ecosystems[t] ?? 0).toLocaleString('en-US')})`)));
     type.value = state.ecosystem;
     statuses.replaceChildren(statusButton('', 'All', matched),
       ...verdicts.filter(v => counts[v] || v === state.verdict).map(v => statusButton(v, words[v][0], counts[v] ?? 0)));
+    if (sub) {
+      subStatuses.hidden = state.verdict !== sub.when;
+      subStatuses.replaceChildren(statusButton('', 'All', grouped, 'sub', sub.words),
+        ...sub.verdicts.filter(v => subCounts[v] || v === state.sub).map(v => statusButton(v, sub.words[v][0], subCounts[v] ?? 0, 'sub', sub.words)));
+    }
     count.textContent = rows.length === allRows.length
       ? `${rows.length.toLocaleString('en-US')} ${noun}.`
       : `${rows.length.toLocaleString('en-US')} of ${allRows.length.toLocaleString('en-US')} ${noun}.`;
@@ -159,7 +201,7 @@ function renderFilteredList(root, list, { location, history }) {
   // a tab switch clears the URL's query (reproduced-wallets.mjs): the shown list puts its own back
   root.syncUrl = syncUrl;
 
-  root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, type, sort), statuses, count, ul, more);
+  root.replaceChildren(el('div', { className: 'all-deps__controls' }, search, type, sort), statuses, ...(subStatuses ? [subStatuses] : []), count, ul, more);
   update();
 }
 
@@ -182,32 +224,37 @@ export function renderAllDependencies(root, result, tip = null, { location = win
   }, { location, history });
 }
 
-/** One wallet version: its name (a link to its page), version, platform and verdict, who gave it, when it was last tried. */
+/** One product: its name (a link to its page), platform and review verdict; its newest verified version with the verifiers' verdict, who gave it and when. */
 function walletRowNode(row) {
   const name = row.url ? el('a', { href: row.url }, row.title) : el('span', {}, row.title);
+  const v = row.verification;
   return el('li', { className: 'all-deps__row' },
-    el('span', { className: 'all-deps__package' }, name, ' ', el('span', { className: 'reproduced__version' }, row.version),
-      row.platform ? el('span', { className: 'reproduced__platform' }, row.platform) : '', ' ', walletVerdictBadge(row.verdict)),
-    el('span', { className: 'all-deps__used' }, verifiersNote(row),
-      row.against ? ` · ${row.against} ${row.against === 1 ? 'verifier' : 'verifiers'} disagree${row.against === 1 ? 's' : ''}` : ''),
-    el('time', { className: 'all-deps__date', datetime: new Date(row.date * 1000).toISOString(), title: 'When it was last tried' }, dayLabel(row.date)));
+    el('span', { className: 'all-deps__package' }, name,
+      row.platform ? el('span', { className: 'reproduced__platform' }, row.platform) : '', ' ', reviewBadge(row.verdict)),
+    v
+      ? el('span', { className: 'all-deps__used' }, el('span', { className: 'reproduced__version' }, v.version), ' ', verificationBadge(v.verdict), ' ', verifiersNote(v),
+        v.against ? ` · ${v.against} ${v.against === 1 ? 'verifier' : 'verifiers'} disagree${v.against === 1 ? 's' : ''}` : '')
+      : el('span', { className: 'all-deps__used' }, row.group === VERIFIED_GROUP ? VERIFICATION_WORDS[NOT_VERIFIED][0] : ''),
+    el('time', { className: 'all-deps__date', ...(v ? { datetime: new Date(v.date * 1000).toISOString(), title: 'When it was last verified' } : {}) }, v ? dayLabel(v.date) : ''));
 }
 
-/** Builds the Wallets tab's controls and list in [root] from the verifications' rows (walletStatusRows). */
+/** Builds the Wallets tab's controls and list in [root] from walletRows. */
 export function renderAllWallets(root, rows, { location = window.location, history = window.history } = {}) {
   if (!rows.length) {
-    root.replaceChildren(el('p', { className: 'reproduced__status' }, 'No wallet version has been tried yet.'));
+    root.replaceChildren(el('p', { className: 'reproduced__status' }, 'The wallet list could not be read.'));
     return;
   }
+  const words = groupWords();
   renderFilteredList(root, {
-    rows, verdicts: WALLET_VERDICTS, words: WALLET_VERDICT_WORDS, sorts: WALLET_SORT_LABELS, filter: filterWallets,
+    rows, verdicts: Object.keys(words), words, sorts: WALLET_SORT_LABELS, filter: filterWallets,
+    sub: { param: 'verified', when: VERIFIED_GROUP, verdicts: [...VERIFICATION_VERDICTS, NOT_VERIFIED], words: VERIFICATION_WORDS, label: 'Show only one verification verdict' },
     typeOf: row => row.platform, typeLabel: t => t || 'Other', allTypesLabel: 'All platforms', typeAria: 'Platform',
-    search: ['Find a wallet, e.g. bitkit or 1.4.0', 'Find a wallet by name, app ID or version'],
-    noun: 'wallet versions tried', noMatch: 'No wallet version matches.',
+    search: ['Find a wallet, e.g. bitkit', 'Find a wallet by name, app ID or verified version'],
+    noun: 'wallets', noMatch: 'No wallet matches.',
     lines: lines => lines, rowNode: walletRowNode,
     painted: visible => {
       if (typeof window !== 'undefined' && window.getNostrProfile) {
-        renderProfilePictures([...new Set(visible.flatMap(row => row.verifierPubkeys).filter(isSha256Hex))]);
+        renderProfilePictures([...new Set(visible.flatMap(row => row.verification?.verifierPubkeys ?? []).filter(isSha256Hex))]);
       }
     },
   }, { location, history });
@@ -255,7 +302,7 @@ async function paintWallets() {
       }
     }
   }
-  renderAllWallets(root, walletStatusRows([...events.values()], window.wallets));
+  renderAllWallets(root, walletRows(window.wallets, [...events.values()]));
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
