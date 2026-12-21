@@ -39,6 +39,16 @@ permalink: /reproduced/
   .reproduced__tab:hover { color: inherit; }
   .reproduced__tab[aria-selected="true"] { background: var(--accent); color: #fff; cursor: default; }
   .reproduced__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* the Dependencies tab, while not shown, pulses a few times so people see there is a second tab */
+  .reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: reproduced-tab-pulse 1.6s ease-out .8s 3; }
+  @keyframes reproduced-tab-pulse {
+    0% { box-shadow: 0 0 0 0 var(--accent); color: var(--accent); }
+    70% { box-shadow: 0 0 0 8px transparent; color: var(--accent); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reproduced__tab[data-reproduced-tab="dependencies"][aria-selected="false"] { animation: none; }
+  }
   .reproduced__lead { font-weight: 600; }
   /* the versions per status, all time: small, with the page's own borders instead of the theme's light-gray ones (bright in dark mode) */
   .reproduced__verdicts { display: table; width: auto; margin: 0 auto 1.2em; font-size: .9em; border: 1px solid var(--neutral-5); }
