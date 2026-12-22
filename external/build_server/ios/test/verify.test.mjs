@@ -9,6 +9,7 @@ import { v4Compat } from '../../../../scripts/yamlV4Compat.mjs';
 import { classifyRun, parseDriverArgs, readStoreRecord, recipeVersion, RESULTS_FILE, startBuild, verify, waitForRun } from '../verify.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
 import { GithubError } from '../github-actions.mjs';
+import { findOutageSigns } from '../../outage-retry.mjs';
 import { fakeComparer, hasPython, makeRebuiltIpa, makeStoreCopy, makeZip, removeTempDirs, tempDir } from './helpers.mjs';
 
 const yaml = v4Compat(jsYaml);
@@ -79,6 +80,21 @@ describe('classifyRun', () => {
       assert.match(result.reason, new RegExp(`ended as ${conclusion}`));
     }
     assert.match(classifyRun(run('failure'), [{ steps: failedAt('Xcode') }]).reason, /in step Xcode/);
+  });
+
+  test('a run GitHub found no Mac for is told apart from a cancelled one and from a job that ran', () => {
+    // As GitHub answered for Gem Wallet 2.114.114, 2026-12-22.
+    const unassigned = { conclusion: 'cancelled', runner_id: 0, runner_name: '', steps: [] };
+    assert.equal(classifyRun(run('failure'), [unassigned]).state, 'no_mac');
+    for (const [conclusion, jobs] of [
+      ['cancelled', [unassigned]],
+      ['failure', []],
+      ['failure', [{ ...unassigned, conclusion: 'failure' }]],
+      ['failure', [{ ...unassigned, runner_id: 7, runner_name: 'GitHub Actions 7' }]],
+      ['failure', [unassigned, { ...unassigned, steps: STEPS_OK }]]
+    ]) {
+      assert.equal(classifyRun(run(conclusion), jobs).state, 'error', `${conclusion} ${JSON.stringify(jobs)}`);
+    }
   });
 });
 
@@ -226,7 +242,7 @@ describe('readStoreRecord', { skip: !hasPython && 'needs python3 for the fixture
 describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and the comparer' }, () => {
   // Everything the driver needs, with a GitHub that builds `rebuiltWord` (the
   // word the stand-in comparer answers to) or ends as `run` says.
-  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, storeTamper = null, run = { conclusion: 'success' }, steps = STEPS_OK, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
+  function setup({ rebuiltWord = 'SAME', rebuiltIpa = null, storeTamper = null, run = { conclusion: 'success' }, steps = STEPS_OK, job = {}, artifacts = null, log = 'xcodebuild says hello\n** ARCHIVE SUCCEEDED **\n' } = {}) {
     const copy = makeStoreCopy({ tamper: storeTamper });
     const dir = tempDir('verify');
     const recipePath = path.join(dir, 'demo_build.sh');
@@ -243,7 +259,7 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
       return {
         dispatch: async (workflow, ref, inputs) => { seen.dispatched = { workflow, ref, inputs }; return 77; },
         getRun: async id => ({ id, status: 'completed', html_url: 'https://github.com/Owner/builds/actions/runs/77', ...run }),
-        listJobs: async () => [{ id: 5, name: 'build', steps }],
+        listJobs: async () => [{ id: 5, name: 'build', steps, ...job }],
         jobLog: async () => log,
         listArtifacts: async () => artifacts ?? [{ id: 6, name: 'unsigned-app', expired: false, size_in_bytes: 100 }],
         downloadArtifact: async (id, destination) => { makeZip(destination, { 'unsigned.ipa': fs.readFileSync(rebuiltIpa ?? makeRebuiltIpa(rebuiltWord)) }); }
@@ -380,6 +396,16 @@ describe('verify', { skip: !hasPython && 'needs python3 for the fixture apps and
       assert.match(error.message, /ended as failure in step Xcode/);
       assert.equal(error.stage, 'building on the Mac: the run failed outside the build script');
       assert.equal(error.runUrl, 'https://github.com/Owner/builds/actions/runs/77');
+      return true;
+    });
+    assert.deepEqual(fs.readdirSync(outDir), []);
+  });
+
+  test('a run without a Mac writes no result and reads as an outage in the recording', async () => {
+    const { options, deps, outDir } = setup({ run: { conclusion: 'failure' }, steps: [], job: { conclusion: 'cancelled', runner_id: 0, runner_name: '' }, log: '' });
+    await assert.rejects(verify(options, deps), error => {
+      assert.equal(error.stage, 'waiting for a Mac: GitHub had none available');
+      assert.deepEqual(findOutageSigns(`ERROR while ${error.stage}: ${error.message}`).map(sign => sign.label), ['No Mac available']);
       return true;
     });
     assert.deepEqual(fs.readdirSync(outDir), []);

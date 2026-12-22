@@ -43,6 +43,8 @@ export const OUTAGE_PATTERNS = [
   { label: 'Connection timed out', regex: /\b(?:Connection|Connect|Operation) timed out\b|\bETIMEDOUT\b|\bi\/o timeout\b|\bTLS handshake timeout\b/i },
   // curl: "Connection refused", "Connection reset by peer"; npm: ECONNRESET, ECONNREFUSED
   { label: 'Connection refused or reset', regex: /\bConnection (?:refused|reset by peer)\b|\bECONNRESET\b|\bECONNREFUSED\b/i },
+  // The iOS driver (ios/verify.mjs), when GitHub never gave the run a Mac
+  { label: 'No Mac available', regex: /\bGitHub had no Mac available\b/ },
 ];
 
 /**

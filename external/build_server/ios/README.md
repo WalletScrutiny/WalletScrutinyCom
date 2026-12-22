@@ -219,6 +219,7 @@ Nothing in these steps is published, and ABS's database is not touched. Each try
 - A build that ended in `error` is not tried again with the same script. Remove its row ("Retry a build the ABS already attempted" in the main README) or publish a newer script.
 - To build a version that already has a verification again (say, with a fixed script), put it on `DEBUG_APP_IDS.forceRebuild` ("What happens in a cycle").
 - A GitHub outage (an HTTP 5xx answer, a timeout, a reset connection, a name that does not resolve) is retried later, like a package-server outage. A single failed question about the run's state is not an outage: only ten in a row end the job.
+- A run that GitHub found no Mac for is retried later in the same way. GitHub gives up after about 15 minutes: the run is a failure, and its job is cancelled without a runner or a step.
 - A store copy made with an Xcode that the runner image no longer has cannot be rebuilt: the run fails in the step `Xcode`, which is no verdict. GitHub replaces old Xcode patch versions, so old store copies go first.
 - An iOS job holds one of the queue's slots while it waits for the Mac, up to `IOS_BUILD_TIMEOUT_MINUTES`. A cycle ends only when the queue is empty, so until then ABS takes up no new verification of any platform, as with any other long build.
 - Results from before `IOS_PUBLISH_VERIFICATIONS` was turned on are not published afterwards: their rows say the version is done. Remove a row to have that version built again and published.
