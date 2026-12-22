@@ -239,15 +239,17 @@ export function renderAllDependencies(root, result, tip = null, { location = win
   }, { location, history });
 }
 
-/** One product: its name (a link to its page), platform and review verdict; its newest verified version with the verifiers' verdict, who gave it and when. */
+/** One product: its name (a link to its page), newest verified version (as on /reproduced/), platform, review verdict and the verifiers' verdict; who gave it and when. */
 function walletRowNode(row) {
   const name = row.url ? el('a', { href: row.url }, row.title) : el('span', {}, row.title);
   const v = row.verification;
   return el('li', { className: 'all-deps__row' },
     el('span', { className: 'all-deps__package' }, name,
-      row.platform ? el('span', { className: 'reproduced__platform' }, row.platform) : '', ' ', reviewBadge(row.verdict)),
+      v ? el('span', { className: 'reproduced__version' }, v.version) : '',
+      row.platform ? el('span', { className: 'reproduced__platform' }, row.platform) : '', ' ', reviewBadge(row.verdict),
+      v ? verificationBadge(v.verdict) : ''),
     v
-      ? el('span', { className: 'all-deps__used' }, el('span', { className: 'reproduced__version' }, v.version), ' ', verificationBadge(v.verdict), ' ', verifiersNote(v),
+      ? el('span', { className: 'all-deps__used' }, verifiersNote(v),
         v.against ? ` · ${v.against} ${v.against === 1 ? 'verifier' : 'verifiers'} disagree${v.against === 1 ? 's' : ''}` : '')
       : el('span', { className: 'all-deps__used' }, row.group === VERIFIED_GROUP ? VERIFICATION_WORDS[NOT_VERIFIED][0] : ''),
     el('time', { className: 'all-deps__date', ...(v ? { datetime: new Date(v.date * 1000).toISOString(), title: 'When it was last verified' } : {}) }, v ? dayLabel(v.date) : ''));
