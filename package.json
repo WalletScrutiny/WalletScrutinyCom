@@ -32,7 +32,7 @@
     "p-limit": "^7.3.3",
     "postcss": "^8.5.35",
     "terser-webpack-plugin": "^5.6.1",
-    "webpack": "^5.114.1",
+    "webpack": "^5.114.2",
     "webpack-bundle-analyzer": "^5.4.3",
     "webpack-cli": "^7.3.3",
     "webpack-shell-plugin-next": "^2.3.3"
@@ -78,7 +78,7 @@
     "app-info-parser": "^1.1.6",
     "dompurify": "^3.5.2",
     "fflate": "^0.8.4",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "nip07-awaiter": "^1.1.0",
     "nostr-tools": "2.25.1",
     "qrcode": "^1.5.4"
