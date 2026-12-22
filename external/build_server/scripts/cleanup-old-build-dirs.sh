@@ -13,7 +13,7 @@ set -euo pipefail
 # docker group. Running containers and the images they use are left in place.
 
 BASE_DIR="/opt/build-server-builds"
-RETENTION_DAYS=4
+RETENTION_DAYS=2
 RETENTION_MINUTES=$((RETENTION_DAYS * 24 * 60))
 
 # The root-owned copy (README): the one next to this script is writable by
