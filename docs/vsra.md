@@ -8,12 +8,12 @@ How ABS decides to alert is in [`external/build_server/README.md`](../external/b
 
 - ABS: builds, publishes the verdicts it can, alerts on the rest.
 - Carol: answers each alert in its thread with the cause and the next step.
-- Danny: gives the go before Carol changes a script or publishes.
-- Bob: reviews a script change only when Danny asks for it.
+- Danny: gives the go before Carol changes a script or publishes, except for Class A fixes.
+- Bob: reviews Class B changes before publish and Class A fixes within a day after, or when Danny asks.
 - Carol: publishes with her own verifier key, then posts the publish notice.
 - Luis Miguel: anything on the server itself (ABS code, config, deploys).
 
-Which fixes Carol may publish without Danny's go is still open (#1024, VSRA phase 2).
+Which fixes Carol may finish and publish without Danny's go (Class A), and which need his go or stop her, is in [`vsra-automatic-fix-criteria.md`](vsra-automatic-fix-criteria.md). Carol reads it from master on every alert.
 
 ## Alert triage
 
@@ -45,6 +45,7 @@ Every publish and every script upload gets one post in the Reproducible-Builds c
 - Links to the verification events and the script's file attachment event.
 - Script name, version and sha256.
 - A short change summary: what changed in the script and why, in a few lines.
+- The class of the fix and whose go it was, see [`vsra-automatic-fix-criteria.md`](vsra-automatic-fix-criteria.md).
 
 For example:
 
@@ -55,6 +56,7 @@ Bitkit 3.2.0 (android, GitHub APK and Play splits): reproducible
 - Script: bitkit-v0.7.0_build.sh, v0.7.0, sha256 10f1ae60…
 - Script events: f659577e0cd283284324610b6e57830dcb6793508848b5d7aaa8cfae364d8932 (GitHub APK), 32e7201d0f6dbdc00fca088af5ce479789f2238332e3a23b127c4388ce5417d9 (Play splits)
 - Change: reads BREEZ_API_KEY from the official APK's BuildConfig; three comparison functions shortened.
+- Class: B, Danny's go.
 ```
 
 A script uploaded without a publish gets the same post, with "not published yet" as the verdict.
@@ -65,7 +67,7 @@ Every script change gets a changelog entry, newest on top, in `script-notes/<pla
 
 - A heading with the script version and date: `## v0.7.0 — 2026-12-09`.
 - The file name, size in bytes and sha256.
-- Who changed it, and whose go it was.
+- Who changed it, the class of the fix, and whose go it was (`Class A, no go` or `Class B, Danny's go`).
 - What changed and why, one bullet per change.
 - Which runs showed it works, or "not run yet".
 
