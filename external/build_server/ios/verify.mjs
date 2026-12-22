@@ -221,7 +221,8 @@ export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sle
 
 /**
  * What a completed run means: 'built' (go on and compare), 'ftbfs' (the build
- * script itself failed), or 'error' (anything else: no such Xcode on the
+ * script itself failed), 'no_mac' (GitHub found no Mac for it, so nothing
+ * ran; tried again later), or 'error' (anything else: no such Xcode on the
  * runner, a cancelled or timed-out run, a runner that died, a GitHub
  * failure), which is no verdict about the app. `log` is the Mac job's log: a
  * failed build step only counts as the script's failure when the log has the
@@ -230,6 +231,14 @@ export async function waitForRun({ github, runId, timeoutMs, pollMs, sleep = sle
 export function classifyRun(run, jobs, { buildStepName = IOS_BUILD_STEP_NAME, log = '' } = {}) {
   if (run.conclusion === 'success') {
     return { state: 'built' };
+  }
+  // GitHub gives up on a job no Mac took after about 15 minutes: the job is
+  // cancelled without a runner or a step, and the run is a failure. A run that
+  // a person cancelled while it waited ends as cancelled instead. The reason
+  // is in words outage-retry.mjs looks for, so the build is tried again later.
+  if (run.conclusion === 'failure' && jobs.length &&
+      jobs.every(job => job.conclusion === 'cancelled' && !job.runner_name && !job.steps?.length)) {
+    return { state: 'no_mac', reason: 'GitHub had no Mac available for the run, so nothing was built' };
   }
   const steps = jobs.flatMap(job => job.steps ?? []);
   const failed = steps.filter(step => step.conclusion === 'failure').map(step => step.name);
@@ -376,6 +385,10 @@ async function verifySteps(options, {
   const built = classifyRun(run, jobs, { log: macLog });
   if (built.state === 'ftbfs') {
     return finish('ftbfs', [runNote, `Nothing to compare: ${built.reason}.`]);
+  }
+  if (built.state === 'no_mac') {
+    progress.stage = 'waiting for a Mac: GitHub had none available';
+    throw new Error(built.reason);
   }
   if (built.state !== 'built') {
     progress.stage = 'building on the Mac: the run failed outside the build script';
