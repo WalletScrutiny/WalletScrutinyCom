@@ -42,16 +42,6 @@ permalink: /reproduced/
   .reproduced__verdicts tfoot th { border-bottom: 0; }
   .reproduced__verdicts .reproduced__count { text-align: right; font-variant-numeric: tabular-nums; }
   .reproduced__month { margin: 1.6em 0 .4em; font-size: 1.15em; }
-  .reproduced__list { list-style: none; margin: 0; padding: 0; }
-  .reproduced__row { display: grid; grid-template-columns: 7.5em 1fr auto; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
-  .reproduced__date, .reproduced__who, .reproduced__platform { color: var(--neutral-3); font-size: .9em; }
-  /* the verifiers' pictures before their count; hovering one shows the profile card */
-  .reproduced__avatar { display: inline-block; vertical-align: middle; margin-right: 3px; }
-  .reproduced__avatar .profile-circle-container { display: block; }
-  .reproduced__avatar .profile-circle { display: block; width: 22px; height: 22px; margin: 0; }
-  .reproduced__avatar:last-of-type { margin-right: .3em; }
   {% include reproduced-verdicts.css %}
-  @media (max-width: 600px) {
-    .reproduced__row { grid-template-columns: 1fr; }
-  }
+  {% include reproduced-cards.css %}
 </style>

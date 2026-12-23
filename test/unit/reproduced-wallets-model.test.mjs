@@ -99,7 +99,7 @@ describe('renderReproduced', () => {
     const root = document.createElement('div');
     renderReproduced(root, { rows, summary: { wallets: 120, recentWallets: 120, newest: NOW } });
     assert.equal(root.querySelectorAll('li').length, 100);
-    assert.equal(root.querySelector('img'), null, 'a wallet title is text, never markup');
+    assert.equal(root.querySelector('img:not(.reproduced__icon)'), null, 'a wallet title is text, never markup');
     assert.equal(root.querySelector('a').getAttribute('href'), '/mobile/w1/');
     assert.match(root.textContent, /120 wallets reproduced from source/);
     assert.match(root.textContent, /1 verifier could not reproduce it/);

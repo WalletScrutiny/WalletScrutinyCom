@@ -71,6 +71,7 @@ export function reproducedRows(verifications, wallets, now = Math.floor(Date.now
       platform: entry.platform,
       title: wallet?.title || entry.appId,
       url: wallet?.url || null,
+      wallet,
       date: entry.first,
       lastDate: entry.last,
       verifiers: entry.reproducedBy.size,
