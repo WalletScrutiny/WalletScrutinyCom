@@ -7,7 +7,7 @@ authors:
 released: 2024-03-05
 discontinued: 
 updated: 2026-06-26
-version: 4.21.0-btc
+version: 4.21.0
 binaries: 
 dimensions:
 - 90
