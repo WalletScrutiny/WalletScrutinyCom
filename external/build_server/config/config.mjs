@@ -37,13 +37,14 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // (Danny, 2026-12-14), BitBox02 and the Nunchuk desktop app for Carol's
   // published verifications of them (Danny, 2026-12-15), FreeWallet Desktop
   // for its v0.6.0 script (Danny, 2026-12-15), and the Electrum desktop app,
-  // not the Android one (Danny, 2026-12-16), and P.CASH Terminal for its
-  // Android verifications (Danny, 2026-12-21), and Blitz Wallet for its v0.2.1
+  // not the Android one (Danny, 2026-12-16), P.CASH Terminal for its
+  // Android verifications (Danny, 2026-12-21), Keycard Shell for its
+  // v0.3.0 script (Danny, 2026-12-23), and Blitz Wallet for its v0.2.1
   // script (Danny, 2026-12-23).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
-    'cash.p.terminal', 'com.blitzwallet'],
+    'cash.p.terminal', 'keycard-shell', 'com.blitzwallet'],
 };
 
 /**
