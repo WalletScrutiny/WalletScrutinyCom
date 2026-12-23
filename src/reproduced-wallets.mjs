@@ -14,6 +14,8 @@ import { el, isSha256Hex } from './html-utils.mjs';
 import { renderProfilePictures } from './assets-table-profiles.js';
 
 const PAGE_ROWS = 100;
+// Characters of notes a card shows unfolded, about three lines
+const LONG_NOTES = 120;
 const NO_ICON = '/images/noimg.svg';
 
 function monthLabel(key) {
@@ -29,25 +31,42 @@ function plural(n, one, many) {
 }
 
 /** The icon at the left of a wallet's card; the placeholder image when the wallet has none or it does not load. */
-function iconNode(wallet) {
+export function iconNode(wallet) {
   const img = el('img', { className: 'reproduced__icon', src: walletIconUrl(wallet) || NO_ICON, alt: '', loading: 'lazy' });
   img.addEventListener('error', () => { img.src = NO_ICON; }, { once: true });
   return img;
 }
 
-/** One card of either list: an icon (wallets), name (a link when there is a page), version, a small tag, a badge after it; below, the date and a note. */
-function cardNode({ date, icon = null, title, url, external = false, version, tag, badge = null, note }) {
+/** The notes under a card's version; long ones folded, so one card does not stretch its whole line. */
+function notesNode(notes) {
+  if (!notes.length) {
+    return null;
+  }
+  const lines = notes.map(text => el('div', {}, text));
+  return notes.join('').length > LONG_NOTES
+    ? el('details', { className: 'reproduced__note' }, el('summary', {}, 'Details'), ...lines)
+    : el('div', { className: 'reproduced__note' }, ...lines);
+}
+
+/**
+ * One card of /reproduced/ or /dependencies/: an icon (wallets), name (a link when there is a page), version (text or nodes),
+ * a small tag, badges after it and [notes] under them; below, the date and a note, left out when there is neither.
+ */
+export function cardNode({ date, dateTitle, icon = null, title, url, external = false, version, tag, badges = [], notes = [], note }) {
   const name = url
     ? el('a', external ? { className: 'reproduced__name', href: url, target: '_blank', rel: 'noopener noreferrer' } : { className: 'reproduced__name', href: url }, title)
     : el('span', { className: 'reproduced__name' }, title);
   return el('li', { className: 'reproduced__card' },
     icon,
     el('div', { className: 'reproduced__what' }, name, ' ',
-      el('div', { className: 'reproduced__details' }, el('span', { className: 'reproduced__version' }, version),
-        tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, badge ? ' ' : null, badge)),
-    el('div', { className: 'reproduced__foot' },
-      el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString() }, dayLabel(date)), ' ',
-      el('span', { className: 'reproduced__who' }, note)));
+      el('div', { className: 'reproduced__details' }, version ? el('span', { className: 'reproduced__version' }, ...[version].flat()) : null,
+        tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, ...badges.flatMap(badge => [' ', badge])),
+      notesNode(notes)),
+    date || note
+      ? el('div', { className: 'reproduced__foot' },
+        date ? el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString(), ...(dateTitle ? { title: dateTitle } : {}) }, dayLabel(date)) : null, ' ',
+        el('span', { className: 'reproduced__who' }, note))
+      : null);
 }
 
 /** A list by month under its lead line (and [extra], if any), [PAGE_ROWS] rows at a time; [empty] when there are no rows. */
@@ -222,7 +241,7 @@ export function renderDependencies(root, result, tip = null) {
     extra: verdictTable(summary.verdicts, tip),
     toCard: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
-      badge: verdictBadge(row.verdict),
+      badges: [verdictBadge(row.verdict)],
       note: usedByNote(row, tip),
     }),
   });

@@ -48,28 +48,12 @@ permalink: /dependencies/
   .all-deps__statuses[hidden] { display: none; }
   .all-deps__statuses--sub { margin-top: -.3em; padding-left: 1em; border-left: 2px solid var(--accent); }
   .all-deps__status-count { font-variant-numeric: tabular-nums; opacity: .75; }
-  .all-deps__count { color: var(--neutral-3); font-size: .9em; margin: 0 0 .4em; }
-  .all-deps__list { list-style: none; margin: 0; padding: 0; }
-  .all-deps__row { display: grid; grid-template-columns: 1fr auto 7.5em; gap: .2em 1em; padding: .45em 0; border-bottom: 1px solid var(--neutral-5); align-items: baseline; }
-  /* flex gaps only sit between items: a version or badge that wraps to the start of a line stays flush left */
-  .all-deps__package { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5em; overflow-wrap: anywhere; }
-  .all-deps__package .reproduced__version, .all-deps__package .reproduced__platform, .all-deps__package .reproduced__verdict { margin-left: 0; }
-  .all-deps__package .reproduced__platform { color: var(--neutral-3); font-size: .85em; }
-  .all-deps__package .reproduced__version { font-size: .85em; }
-  .all-deps__used, .all-deps__date, .all-deps__note { color: var(--neutral-3); font-size: .9em; }
-  .all-deps__date { text-align: right; }
-  .all-deps__note { grid-column: 1 / -1; font-size: .8em; }
+  .all-deps__count { color: var(--neutral-3); font-size: .9em; margin: 0 0 .8em; }
   .reproduced__status { color: var(--neutral-3); }
-  /* the verifiers' pictures before their count; hovering one shows the profile card */
-  .reproduced__avatar { display: inline-block; vertical-align: middle; margin-right: 3px; }
-  .reproduced__avatar .profile-circle-container { display: block; }
-  .reproduced__avatar .profile-circle { display: block; width: 22px; height: 22px; margin: 0; }
-  .reproduced__avatar:last-of-type { margin-right: .3em; }
   {% include reproduced-verdicts.css %}
+  {% include reproduced-cards.css %}
   @media (max-width: 600px) {
     /* both tabs with their counts fit the narrowest phones */
     .reproduced__tab { padding: .6em .55em; font-size: .85em; }
-    .all-deps__row { grid-template-columns: 1fr auto; }
-    .all-deps__used { grid-column: 1; }
   }
 </style>

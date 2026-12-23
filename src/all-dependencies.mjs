@@ -7,7 +7,7 @@
 import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { filterDependencies, mergeVersions, stateFromSearch, searchFromState } from './all-dependencies-model.mjs';
 import { VERIFICATION_VERDICTS, NOT_VERIFIED, NO_GROUP, walletRows, filterWallets } from './all-wallets-model.mjs';
-import { FEED_URL, VERDICT_WORDS, verdictBadge, usedByNote, verifiersNote } from './reproduced-wallets.mjs';
+import { FEED_URL, VERDICT_WORDS, verdictBadge, usedByNote, verifiersNote, iconNode, cardNode } from './reproduced-wallets.mjs';
 import { verificationKind } from './nostr-constants.mjs';
 import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
 import { renderProfilePictures } from './assets-table-profiles.js';
@@ -52,28 +52,22 @@ function reviewBadge(verdict) {
   return el('span', { className: 'reproduced__verdict', style: `background: ${info.color}`, title: info.title }, info.short.replace(/!$/, ''));
 }
 
-function dayLabel(timestamp) {
-  return new Date(timestamp * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
 function link(url, text) {
   return url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : el('span', {}, text);
 }
 
-/** One row: a package with one version, or with several (mergeVersions) that share everything but the note; each version links to its registry page. */
-function rowNode(row, tip) {
+/** One card: a package with one version, or with several (mergeVersions) that share everything but the note; the one version, or each of several, links to its registry page. */
+function dependencyCard(row, tip) {
   const { versions } = row;
-  const versionNodes = versions.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.version)]);
-  const notes = new Set(versions.map(v => v.note));
-  const noteNodes = notes.size === 1
-    ? (versions[0].note ? [el('span', { className: 'all-deps__note' }, versions[0].note)] : [])
-    : versions.filter(v => v.note).map(v => el('span', { className: 'all-deps__note' }, `${v.version}: ${v.note}`));
-  return el('li', { className: 'all-deps__row' },
-    el('span', { className: 'all-deps__package' }, row.name, ' ',
-      el('span', { className: 'reproduced__version' }, ...versionNodes), ' ', verdictBadge(row.verdict)),
-    el('span', { className: 'all-deps__used' }, usedByNote({ ...row, version: versions.map(v => v.version).join(', ') }, tip)),
-    el('time', { className: 'all-deps__date', datetime: new Date(row.date * 1000).toISOString(), title: 'When we tried it' }, row.date ? dayLabel(row.date) : ''),
-    ...noteNodes);
+  const single = versions.length === 1;
+  const sameNote = new Set(versions.map(v => v.note)).size === 1;
+  return cardNode({
+    date: row.date, dateTitle: 'When we tried it', title: row.name, url: single ? versions[0].url : null, external: true,
+    version: single ? versions[0].version : versions.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.version)]),
+    tag: row.ecosystem, badges: [verdictBadge(row.verdict)],
+    notes: sameNote ? [versions[0].note].filter(Boolean) : versions.filter(v => v.note).map(v => `${v.version}: ${v.note}`),
+    note: usedByNote({ ...row, version: versions.map(v => v.version).join(', ') }, tip),
+  });
 }
 
 /** Is [root] in the shown tab (or on a page without tabs)? Only that list reads and writes the URL. */
@@ -99,7 +93,7 @@ function showTabTotal(root, n) {
  * The search box, type and sort selects, status buttons and list of one tab in [root], kept in step
  * with the URL while the tab is shown. [list] says what is listed: { rows, verdicts, words (verdict →
  * [label, meaning]), sorts (key → label), defaultSort (the sort without ?sort=, DEFAULT_SORT if unset), filter, typeLabel (type → option text), allTypes, search
- * (placeholder, label), noun, noMatch, lines (rows → list lines), rowNode, painted }, and [list.sub],
+ * (placeholder, label), noun, noMatch, lines (rows → list lines), toCard, painted }, and [list.sub],
  * if any, a second row of status buttons shown under one status: { param (its URL key), when (the
  * status it is under), verdicts, words, label (its group's aria-label) }; [filter] then also gets
  * state.sub and gives subCounts and grouped.
@@ -129,7 +123,7 @@ function renderFilteredList(root, list, { location, history }) {
   const statuses = el('div', { className: 'all-deps__statuses', role: 'group', 'aria-label': 'Show only one status' });
   const subStatuses = sub ? el('div', { className: 'all-deps__statuses all-deps__statuses--sub', role: 'group', 'aria-label': sub.label }) : null;
   const count = el('p', { className: 'all-deps__count', 'aria-live': 'polite' });
-  const ul = el('ul', { className: 'all-deps__list' });
+  const ul = el('ul', { className: 'reproduced__list' });
   const more = el('button', { type: 'button', className: 'btn btn--primary reproduced__more' });
 
   const statusButton = (verdict, label, n, key = 'verdict', meanings = words) => {
@@ -181,7 +175,7 @@ function renderFilteredList(root, list, { location, history }) {
       : `${rows.length.toLocaleString('en-US')} of ${allRows.length.toLocaleString('en-US')} ${noun}.`;
     const lines = list.lines(rows);
     const visible = lines.slice(0, shown);
-    ul.replaceChildren(...visible.map(list.rowNode));
+    ul.replaceChildren(...visible.map(list.toCard));
     // the theme's .btn sets display, which wins over the hidden attribute
     more.style.display = lines.length > shown ? '' : 'none';
     more.textContent = `Show more (${(lines.length - shown).toLocaleString('en-US')} left)`;
@@ -235,24 +229,21 @@ export function renderAllDependencies(root, result, tip = null, { location = win
     typeOf: row => row.ecosystem, typeLabel: t => t, allTypesLabel: 'All types', typeAria: 'Type of package',
     search: ['Find a package, e.g. react or lodash@4.17.21', 'Find a package by name or version'],
     noun: 'package versions tried', noMatch: 'No package version matches.',
-    lines: mergeVersions, rowNode: line => rowNode(line, tip),
+    lines: mergeVersions, toCard: line => dependencyCard(line, tip),
   }, { location, history });
 }
 
-/** One product: its name (a link to its page), newest verified version (as on /reproduced/), platform, review verdict and the verifiers' verdict; who gave it and when. */
-function walletRowNode(row) {
-  const name = row.url ? el('a', { href: row.url }, row.title) : el('span', {}, row.title);
+/** One product: its icon, name (a link to its page), newest verified version (as on /reproduced/), platform, review verdict and the verifiers' verdict; who gave it and when. */
+function walletCard(row) {
   const v = row.verification;
-  return el('li', { className: 'all-deps__row' },
-    el('span', { className: 'all-deps__package' }, name,
-      v ? el('span', { className: 'reproduced__version' }, v.version) : '',
-      row.platform ? el('span', { className: 'reproduced__platform' }, row.platform) : '', ' ', reviewBadge(row.verdict),
-      v ? verificationBadge(v.verdict) : ''),
-    v
-      ? el('span', { className: 'all-deps__used' }, verifiersNote(v),
+  return cardNode({
+    date: v?.date, dateTitle: 'When it was last verified', icon: iconNode(row.wallet), title: row.title, url: row.url,
+    version: v?.version, tag: row.platform, badges: [reviewBadge(row.verdict), v && verificationBadge(v.verdict)].filter(Boolean),
+    note: v
+      ? el('span', {}, verifiersNote(v),
         v.against ? ` · ${v.against} ${v.against === 1 ? 'verifier' : 'verifiers'} disagree${v.against === 1 ? 's' : ''}` : '')
-      : el('span', { className: 'all-deps__used' }, row.group === VERIFIED_GROUP ? VERIFICATION_WORDS[NOT_VERIFIED][0] : ''),
-    el('time', { className: 'all-deps__date', ...(v ? { datetime: new Date(v.date * 1000).toISOString(), title: 'When it was last verified' } : {}) }, v ? dayLabel(v.date) : ''));
+      : row.group === VERIFIED_GROUP ? VERIFICATION_WORDS[NOT_VERIFIED][0] : '',
+  });
 }
 
 /** Builds the Wallets tab's controls and list in [root] from walletRows. */
@@ -268,7 +259,7 @@ export function renderAllWallets(root, rows, { location = window.location, histo
     typeOf: row => row.platform, typeLabel: t => t || 'Other', allTypesLabel: 'All platforms', typeAria: 'Platform',
     search: ['Find a wallet, e.g. bitkit', 'Find a wallet by name, app ID or verified version'],
     noun: 'wallets', noMatch: 'No wallet matches.',
-    lines: lines => lines, rowNode: walletRowNode,
+    lines: lines => lines, toCard: walletCard,
     painted: visible => {
       if (typeof window !== 'undefined' && window.getNostrProfile) {
         renderProfilePictures([...new Set(visible.flatMap(row => row.verification?.verifierPubkeys ?? []).filter(isSha256Hex))]);
