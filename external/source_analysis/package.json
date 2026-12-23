@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@nodesecure/js-x-ray": "^17.0.0",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "better-sqlite3": "^13.2.0",
     "minimist": "^1.2.8",
     "nostr-tools": "2.25.1",
