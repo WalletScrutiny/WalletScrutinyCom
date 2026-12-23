@@ -741,7 +741,12 @@ function searchScrollToTop () {
 }
 
 // Event listeners and initialization
+// Opening or closing the phone keyboard, or the browser's address bar, changes
+// only the height; the results must stay open then. Rotating changes the width.
+let lastOuterWidth = window.outerWidth;
 window.addEventListener('resize', () => {
+  if (window.outerWidth === lastOuterWidth) return;
+  lastOuterWidth = window.outerWidth;
   if (window.outerWidth <= 700) {
     exitSearchUI();
   }
