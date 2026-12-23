@@ -25,6 +25,7 @@ builds:
     appimage:
     - electrum-*-x86_64.AppImage
     tarball:
+    - electrum-*.tar.gz
     - Electrum-*.tar.gz
 - arch: win64
   types:
