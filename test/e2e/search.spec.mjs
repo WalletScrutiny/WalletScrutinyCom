@@ -73,6 +73,12 @@ test.describe('Navbar search', () => {
       await waitForSearchControlsIdle(page);
       await expect(page.locator('.results-target li').first()).toBeVisible();
 
+      // closing the phone keyboard makes the window taller, not wider
+      await page.setViewportSize({ width: 390, height: 500 });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(page.locator('.results-target li').first()).toBeVisible();
+
       await shortcut.click();
       await expect(searchbar).toBeHidden();
       assertNoConsoleErrors();
