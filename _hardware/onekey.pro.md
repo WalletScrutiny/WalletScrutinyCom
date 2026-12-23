@@ -33,8 +33,10 @@ social:
 builds:
 - arch: arm
   types:
-    onekeypro:
-    - pro.*.signed.bin
+    btc-only:
+    - pro.*-Stable-btc-*_0x10*.bin
+    universal:
+    - pro.*-Stable-????-???????_*_0x10*.bin
 features: 
 
 ---
