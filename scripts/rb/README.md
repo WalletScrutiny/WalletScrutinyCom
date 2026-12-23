@@ -205,7 +205,12 @@ check (Leo, 2026-10-26), and for a project without lockfiles it is the only one.
   `pubspec.lock` of the checkout, as `pub get` left it: version, and its
   sha256 or, for a package from git, its commit. The packages that come with
   the Flutter SDK have neither and say `sdk`. Path packages are the
-  repository's own code and get no row.
+  repository's own code and get no row. A build also downloads packages that no
+  `pubspec.lock` of the checkout names, such as those of the tools it runs
+  (cargokit gets its own without a lockfile). They come from the folder
+  `--pub-cache` names, with the sha256 pub keeps in `hosted-hashes/`, and
+  their `from` starts with `pub-cache/`. A package from git that no
+  `pubspec.lock` names is listed under its repository's name, with a warning.
 - **cargo** (rows from 0.5.0, issue 992): one row per Rust package cargo
   downloaded, from the folders `--cargo-home` names: each `.crate` file
   (`registry/cache/`) with its sha256, and the git checkouts
@@ -342,7 +347,7 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 | `generatedAt` | when the file was written, UTC |
 | `lockfiles` | paths, relative to the checkout, of the lockfiles copied under `lockfiles/` next to the file; one that starts with `pub-cache/` comes from `--pub-cache`. Only their names are in the file. |
 | `jsLockfiles` | 0.4.0 and later: per `yarn.lock`, `pnpm-lock.yaml` and `bun.lock`, its `path` and `sameAsCommitted`: `true` when the build left it as the checkout commits it, `false` when the build changed it, `null` when git does not know it (not committed, or no git checkout) |
-| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then one per JavaScript package (`ecosystem` `npm`: `name`, `version`, `resolved` as the file says it (a URL, a yarn berry locator, a git reference, or empty when the file names none, as pnpm and bun do for the npm registry), `integrity` (yarn berry: its checksum) and `from`), one per Dart package (`ecosystem` `pub`: `name`, `version`, `source` (`hosted`, `git` or `sdk`), `resolved` (the registry, or `git+<url>#<commit>`), `sha256` (empty for git and sdk) and `from`), one per Rust package (`ecosystem` `cargo`: `name`, `version`, `resolved` as `Cargo.lock` writes its source, and `sha256`, empty for git), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
+| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then one per JavaScript package (`ecosystem` `npm`: `name`, `version`, `resolved` as the file says it (a URL, a yarn berry locator, a git reference, or empty when the file names none, as pnpm and bun do for the npm registry), `integrity` (yarn berry: its checksum) and `from`), one per Dart package (`ecosystem` `pub`: `name`, `version`, `source` (`hosted`, `git` or `sdk`), `resolved` (the registry, or `git+<url>#<commit>`), `sha256` (empty for git and sdk) and `from`: the `pubspec.lock`, or the package's folder under `pub-cache/` when none names it), one per Rust package (`ecosystem` `cargo`: `name`, `version`, `resolved` as `Cargo.lock` writes its source, and `sha256`, empty for git), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
 
 `appId`, `appVersion` and `platform` are `null` when the script did not pass
 them; `ws-buildlock.sh` warns then, and the file cannot be tied to a build,

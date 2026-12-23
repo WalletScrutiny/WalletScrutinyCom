@@ -492,7 +492,7 @@ test('pub: one row per package of pubspec.lock, with its sha256 or commit; the S
     { ecosystem: 'pub', name: 'flutter', version: '0.0.0', source: 'sdk', resolved: '', sha256: '', from },
   ]);
   assert.deepEqual(lock.lockfiles, [from]);
-  assert.match(stdout, /Dart packages: 4 \(1 of them come with the Flutter SDK\)/);
+  assert.match(stdout, /Dart packages: 4 \(1 come with the Flutter SDK, 0 are downloads no pubspec\.lock names\)/);
   assert.match(yaml, /\n  pub_packages: 4\n  cargo_packages: 0\n/);
 });
 
@@ -520,6 +520,7 @@ test('cargo: a git checkout gets its packages from the Cargo.lock inside a Dart 
   const rust = cargoLock(pkg('app', '0.1.0'), pkg('bwk', '0.1.0', BWK), pkg('bwk-sign', '0.0.3', BWK),
     pkg('sideswap', '1.0.0', `git+https://github.com/sideswap-io/sideswap_rust.git?rev=${other}#${other}`));
   const { root, lock, cargo, stdout } = lockedRun({
+    'src/pubspec.lock': PUBSPEC_LOCK.replaceAll('757d4e81a55d920fdf5c9d48d65723aa8790e6bd', 'f4ee00bf61a810d034a397a41a2e40cd7903aa51'),
     'pub/git/bull_sdk-f4ee00bf61a810d034a397a41a2e40cd7903aa51/Cargo.lock': rust,
     ...checkoutFiles('cargo/git/checkouts/bwk-0123456789abcdef/7e531f7', COMMIT),
   });
@@ -528,7 +529,7 @@ test('cargo: a git checkout gets its packages from the Cargo.lock inside a Dart 
     { ecosystem: 'cargo', name: 'bwk-sign', version: '0.0.3', resolved: BWK, sha256: '' },
   ]);
   const kept = 'pub-cache/git/bull_sdk-f4ee00bf61a810d034a397a41a2e40cd7903aa51/Cargo.lock';
-  assert.deepEqual(lock.lockfiles, [kept]);
+  assert.deepEqual(lock.lockfiles, ['pubspec.lock', kept]);
   assert.equal(fs.readFileSync(path.join(root, 'out/lockfiles', kept), 'utf8'), rust);
   assert.doesNotMatch(stdout, /WARN/);
 });
@@ -561,7 +562,10 @@ test('pub: a pubspec.lock inside the Dart download folder gives no rows, whereve
   for (const [dir, args] of [['pub', undefined], ['src/dart', ['--src', 'src', '--pub-cache', 'src/dart']], ['src/.pub-cache', ['--src', 'src']]]) {
     const { lock, pub } = lockedRun({ [`${dir}/${inPackage}`]: PUBSPEC_LOCK, 'src/pubspec.lock': PUBSPEC_LOCK }, args);
     assert.deepEqual(lock.lockfiles, ['pubspec.lock'], dir);
-    assert.ok(pub.length === 4 && pub.every(a => a.from === 'pubspec.lock'), dir);
+    // the package itself is a download no pubspec.lock names; what its own lockfile names is not
+    const downloaded = args?.includes('--pub-cache') === false ? [] : ['some_plugin'];
+    assert.deepEqual(pub.filter(a => a.from !== 'pubspec.lock').map(a => a.name), downloaded, dir);
+    assert.equal(pub.length, 4 + downloaded.length, dir);
   }
 });
 
@@ -574,4 +578,36 @@ test('cargo: without --cargo-home there are no rows, and a folder without packag
   assert.match(empty.stdout, /no Dart packages in nope/);
   assert.match(empty.stdout, /no Rust packages in nope/);
   assert.deepEqual(fs.readdirSync(path.join(empty.root, 'out')).sort(), ['build-lock.json', 'lockfiles']);
+});
+
+test('pub: a downloaded package no pubspec.lock names gets a row, with the hash pub keeps; the named ones are not repeated', () => {
+  const hash = 'a'.repeat(64);
+  const { pub, stdout, yaml } = lockedRun({
+    'src/pubspec.lock': PUBSPEC_LOCK.replace('url: "https://pub.dev"\n    source: hosted\n    version: "2.8.0"', 'url: "https://pub.dartlang.org"\n    source: hosted\n    version: "2.8.0"'),
+    'pub/hosted/pub.dev/_fe_analyzer_shared-96.0.0/pubspec.yaml': '',
+    'pub/hosted/pub.dev/accessibility_tools-2.8.0/pubspec.yaml': '',
+    'pub/hosted/pub.dev/_fe_analyzer_shared-61.0.0/lib/src/a.dart': '',
+    'pub/hosted/pub.dev/archive-3.4.0-dev.1+2/pubspec.yaml': '',
+    'pub/hosted/pub.dev/.cache/args-versions.json': '{}',
+    'pub/hosted-hashes/pub.dev/_fe_analyzer_shared-61.0.0.sha256': hash,
+    'pub/git/bdk-dart-757d4e81a55d920fdf5c9d48d65723aa8790e6bd/pubspec.yaml': '',
+    'pub/git/cache/bdk-dart-0123456789012345678901234567890123456789/HEAD': '',
+  });
+  const extra = pub.filter(a => a.from !== 'pubspec.lock');
+  assert.equal(pub.length, 4 + 2);
+  assert.deepEqual(extra, [
+    { ecosystem: 'pub', name: '_fe_analyzer_shared', version: '61.0.0', source: 'hosted', resolved: 'https://pub.dev', sha256: hash, from: 'pub-cache/hosted/pub.dev/_fe_analyzer_shared-61.0.0' },
+    { ecosystem: 'pub', name: 'archive', version: '3.4.0-dev.1+2', source: 'hosted', resolved: 'https://pub.dev', sha256: '', from: 'pub-cache/hosted/pub.dev/archive-3.4.0-dev.1+2' },
+  ]);
+  assert.match(stdout, /Dart packages: 6 \(1 come with the Flutter SDK, 2 are downloads no pubspec\.lock names\)/);
+  assert.match(yaml, /\n  pub_packages: 6\n/);
+  assert.doesNotMatch(stdout, /WARN/);
+});
+
+test('pub: a git checkout no pubspec.lock names is listed under its repository, with a warning', () => {
+  const dir = `some-tool-${COMMIT}`;
+  const { pub, stdout, yaml } = lockedRun({ [`pub/git/${dir}/pubspec.yaml`]: '' }, ['--pub-cache', 'pub']);
+  assert.deepEqual(pub, [{ ecosystem: 'pub', name: 'some-tool', version: COMMIT, source: 'git', resolved: `git+some-tool#${COMMIT}`, sha256: '', from: `pub-cache/git/${dir}` }]);
+  assert.match(stdout, /\[WARN\] ws-buildlock: no pubspec\.lock names the packages of the Dart git checkout some-tool-7e531f7/);
+  assert.match(yaml, /\n  status: ok\n/);
 });

@@ -19,7 +19,9 @@
 #           than was installed. Each row says which file it came from.
 #   pub     one row per Dart package (issue 992) from pubspec.lock as `pub get`
 #           left it: its sha256, or the commit of a package from git. The ones
-#           that come with the Flutter SDK have neither and say "sdk"
+#           that come with the Flutter SDK have neither and say "sdk". The
+#           download folder adds what no pubspec.lock of the checkout names,
+#           such as the packages of the tools the build runs (cargokit)
 #   cargo   one row per Rust package cargo downloaded (issue 992): the .crate
 #           files with their sha256, and the git checkouts with their commit.
 #           Cargo.lock files, the checkout's and those inside downloaded Dart
@@ -48,8 +50,8 @@
 #   --out          where build-lock.json and the copied lockfiles are written; an
 #                  old build-lock.json there is removed first
 #   --gradle-home  a GRADLE_USER_HOME the build used (repeatable)
-#   --pub-cache    a PUB_CACHE the build used (repeatable), for the Cargo.lock
-#                  files inside the Dart packages it holds
+#   --pub-cache    a PUB_CACHE the build used (repeatable), for the Dart packages
+#                  no pubspec.lock names and the Cargo.lock files inside packages
 #   --cargo-home   a CARGO_HOME the build used (repeatable); without it there are
 #                  no cargo rows
 #   --src          the checkout after the build, for the JavaScript, pub and cargo
@@ -300,6 +302,36 @@ indesc && /^      url: / { url = yaml($0) }
 indesc && /^      resolved-ref: / { ref = yaml($0) }
 END { flush() }
 '
+# Two files: the pub rows so far, then what pub downloaded: "hosted, server,
+# <name>-<version>, sha256" and "git, <repo>-<commit>" lines. Prints rows for the
+# packages the first file does not name. A Dart package name has no dash.
+# Lines that start with W are warnings.
+AWK_PUB_CACHE='
+function server(url) { sub(/^https?:\/\//, "", url); sub(/\/$/, "", url); return (url == "pub.dartlang.org" ? "pub.dev" : url) }
+function out(name, version, source, resolved, sha256, from) {
+  printf "{\"ecosystem\":\"pub\",\"name\":\"%s\",\"version\":\"%s\",\"source\":\"%s\",\"resolved\":\"%s\",\"sha256\":\"%s\",\"from\":\"%s\"}\n", \
+    clean(name), clean(version), source, clean(resolved), sha256, clean(from)
+}
+FILENAME == ARGV[1] {
+  split($0, v, "\"")
+  if (v[16] == "hosted") named[server(v[20]) "/" v[8] "-" v[12]] = 1
+  if (v[16] == "git") { sub(/^.*#/, "", v[20]); named[v[20]] = 1 }
+  next
+}
+$1 == "hosted" {
+  i = index($3, "-")
+  if (!i || ((server($2) "/" $3) in named)) next
+  named[server($2) "/" $3] = 1
+  out(substr($3, 1, i - 1), substr($3, i + 1), "hosted", "https://" $2, $4, "pub-cache/hosted/" $2 "/" $3)
+}
+$1 == "git" {
+  commit = substr($2, length($2) - 39); repo = substr($2, 1, length($2) - 41)
+  if (commit in named) next
+  named[commit] = 1
+  out(repo, commit, "git", "git+" repo "#" commit, "", "pub-cache/git/" $2)
+  print "W\tno pubspec.lock names the packages of the Dart git checkout " $2 "; listed under the repository name"
+}
+'
 # Cargo.lock: name, version, source and checksum of each package, separated by
 # tabs. A package without a source is the workspace's own.
 AWK_CARGO_LOCK='
@@ -431,12 +463,13 @@ if [ -n "$SRC" ]; then
            | sed 's|^\./||' | LC_ALL=C sort)
 fi
 npm_count=$(grep -c '^{"ecosystem":"npm"' "$ENTRIES")
-pub_count=$(grep -c '^{"ecosystem":"pub"' "$ENTRIES")
-sdk_count=$(grep -c '^{"ecosystem":"pub".*"source":"sdk"' "$ENTRIES")
 
-# Dart packages with Rust code bring its Cargo.lock along: hosted/<server>/<name>-<version>/
-# and git/<repo>-<commit>/, not git/cache (bare clones). Their pubspec.lock files are the
-# packages' own (examples, tools) and say nothing about this build.
+# What pub downloaded: hosted/<server>/<name>-<version>/, with the archive's sha256 in
+# hosted-hashes/, and git/<repo>-<commit>/, not git/cache (bare clones). Packages with
+# Rust code bring its Cargo.lock along. Their pubspec.lock files are the packages'
+# own (examples, tools) and say nothing about this build.
+PUB_GOT="$OUT/.pub-got"
+: > "$PUB_GOT"
 for cache in "${PUB_CACHES[@]}"; do
   [ -d "$cache/hosted" ] || [ -d "$cache/git" ] || { echo "[WARN] ws-buildlock: no Dart packages in $cache"; continue; }
   while IFS= read -r rel; do
@@ -446,7 +479,29 @@ for cache in "${PUB_CACHES[@]}"; do
     cargo_listed "$cache/$rel"
   done < <(cd "$cache" && find . \( -path ./git/cache -o -path './hosted/*/.cache' -o -path ./_temp -o -name .git \) -prune \
              -o -type f -name Cargo.lock -print | sed 's|^\./||' | LC_ALL=C sort)
+  while IFS= read -r rel; do
+    case "$rel" in
+      hosted/*/.cache) ;;
+      hosted/*/*)
+        sha256=""
+        IFS= read -r sha256 2>/dev/null < "$cache/hosted-hashes/${rel#hosted/}.sha256" || true # no newline at its end
+        [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || sha256=""
+        dir="${rel#hosted/}"
+        printf 'hosted\t%s\t%s\t%s\n' "${dir%%/*}" "${dir#*/}" "$sha256" >> "$PUB_GOT" ;;
+      git/*/*) ;;
+      git/*) if [[ "$rel" =~ -[0-9a-f]{40}$ ]]; then printf 'git\t%s\n' "${rel#git/}" >> "$PUB_GOT"; fi ;;
+    esac
+  done < <(cd "$cache" && find . -mindepth 2 -maxdepth 3 -type d \( -path './hosted/*' -o -path './git/*' \) | sed 's|^\./||' | LC_ALL=C sort)
 done
+PUB_LISTED="$OUT/.pub-listed" PUB_ROWS="$OUT/.pub-rows"
+grep '^{"ecosystem":"pub"' "$ENTRIES" > "$PUB_LISTED"
+LC_ALL=C awk -F '\t' "$AWK_ROW$AWK_PUB_CACHE" "$PUB_LISTED" "$PUB_GOT" > "$PUB_ROWS" || echo "[WARN] ws-buildlock: could not list the downloaded Dart packages"
+sed -n 's/^W\t/[WARN] ws-buildlock: /p' "$PUB_ROWS"
+grep '^{' "$PUB_ROWS" >> "$ENTRIES"
+helper_count=$(grep -c '^{' "$PUB_ROWS")
+rm -f "$PUB_LISTED" "$PUB_GOT" "$PUB_ROWS"
+pub_count=$(grep -c '^{"ecosystem":"pub"' "$ENTRIES")
+sdk_count=$(grep -c '^{"ecosystem":"pub".*"source":"sdk"' "$ENTRIES")
 
 # The full commit of a cargo git checkout, whose folder is named after its
 # first characters. Read from its files: git refuses a folder another user owns.
@@ -525,11 +580,11 @@ rm -f "$ENTRIES"
 echo "=== ws-buildlock ${WS_BUILDLOCK_VERSION} ==="
 echo "Gradle artifacts the build fetched: ${gradle_count}"
 echo "JavaScript packages: ${npm_count}"
-echo "Dart packages: ${pub_count} (${sdk_count} of them come with the Flutter SDK)"
+echo "Dart packages: ${pub_count} (${sdk_count} come with the Flutter SDK, ${helper_count} are downloads no pubspec.lock names)"
 echo "Rust packages the build fetched: ${cargo_count}"
 echo "Binaries committed in the checkout: ${committed_count}"
 for l in "${LOCKS[@]}"; do echo "Lockfile after the build: $l"; done
-if [ "$gradle_count" -eq 0 ] && [ "$npm_count" -eq 0 ] && [ "$cargo_count" -eq 0 ] && [ ${#LOCKS[@]} -eq 0 ]; then
+if [ "$gradle_count" -eq 0 ] && [ "$npm_count" -eq 0 ] && [ "$pub_count" -eq 0 ] && [ "$cargo_count" -eq 0 ] && [ ${#LOCKS[@]} -eq 0 ]; then
   echo "[WARN] ws-buildlock: nothing recorded; the build's exact dependency versions are unknown"
 fi
 if [ ${#MISSING[@]} -gt 0 ]; then
@@ -549,7 +604,7 @@ if [ -n "$YAML" ]; then
   {
     echo "build_lock:"
     echo "  tool_version: ${WS_BUILDLOCK_VERSION}"
-    echo "  status: $([ "$gradle_count" -gt 0 ] || [ "$npm_count" -gt 0 ] || [ "$cargo_count" -gt 0 ] || [ ${#LOCKS[@]} -gt 0 ] && echo ok || echo empty)"
+    echo "  status: $([ "$gradle_count" -gt 0 ] || [ "$npm_count" -gt 0 ] || [ "$pub_count" -gt 0 ] || [ "$cargo_count" -gt 0 ] || [ ${#LOCKS[@]} -gt 0 ] && echo ok || echo empty)"
     echo "  gradle_artifacts: ${gradle_count}"
     echo "  committed_binaries: ${committed_count}"
     echo "  npm_packages: ${npm_count}"
