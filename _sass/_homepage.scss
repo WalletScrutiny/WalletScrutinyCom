@@ -607,6 +607,13 @@
   .wallet-placeholder {
     margin: 1.5rem 0 0;
     gap: 1.5rem;
+
+    // Stacked layout: same distance to the platform selector as the selector has to the input.
+    > p {
+      @media (max-width: $small) {
+        margin-top: -0.5rem;
+      }
+    }
   }
 
   .view-tiles .flexi-list {
