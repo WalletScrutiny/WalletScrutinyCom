@@ -254,7 +254,7 @@ export function renderAllWallets(root, rows, { location = window.location, histo
   }
   const words = groupWords();
   renderFilteredList(root, {
-    rows, verdicts: Object.keys(words), words, sorts: WALLET_SORT_LABELS, defaultSort: 'name', filter: filterWallets,
+    rows, verdicts: Object.keys(words), words, sorts: WALLET_SORT_LABELS, defaultSort: 'newest', filter: filterWallets,
     sub: { param: 'verified', when: VERIFIED_GROUP, verdicts: [...VERIFICATION_VERDICTS, NOT_VERIFIED], words: VERIFICATION_WORDS, label: 'Show only one verification verdict' },
     typeOf: row => row.platform, typeLabel: t => t || 'Other', allTypesLabel: 'All platforms', typeAria: 'Platform',
     search: ['Find a wallet, e.g. bitkit', 'Find a wallet by name, app ID or verified version'],
