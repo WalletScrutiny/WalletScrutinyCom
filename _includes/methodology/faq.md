@@ -5,13 +5,27 @@
 
 Yes. For years nobody could reproduce an iPhone app, so we listed iPhone apps
 with an empty reproducible section. That changed: Gem Wallet 2.114.106 was
-rebuilt from its source and matched the copy the App Store delivers.
+rebuilt from its source and matched the copy our server downloaded from the
+App Store.
 
-Verifying an iPhone app works like for Android: a verifier publishes a build
+**This protects you from the wallet provider, not from Apple.** Apple encrypts
+the code of every App Store app, so we cannot read it. We compare our build with
+the hashes of the unencrypted code in Apple's signature, and we trust Apple that
+those hashes are right. So for an iPhone app, "reproducible" means:
+
+* **Covered:** the provider gave Apple an app that matches the public source
+  code.
+* **Not covered:** Apple changing the app, or delivering a different one to you.
+  Apple controls the App Store and the iPhone, and could do so without you
+  noticing.
+* **Not covered:** the app on your own iPhone. We test the copy our server
+  downloaded, and an iPhone does not let you read an installed app to compare it.
+
+The process is the same as for Android: a verifier publishes a build
 script with a verification on Nostr, and our
 [Automated Build Server](/automated-build-server/) rebuilds every new version
-with it and compares the result with the App Store's copy. What developers and
-verifiers need to do is described in
+with it and compares the result with the copy it downloads from the App Store.
+What developers and verifiers need to do is described in
 [Build Scripts: iPhone apps](/build-scripts/#iphone).
 
 Else, our methodology is the same as for Android wallets.
@@ -78,3 +92,6 @@ Install the [WalletScrutiny Android app](/androidApp/). It hashes the wallets
 on your phone, matches them against our verifications and shows whether the
 exact build you are running was reproduced. Builds nobody has tested yet are
 sent to the build server, so your update becomes a verification for everyone.
+
+On an iPhone this is not possible: iOS does not let you or any app read the
+files of an installed app.

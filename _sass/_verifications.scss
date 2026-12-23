@@ -777,7 +777,8 @@ body.dark .verification-self-attestation-badge {
   color: var(--neutral-2);
 }
 
-.verification-modal-self-attestation {
+.verification-modal-self-attestation,
+.verification-modal-platform-note {
   flex-basis: 100%;
   font-size: 0.95em;
 }

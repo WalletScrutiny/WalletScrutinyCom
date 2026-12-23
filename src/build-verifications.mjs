@@ -298,7 +298,7 @@ function actions(version, { appId, platform }) {
 function panel(version, context) {
   return el('div', { className: 'bv-selected', dataset: { versionKey: version.key } },
     el('h4', { className: 'bv-headline', 'aria-live': 'polite' }, headlineFor(version)),
-    el('p', { className: 'bv-lede' }, ledeFor(version, context.walletTitle)),
+    el('p', { className: 'bv-lede' }, ledeFor(version, context.walletTitle, context.platform)),
     whoTested(version, context),
     actions(version, context),
   );

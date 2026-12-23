@@ -161,6 +161,17 @@ describe('words', () => {
       'Verifiers disagree about ZEUS 1.0.0.',
     );
   });
+
+  test('on iPhone the lede speaks of the App Store copy, not of what the developer published', () => {
+    assert.equal(
+      ledeFor(version([verification()]), 'Gem', 'iphone'),
+      'Verifiers built Gem 1.0.0 from its public source code, and it matches the App Store copy they tested.',
+    );
+    assert.equal(
+      ledeFor(version([verification({ status: 'not_reproducible' })]), 'Gem', 'iphone'),
+      'Verifiers built Gem 1.0.0 from its public source code and got a different app than the App Store copy they tested.',
+    );
+  });
 });
 
 describe('files', () => {

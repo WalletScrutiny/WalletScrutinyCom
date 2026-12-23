@@ -226,16 +226,18 @@ export function headlineFor(version) {
   }
 }
 
-/** The sentence under the headline. */
-export function ledeFor(version, walletTitle) {
+/** The sentence under the headline. On iPhone it speaks of the App Store copy only: Apple could deliver something other than what the developer published. */
+export function ledeFor(version, walletTitle, platform) {
   const subject = `${walletTitle} ${version.name}`.trim();
   const t = version.tally;
   switch (version.glass) {
     case 'crystal':
-      return `Verifiers built ${subject} from its public source code and got exactly the app its developer published.`;
+      return platform === 'iphone'
+        ? `Verifiers built ${subject} from its public source code, and it matches the App Store copy they tested.`
+        : `Verifiers built ${subject} from its public source code and got exactly the app its developer published.`;
     case 'cracked':
       return t.notReproducible > 0
-        ? `Verifiers built ${subject} from its public source code and got a different app than the one its developer published.`
+        ? `Verifiers built ${subject} from its public source code and got a different app than ${platform === 'iphone' ? 'the App Store copy they tested' : 'the one its developer published'}.`
         : `Nobody managed to build ${subject} from its source code, so it could not be checked.`;
     case 'split':
       return t.notReproducible > 0

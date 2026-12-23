@@ -103,6 +103,8 @@ permalink: /verifications/
 
   <p>iPhone apps are verified like Android apps: a verifier publishes a build script, and the <a href="/automated-build-server/">Automated Build Server</a> rebuilds every new App Store version with it on a Mac and compares the result with Apple's copy. Nobody needs to register the App Store file: the build server downloads it itself.</p>
 
+  <p>For an iPhone app, "reproducible" protects you from the wallet provider, not from Apple. Apple encrypts the code, so the comparison relies on the hashes in Apple's signature, and you cannot check which code is on your own iPhone. <a href="/methodology/?faq">More in our FAQ</a>.</p>
+
   <p>What developers and verifiers need to provide is described in <a href="/build-scripts/#iphone">Build Scripts: iPhone apps</a>.</p>
 </section>
 

@@ -25,6 +25,9 @@
           verification modal, so it still needs a host to paint its table into; the host
           stays hidden.
         {%- endcomment -%}
+        {% if include.platform == 'iphone' %}
+        <p>For iPhone apps, "reproducible" protects you from the wallet provider, <a href="/verifications/#iphone">not from Apple</a>.</p>
+        {% endif %}
         <div id="{{ build_verifications_id }}" class="build-verifications" hidden></div>
         <div id="{{ apps_table_id }}" hidden></div>
 

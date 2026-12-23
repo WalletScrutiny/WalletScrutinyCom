@@ -92,6 +92,7 @@ notes: |
 
   <h3>How the comparison works</h3>
   <p>The App Store's code is encrypted, but its signature holds a hash of every page of the code before encryption, and the rebuild is checked against those. Every other file must match, apart from what Apple's signing adds. The App Store copy must also not be granted an entitlement (keychain groups, app groups, push, iCloud and so on) that the source does not declare.</p>
+  <p>The comparison trusts Apple: the hashes come from Apple's signature, and the copy is the one the ABS downloaded. A match shows that the provider's app comes from the public source. It says nothing about what Apple delivers to somebody else.</p>
 
   <ul>
     <li><strong>Reproducible:</strong> only the App Store and code signing made a difference.</li>
