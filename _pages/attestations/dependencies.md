@@ -67,6 +67,8 @@ permalink: /dependencies/
   .reproduced__avatar:last-of-type { margin-right: .3em; }
   {% include reproduced-verdicts.css %}
   @media (max-width: 600px) {
+    /* both tabs with their counts fit the narrowest phones */
+    .reproduced__tab { padding: .6em .55em; font-size: .85em; }
     .all-deps__row { grid-template-columns: 1fr auto; }
     .all-deps__used { grid-column: 1; }
   }
