@@ -8,7 +8,8 @@
  * resolution (test 7b) lists what the build files ask for; this file lists
  * what the build really fetched, so modules only it knows get the same
  * known-vulnerability check (test 10) as every other row. The same goes for
- * its JavaScript packages (`npm` entries, ws-buildlock.sh 0.4.0 and later).
+ * its JavaScript packages (`npm` entries, ws-buildlock.sh 0.4.0 and later) and
+ * its Dart and Rust packages (`pub` and `cargo` entries, 0.5.0 and later).
  *
  * The file is fetched by its sha256 from files.nostr.info and read only when
  * the hash matches; a copy that matched is kept next to the database
@@ -229,6 +230,69 @@ export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, 
   return { added, builtNotResolved: added.map(r => `${r.name}@${r.version}`).sort(), resolvedNotBuilt: notBuilt, fromLockfile };
 }
 
+// The lists of the build that name packages by registry or git commit, with
+// the name the log gives them (issue 992).
+const LOCKED = { pub: 'Dart', cargo: 'Rust' };
+
+const gitCommit = (resolved) => (/^git\+/.test(resolved || '') ? resolved.split('#')[1] || resolved : null);
+// The same package on both sides: name and version, and for one from git its
+// commit too, since a fork may claim the name and version of a registry package.
+const lockedId = (e) => `${e.name}@${e.version}${gitCommit(e.resolved) ? `#${gitCommit(e.resolved)}` : ''}`;
+
+/**
+ * The Dart (`pub`) or Rust (`cargo`) packages of the build, by lockedId.
+ * Dart packages that come with the Flutter SDK (`source` `sdk`) are left out,
+ * as pinning leaves them out: they are no download and have no version.
+ */
+export function lockedPackages(artifacts, ecosystem) {
+  const packages = new Map();
+  for (const a of artifacts) {
+    if (a.ecosystem !== ecosystem || typeof a.name !== 'string' || !a.name || !a.version || a.source === 'sdk') continue;
+    const p = {
+      name: a.name,
+      version: String(a.version),
+      resolved: typeof a.resolved === 'string' ? a.resolved : '',
+      integrity: typeof a.sha256 === 'string' && a.sha256 ? `sha256:${a.sha256}` : '',
+    };
+    if (!packages.has(lockedId(p))) packages.set(lockedId(p), p);
+  }
+  return packages;
+}
+
+/**
+ * The Dart or Rust rows one platform's build adds, and both differences with
+ * the rows the checkout gave, as compareNpm does for JavaScript. `fromGit`
+ * counts the build's packages from git: listed, but the vulnerability check
+ * cannot look them up.
+ */
+export function compareLocked(ecosystem, packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, inPlatform = () => true } = {}) {
+  const rows = (pinning || []).filter(a => a.ecosystem === ecosystem).flatMap(a => a.entries || [])
+    .filter(e => e.ecosystem === ecosystem && inPlatform(e));
+  const listed = new Set(rows.map(lockedId));
+  const added = [...packages].filter(([id]) => !listed.has(id)).map(([, p]) => ({
+    ecosystem,
+    lockfile,
+    name: p.name,
+    version: p.version,
+    resolved: p.resolved,
+    integrity: p.integrity,
+    direct: null,
+    dev: null,
+    scope: null,
+    dependants: null,
+    tier: p.integrity ? 'hash-pinned' : gitCommit(p.resolved) ? 'source-ref-pinned' : 'version-pinned',
+  }));
+  const notBuilt = [...new Set(rows
+    .filter(e => uncheckableReason(e) === null && !packages.has(lockedId(e)))
+    .map(e => `${e.name}@${e.version}`))].sort();
+  return {
+    added,
+    builtNotResolved: added.map(r => `${r.name}@${r.version}`).sort(),
+    resolvedNotBuilt: notBuilt,
+    fromGit: [...packages.values()].filter(p => gitCommit(p.resolved)).length,
+  };
+}
+
 // A file with code: a library (jar, aar, klib) or a program the build runs
 // (protoc's .exe). A .pom or .module only describes a module: parent POMs,
 // BOMs and versions Gradle read but did not pick.
@@ -309,12 +373,15 @@ export function buildLockForReaders(stored) {
       verifier: f.verifier || 'listed', match: f.match || null, problem: f.problem || null, differ: f.differ || null,
       schema: f.schema ?? null, commit: f.commit || null, modules: f.modules ?? null,
       ...(f.npmPackages ? { npmPackages: f.npmPackages } : {}),
+      ...(f.pubPackages ? { pubPackages: f.pubPackages } : {}),
+      ...(f.cargoPackages ? { cargoPackages: f.cargoPackages } : {}),
       ...(f.changedLockfiles?.length ? { changedLockfiles: f.changedLockfiles } : {}),
     })),
     misnamed: (stored.misnamed || []).map(m => ({ name: m.name, platform: m.platform || null })),
     platforms: Object.fromEntries(Object.entries(stored.platforms || {}).map(([p, d]) => [p, {
       modules: d.modules, builtNotResolved: diff(d.builtNotResolved), descriptionsOnly: diff(d.descriptionsOnly), resolvedNotBuilt: diff(d.resolvedNotBuilt),
       ...(d.npm ? { npm: { packages: d.npm.packages, builtNotResolved: diff(d.npm.builtNotResolved), resolvedNotBuilt: diff(d.npm.resolvedNotBuilt), fromLockfile: d.npm.fromLockfile || [] } } : {}),
+      ...Object.fromEntries(Object.keys(LOCKED).filter(e => d[e]).map(e => [e, { packages: d[e].packages, fromGit: d[e].fromGit || 0, builtNotResolved: diff(d[e].builtNotResolved), resolvedNotBuilt: diff(d[e].resolvedNotBuilt) }])),
     }])),
   };
 }
@@ -338,6 +405,8 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
   const byPlatform = new Map();
   // platform -> name@version -> JavaScript package
   const npmByPlatform = new Map();
+  // platform -> { pub, cargo }: lockedId -> Dart or Rust package
+  const lockedByPlatform = new Map();
   const seen = new Set();
   for (const ref of locks) {
     if (seen.has(`${ref.sha256}\n${ref.eventId}`)) continue;
@@ -381,6 +450,8 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
     entry.modules = own.size;
     const ownNpm = npmPackages(file.artifacts);
     if (ownNpm.size) entry.npmPackages = ownNpm.size;
+    const ownLocked = Object.fromEntries(Object.keys(LOCKED).map(e => [e, lockedPackages(file.artifacts, e)]));
+    for (const e of Object.keys(LOCKED)) if (ownLocked[e].size) entry[`${e}Packages`] = ownLocked[e].size;
     // a lockfile the build rewrote: it installed other versions than the release commits
     const changed = file.jsLockfiles.filter(j => j.sameAsCommitted === false).map(j => j.path);
     if (changed.length) entry.changedLockfiles = changed;
@@ -399,7 +470,10 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
       for (const f of p.from) if (!kept.from.includes(f)) kept.from.push(f);
       if (!kept.integrity) kept.integrity = p.integrity;
     }
-    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, ${ownNpm.size} JavaScript packages, commit ${file.commit || 'not recorded'}` +
+    if (!lockedByPlatform.has(entry.platform)) lockedByPlatform.set(entry.platform, Object.fromEntries(Object.keys(LOCKED).map(e => [e, new Map()])));
+    const locked = lockedByPlatform.get(entry.platform);
+    for (const e of Object.keys(LOCKED)) for (const [k, p] of ownLocked[e]) if (!locked[e].has(k)) locked[e].set(k, p);
+    console.log(`  ${ref.sha256.slice(0, 12)}: ${own.size} Gradle modules, ${ownNpm.size} JavaScript, ${ownLocked.pub.size} Dart and ${ownLocked.cargo.size} Rust packages, commit ${file.commit || 'not recorded'}` +
       (changed.length ? `; the build changed ${changed.join(', ')}` : ''));
   }
   for (const m of misnamed) console.log(`  misnamed output file "${m.name}": only "${BUILD_LOCK_LOCKFILE}" is read`);
@@ -434,6 +508,20 @@ export async function checkBuildLocks({ locks = [], misnamed = [] }, pinning, op
       console.log(`  ${platform}: ${packages.size} JavaScript packages, ${js.builtNotResolved.length} not in the resolved rows (added for the vulnerability check), ` +
         `${js.resolvedNotBuilt.length} resolved packages not in the build's list` +
         (js.fromLockfile.length ? `; read from ${js.fromLockfile.join(', ')}, which may list more than was installed` : ''));
+    }
+    for (const [ecosystem, label] of Object.entries(LOCKED)) {
+      const own = lockedByPlatform.get(platform)[ecosystem];
+      if (!own.size) continue;
+      const d = compareLocked(ecosystem, own, pinning, { lockfile, inPlatform });
+      if (d.added.length) analyses.push({ ecosystem, lockfiles: [lockfile], resolutionNotes: [], entries: d.added });
+      platforms[platform][ecosystem] = {
+        packages: own.size,
+        fromGit: d.fromGit,
+        builtNotResolved: { count: d.builtNotResolved.length, names: limited(d.builtNotResolved) },
+        resolvedNotBuilt: { count: d.resolvedNotBuilt.length, names: limited(d.resolvedNotBuilt) },
+      };
+      console.log(`  ${platform}: ${own.size} ${label} packages (${d.fromGit} from git), ${d.builtNotResolved.length} not in the resolved rows (added for the vulnerability check), ` +
+        `${d.resolvedNotBuilt.length} resolved packages not in the build's list`);
     }
   }
   // after every comparison, so one platform's rows are not another's resolved list
