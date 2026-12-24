@@ -141,8 +141,10 @@ export function buildUserResetCommands(user, uid) {
     { step: 'restart its user systemd', args: ['sudo', '-n', '/usr/bin/systemctl', 'restart', `user@${uid}.service`] },
     // podman still lists the killed containers as running, and on 4.9.3 its
     // rm fails after the kill and leaves podman broken until a migrate (Dan's
-    // lab, 2026-11-27).
-    { step: 'remove its podman containers', args: asUser('/bin/sh', '-c', `cd ~ && if command -v podman >/dev/null; then export XDG_RUNTIME_DIR=${runtimeDir} && podman system migrate && podman rm -fa; fi`) },
+    // lab, 2026-11-27). rm -fa leaves the working container of a killed
+    // image build, which only --external lists; it holds its base image, so
+    // the cleanup never prunes that either.
+    { step: 'remove its podman containers', args: asUser('/bin/sh', '-c', `cd ~ && if command -v podman >/dev/null; then export XDG_RUNTIME_DIR=${runtimeDir} && podman system migrate && podman rm -fa && podman ps -aq --external | xargs -r podman rm -f; fi`) },
   ];
 }
 
