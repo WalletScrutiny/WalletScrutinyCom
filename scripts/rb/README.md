@@ -201,14 +201,34 @@ check (Leo, 2026-10-26), and for a project without lockfiles it is the only one.
   Lockfiles inside `node_modules` are the packages' own and are skipped,
   and so are those inside `.pnpm-store`, pnpm's store when it lies in the
   checkout.
-- **pub, cargo:** `pubspec.lock` and `Cargo.lock` as the build left them,
-  copied under `lockfiles/`, and so are the files the npm rows come from.
+- **pub** (rows from 0.5.0, issue 992): one row per Dart package in every
+  `pubspec.lock` of the checkout, as `pub get` left it: version, and its
+  sha256 or, for a package from git, its commit. The packages that come with
+  the Flutter SDK have neither and say `sdk`. Path packages are the
+  repository's own code and get no row. A build also downloads packages that no
+  `pubspec.lock` of the checkout names, such as those of the tools it runs
+  (cargokit gets its own without a lockfile). They come from the folder
+  `--pub-cache` names, with the sha256 pub keeps in `hosted-hashes/`, and
+  their `from` starts with `pub-cache/`. A package from git that no
+  `pubspec.lock` names is listed under its repository's name, with a warning.
+- **cargo** (rows from 0.5.0, issue 992): one row per Rust package cargo
+  downloaded, from the folders `--cargo-home` names: each `.crate` file
+  (`registry/cache/`) with its sha256, and the git checkouts
+  (`git/checkouts/`) with their commit. A checkout doesn't say which of its
+  packages the build uses, so those names come from the `Cargo.lock` files:
+  the checkout's own, and those inside the Dart packages in `--pub-cache`. A
+  git checkout that no `Cargo.lock` names is listed under its repository's
+  name, with a warning. A `.crate` whose sha256 is not the one `Cargo.lock`
+  gives is reported with a warning. Without `--cargo-home` there are no rows.
+- The lockfiles themselves are copied under `lockfiles/`: `pubspec.lock`,
+  `Cargo.lock` and the files the npm rows come from. A `pubspec.lock` inside
+  `--pub-cache` is a package's own and is skipped.
 - **committed:** every compiled file the checkout carries in git (`.so`,
   `.a`, `.jar`, `.aar`, `.dll`, ...), with its sha256. No lockfile lists
   those, and leaving something out of a lockfile must not hide it (Leo,
   2026-10-26). Needs `--src` to be a git checkout.
 
-The Gradle cache has to belong to this build alone, or the list includes other
+The download folders have to belong to this build alone, or the list includes other
 builds' artifacts. Most build scripts throw the container away with its cache,
 so mount a fresh directory as `GRADLE_USER_HOME` and pass it in:
 
@@ -219,6 +239,12 @@ docker run ... -v "${workspace}/gradle-home:/gradle-home" -e GRADLE_USER_HOME=/g
 bash "${workspace}/ws-buildlock.sh" --out "${workspace}/build-lock" --gradle-home "${workspace}/gradle-home" --src "$SRC" \
   --app-id "$appId" --version "$version" --platform android || true
 ```
+
+A Flutter build adds `--pub-cache` and `--cargo-home` (`PUB_CACHE`, by default
+`~/.pub-cache`, and `CARGO_HOME`, by default `~/.cargo`). They can be large, so
+rather than copying them out, run the script inside the build container after
+the build and copy out its `--out` folder. It needs only bash, awk, git and
+coreutils, and it reads files only.
 
 `--app-id`, `--version` and `--platform` say which build the file belongs to:
 pass them exactly as the verification will carry them (its `i`, `version` and
@@ -277,7 +303,7 @@ messages:
 
 Like ws-depcheck, it never changes the verdict and exits 0. With `--yaml` it
 appends a `build_lock:` block (status `ok` or `empty`, the artifact count, the
-lockfiles, the JavaScript package count, and the sha256 of `build-lock.json`). The ABS publishes the file
+lockfiles, the JavaScript, Dart and Rust package counts, and the sha256 of `build-lock.json`). The ABS publishes the file
 with its verification when the script writes it to `build-lock/build-lock.json`
 under the workspace, as above. Not covered: CocoaPods and SwiftPM builds, and
 anything a build downloads outside Gradle, npm, pub or cargo.
@@ -291,7 +317,7 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 {
   "schema": 2,
   "tool": "ws-buildlock",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "appId": "com.example.wallet",
   "appVersion": "1.2.3",
   "platform": "android",
@@ -302,6 +328,8 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
   "artifacts": [
     {"ecosystem": "gradle", "name": "androidx.core:core", "version": "1.13.1", "file": "core-1.13.1.aar", "sha1": "<40 hex>", "sha256": "<64 hex>"},
     {"ecosystem": "npm", "name": "is-odd", "version": "3.0.1", "resolved": "https://registry.yarnpkg.com/is-odd/-/is-odd-3.0.1.tgz#<sha1>", "integrity": "sha512-<base64>", "from": "app/yarn.lock"},
+    {"ecosystem": "pub", "name": "http", "version": "1.2.0", "source": "hosted", "resolved": "https://pub.dev", "sha256": "<64 hex>", "from": "pubspec.lock"},
+    {"ecosystem": "cargo", "name": "libc", "version": "0.2.180", "resolved": "registry+https://github.com/rust-lang/crates.io-index", "sha256": "<64 hex>"},
     {"ecosystem": "committed", "name": "gradle/wrapper/gradle-wrapper.jar", "sha256": "<64 hex>"}
   ]
 }
@@ -317,9 +345,9 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 | `platform` | as in the event's `platform` tag (`android`) |
 | `commit` | the full commit hash of the checkout that was built (`git rev-parse HEAD`), or `null` when `--src` is not a git checkout |
 | `generatedAt` | when the file was written, UTC |
-| `lockfiles` | paths, relative to the checkout, of the lockfiles copied under `lockfiles/` next to the file. Only their names are in the file. |
+| `lockfiles` | paths, relative to the checkout, of the lockfiles copied under `lockfiles/` next to the file; one that starts with `pub-cache/` comes from `--pub-cache`. Only their names are in the file. |
 | `jsLockfiles` | 0.4.0 and later: per `yarn.lock`, `pnpm-lock.yaml` and `bun.lock`, its `path` and `sameAsCommitted`: `true` when the build left it as the checkout commits it, `false` when the build changed it, `null` when git does not know it (not committed, or no git checkout) |
-| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then one per JavaScript package (`ecosystem` `npm`: `name`, `version`, `resolved` as the file says it (a URL, a yarn berry locator, a git reference, or empty when the file names none, as pnpm and bun do for the npm registry), `integrity` (yarn berry: its checksum) and `from`), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
+| `artifacts` | one entry per file: every file the Gradle cache holds (`ecosystem` `gradle`: `name` is `group:artifact`, then `version`, `file`, Gradle's `sha1` and the file's `sha256`), then one per JavaScript package (`ecosystem` `npm`: `name`, `version`, `resolved` as the file says it (a URL, a yarn berry locator, a git reference, or empty when the file names none, as pnpm and bun do for the npm registry), `integrity` (yarn berry: its checksum) and `from`), one per Dart package (`ecosystem` `pub`: `name`, `version`, `source` (`hosted`, `git` or `sdk`), `resolved` (the registry, or `git+<url>#<commit>`), `sha256` (empty for git and sdk) and `from`: the `pubspec.lock`, or the package's folder under `pub-cache/` when none names it), one per Rust package (`ecosystem` `cargo`: `name`, `version`, `resolved` as `Cargo.lock` writes its source, and `sha256`, empty for git), then every compiled file committed in the checkout (`ecosystem` `committed`: its path as `name`, and `sha256`) |
 
 `appId`, `appVersion` and `platform` are `null` when the script did not pass
 them; `ws-buildlock.sh` warns then, and the file cannot be tied to a build,
@@ -364,6 +392,10 @@ files.nostr.info under its sha256.
   installed, and when `jsLockfiles` says the build changed a lockfile
   (`sameAsCommitted: false`), the page names it. Files from before 0.4.0
   have no `npm` entries.
+- The `pub` and `cargo` entries do the same with the release's own
+  `pubspec.lock` and `Cargo.lock` files. Packages from git are listed and
+  counted, but the known-vulnerability check can't look them up. The `sdk`
+  entries are left out. Files from before 0.5.0 have neither kind.
 - Each platform is checked on its own. The rows' lockfile names the
   verification's platform (`build-lock.json (android)`), so they count on that
   platform's page only, never on another product built from the same
