@@ -9,7 +9,7 @@
   @include clearfix;
   margin-top: 4em;
   @media (max-width: 767px) {
-    margin-top: 4em * 0.65;
+    margin-top: 1rem;
   }
   // padding-left: 1em;
   // padding-right: 1em;
@@ -63,6 +63,29 @@
 
   & + .page__meta {
     margin-top: -0.5em;
+  }
+}
+
+// _layouts/single.html: the title looks the same as in _layouts/archive.html.
+.page__inner-wrap > header {
+  margin-bottom: 40px;
+  text-align: center;
+
+  .page__title {
+    text-align: center;
+  }
+}
+
+// Phones: page titles sit as high, and are about as big, as on the homepage.
+@media (max-width: 767px) {
+  .archive > .page__title,
+  .page__inner-wrap > header > .page__title {
+    font-size: $font-xxl;
+  }
+
+  .archive > .page__title,
+  .page__inner-wrap > header {
+    margin-bottom: 1rem;
   }
 }
 

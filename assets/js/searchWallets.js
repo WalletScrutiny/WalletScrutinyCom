@@ -741,12 +741,6 @@ function searchScrollToTop () {
 }
 
 // Event listeners and initialization
-window.addEventListener('resize', () => {
-  if (window.outerWidth <= 700) {
-    exitSearchUI();
-  }
-});
-
 const versionTaggedWallets = [];
 
 window.versionTag = () => {
@@ -763,7 +757,20 @@ window.versionTag = () => {
 };
 
 if (document.querySelector('.searchbar')) {
-  document.body.addEventListener('click', () => {
+  // On phones a tap beside the results is also how the keyboard gets closed.
+  // Such a tap leaves the results open; the next one closes them. The focus is
+  // read on pointerdown, as it is already gone when the click arrives.
+  let tapClosesKeyboard = false;
+  document.addEventListener('pointerdown', () => {
+    tapClosesKeyboard = window.matchMedia('(max-width: 700px)').matches &&
+      document.activeElement === document.querySelector('.searchbar');
+  }, true);
+  document.body.addEventListener('click', (event) => {
+    if (event.target.closest('.searchbar')) return;
+    if (tapClosesKeyboard && !event.target.closest('a, button')) {
+      document.querySelector('.searchbar').blur();
+      return;
+    }
     exitSearchUI();
   });
 

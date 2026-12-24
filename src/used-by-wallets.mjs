@@ -12,11 +12,15 @@ export function walletOf(appId) {
     wallets.find(w => w.appId === appId) || null;
 }
 
+/** The wallet's icon in the size the homepage's tiles use, or null when it has none. */
+export function walletIconUrl(wallet) {
+  return wallet?.icon ? `/images/wIcons/${wallet.iconFolder || wallet.folder}/small/${wallet.icon}` : null;
+}
+
 /** One wallet of the tip's list: its icon and name, linked to its page when it has one; [extra] after it. */
 export function walletItem(wallet, appId, extra = null) {
-  const icon = wallet?.icon
-    ? el('img', { src: `/images/wIcons/${wallet.iconFolder || wallet.folder}/small/${wallet.icon}`, alt: '', loading: 'lazy' })
-    : null;
+  const iconUrl = walletIconUrl(wallet);
+  const icon = iconUrl ? el('img', { src: iconUrl, alt: '', loading: 'lazy' }) : null;
   const label = wallet?.title || appId;
   return el('li', {}, wallet?.url ? el('a', { href: wallet.url }, icon, label) : el('span', {}, icon, label), extra);
 }

@@ -70,6 +70,7 @@ export function newestVerifications(verifications, wallets) {
 export function walletRows(wallets, verifications) {
   const newest = newestVerifications(verifications, wallets);
   return (wallets || []).filter(wallet => !wallet.archived).map(wallet => ({
+    wallet,
     title: wallet.title || wallet.appId,
     appId: wallet.appId,
     url: wallet.url || null,

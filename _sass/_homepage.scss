@@ -142,6 +142,11 @@
   box-shadow: 0 14px 30px -16px var(--home-reproduced);
   transition: box-shadow 0.2s ease;
 
+  // one card per row (.home-features): as wide as the cards
+  @media (max-width: 900px) {
+    width: 100%;
+  }
+
   &:hover,
   &:focus-visible {
     color: var(--body);
@@ -179,6 +184,10 @@
   font-size: $font-xs;
   line-height: 1;
   transition: transform 0.2s ease;
+
+  @media (max-width: 900px) {
+    margin-left: auto;
+  }
 }
 
 .home-features {
@@ -607,6 +616,13 @@
   .wallet-placeholder {
     margin: 1.5rem 0 0;
     gap: 1.5rem;
+
+    // Stacked layout: same distance to the platform selector as the selector has to the input.
+    > p {
+      @media (max-width: $small) {
+        margin-top: -0.5rem;
+      }
+    }
   }
 
   .view-tiles .flexi-list {
