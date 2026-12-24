@@ -32,7 +32,8 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // BlueWallet for its v0.1.6 script (Danny, 2026-12-02), Bitkit for its
   // v0.7.0 script and Swiss Bitcoin Pay for its v0.3.0 script (Danny,
   // 2026-12-09), and the other apps Carol has published verifications for, so
-  // ABS can use her scripts for them (Danny, 2026-12-09), and Alby Go for its
+  // ABS can use her scripts for them (Danny, 2026-12-09), Bitcoin Wallet by
+  // Schildbach for its v0.3.0 script (Danny, 2026-12-24), and Alby Go for its
   // v0.1.0 script (Danny, 2026-12-14), Frostsnap for its v0.1.0 script
   // (Danny, 2026-12-14), BitBox02 and the Nunchuk desktop app for Carol's
   // published verifications of them (Danny, 2026-12-15), FreeWallet Desktop
@@ -43,7 +44,7 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // (Danny, 2026-12-23), and Core Wallet for its v0.2.2 script (Danny,
   // 2026-12-23).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
-    'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
+    'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
     'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet'],
 };
