@@ -8,16 +8,6 @@
     instead.
 -->
 
-<%
-const bundlePath = (prefix) => {
-  const file = htmlWebpackPlugin.files.js.find((entry) => {
-    const name = entry.replace(/^\//, '').split('/').pop();
-    return name.startsWith(prefix + '.');
-  });
-  return file ? file.replace(/^\//, '') : '';
-};
-%>
-
 {% assign load_verifications_ui = false %}
 {% assign load_share_ui = false %}
 {% if page.layout contains "review" or page.url == "/" or page.url == "/verifications/" %}
