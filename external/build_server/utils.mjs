@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { appLog } from './logger.mjs';
-import { WS_BOT_NOSTR_PUBKEY_HEX, BUILD_DIR, BUILD_DIR_DEBUG, shouldProcessAppId, shouldForceRebuild, SAFE_RMDIR_PATH, runsAsBuildUsers } from './config/config.mjs';
+import { WS_BOT_NOSTR_PUBKEY_HEX, NEWEST_SCRIPT_ONLY_APP_IDS, BUILD_DIR, BUILD_DIR_DEBUG, shouldProcessAppId, shouldForceRebuild, SAFE_RMDIR_PATH, runsAsBuildUsers } from './config/config.mjs';
 import { args, DEBUG, isDebugEnv } from './config/argv.mjs';
 import { getEventsFromEventIds } from './nostr-utils.mjs';
 import {
@@ -631,7 +631,9 @@ function matchPattern(fileName, pattern) {
   return regex.test(fileName);
 }
 
-export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY) {
+export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY, newestOnlyAppIds = NEWEST_SCRIPT_ONLY_APP_IDS) {
+  // No older script as a fallback for these apps (see config.mjs).
+  limit = newestOnlyAppIds.includes(appId) ? 1 : limit;
   const scriptsToReproduce = verificationsWithBuildShFiles
     .filter(verification => (
       getFirstTagValue(verification.verification, 'i') === appId &&

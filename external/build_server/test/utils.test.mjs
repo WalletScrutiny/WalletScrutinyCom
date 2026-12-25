@@ -682,6 +682,19 @@ describe('getScriptsToReproduce', () => {
   test('returns an empty array when no candidate matches', () => {
     assert.deepEqual(getScriptsToReproduce([], 'a', 'linux'), []);
   });
+
+  test('keeps only the newest script for an app without script fallback', () => {
+    const candidates = ['onekey.classic.1s', 'onekey.pro', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
+      makeCandidate({ appId, platform: 'hardware', version: String(n), created_at: n, id: `${appId}-${n}` })));
+    // The two OneKey devices, as config.mjs lists them.
+    assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.classic.1s', 'hardware').map(r => r.verification.id), ['onekey.classic.1s-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware').map(r => r.verification.id), ['onekey.pro-4']);
+    // Also when the caller asks for every script.
+    assert.equal(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware', Infinity).length, 1);
+    // Every other app keeps its three scripts.
+    assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware').map(r => r.verification.id), ['a-4', 'a-3', 'a-2']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware', 3, ['a']).map(r => r.verification.id), ['a-4']);
+  });
 });
 
 // ---- findFileRecursively -------------------------------------------------
