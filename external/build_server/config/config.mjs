@@ -42,12 +42,13 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // Android verifications (Danny, 2026-12-21), Keycard Shell for its
   // v0.3.0 script (Danny, 2026-12-23), Blitz Wallet for its v0.2.1 script
   // (Danny, 2026-12-23), Core Wallet for its v0.2.2 script (Danny,
-  // 2026-12-23), Zeus for its v0.5.0 script (Danny, 2026-12-23), and OneKey
-  // Pro for its v0.1.1 script (Danny, 2026-12-24).
+  // 2026-12-23), Zeus for its v0.5.0 script (Danny, 2026-12-23), OneKey Pro
+  // for its v0.1.1 script (Danny, 2026-12-24), and OneKey Classic 1S for its
+  // v0.2.0 script (Danny, 2026-12-24).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
-    'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro'],
+    'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s'],
 };
 
 /**
