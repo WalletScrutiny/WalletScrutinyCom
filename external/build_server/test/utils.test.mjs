@@ -22,6 +22,7 @@ import {
   getCombinationsFromAppInfo,
   findArchAndTypeForFile,
   getScriptsToReproduce,
+  filterVerificationsWithBuildScripts,
   sanitizeFilesystemSegment,
   findFileRecursively,
   calculateFileHash,
@@ -681,6 +682,55 @@ describe('getScriptsToReproduce', () => {
 
   test('returns an empty array when no candidate matches', () => {
     assert.deepEqual(getScriptsToReproduce([], 'a', 'linux'), []);
+  });
+
+  test('keeps only the newest script for an app without script fallback', () => {
+    const candidates = ['onekey.classic.1s', 'onekey.pro', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
+      makeCandidate({ appId, platform: 'hardware', version: String(n), created_at: n, id: `${appId}-${n}` })));
+    // The two OneKey devices, as config.mjs lists them.
+    assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.classic.1s', 'hardware').map(r => r.verification.id), ['onekey.classic.1s-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware').map(r => r.verification.id), ['onekey.pro-4']);
+    // Also when the caller asks for every script.
+    assert.equal(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware', Infinity).length, 1);
+    // Every other app keeps its three scripts.
+    assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware').map(r => r.verification.id), ['a-4', 'a-3', 'a-2']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware', 3, ['a']).map(r => r.verification.id), ['a-4']);
+  });
+});
+
+describe('filterVerificationsWithBuildScripts', () => {
+  const fileId = n => String(n).repeat(64);
+  // Verification n attaches script n; `extraFiles` adds attachments to the newest one.
+  const scripts = async (appId, returned, extraFiles = []) => {
+    const verifications = [1, 2, 3].map(n => ({
+      id: `${appId}-${n}`, pubkey: 'p', created_at: n,
+      tags: [['i', appId], ['platform', 'hardware'], ['file-attachment', fileId(n)],
+        ...(n === 3 ? extraFiles.map(file => ['file-attachment', fileId(file)]) : [])]
+    }));
+    const found = await filterVerificationsWithBuildScripts(
+      new Map([['h', verifications]]),
+      { fetchFileEvents: async () => returned.map(n => ({ id: fileId(n), tags: [['name', `v${n}_build`], ['extension', 'sh']] })) }
+    );
+    return getScriptsToReproduce(found, appId, 'hardware').map(r => r.verification.id);
+  };
+
+  test('an older script does not pass for the newest when the relays leave out a file', async () => {
+    for (const appId of ['onekey.classic.1s', 'onekey.pro']) {
+      assert.deepEqual(await scripts(appId, [1, 2, 3]), [`${appId}-3`]);
+      // The newest script is missing: no script this round, not the one before it.
+      assert.deepEqual(await scripts(appId, [1, 2]), []);
+      assert.deepEqual(await scripts(appId, []), []);
+      // A file missing from an older verification does not hold back the newest script.
+      assert.deepEqual(await scripts(appId, [2, 3]), [`${appId}-3`]);
+      assert.deepEqual(await scripts(appId, [1, 3]), [`${appId}-3`]);
+      // Nor does another file missing from the newest verification, when its script came.
+      assert.deepEqual(await scripts(appId, [1, 2, 3], [7]), [`${appId}-3`]);
+      assert.deepEqual(await scripts(appId, [1, 2], [7]), []);
+    }
+    // Every other app takes what the relays return.
+    assert.deepEqual(await scripts('a', [1, 2, 3]), ['a-3', 'a-2', 'a-1']);
+    assert.deepEqual(await scripts('a', [1, 2]), ['a-2', 'a-1']);
+    assert.deepEqual(await scripts('a', [1, 2], [7]), ['a-2', 'a-1']);
   });
 });
 

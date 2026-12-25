@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { appLog } from './logger.mjs';
-import { WS_BOT_NOSTR_PUBKEY_HEX, BUILD_DIR, BUILD_DIR_DEBUG, shouldProcessAppId, shouldForceRebuild, SAFE_RMDIR_PATH, runsAsBuildUsers } from './config/config.mjs';
+import { WS_BOT_NOSTR_PUBKEY_HEX, NEWEST_SCRIPT_ONLY_APP_IDS, BUILD_DIR, BUILD_DIR_DEBUG, shouldProcessAppId, shouldForceRebuild, SAFE_RMDIR_PATH, runsAsBuildUsers } from './config/config.mjs';
 import { args, DEBUG, isDebugEnv } from './config/argv.mjs';
 import { getEventsFromEventIds } from './nostr-utils.mjs';
 import {
@@ -322,7 +322,7 @@ export function isBuildScriptFileEvent(fileEvent) {
   return (fileName + '.' + extension).endsWith('build.sh');
 }
 
-export async function filterVerificationsWithBuildScripts(verifications) {
+export async function filterVerificationsWithBuildScripts(verifications, { fetchFileEvents = getEventsFromEventIds, newestOnlyAppIds = NEWEST_SCRIPT_ONLY_APP_IDS } = {}) {
   const fileAttachmentIds = [];
 
   // First we get fileAttachmentIds for all verifications made by
@@ -352,7 +352,7 @@ export async function filterVerificationsWithBuildScripts(verifications) {
   appLog.debug(`verificationsCandidates: ${verificationsCandidates.length}`);
   appLog.debug(`fileAttachmentIds: ${fileAttachmentIds.length}`);
 
-  const fileEvents = await getEventsFromEventIds(fileAttachmentIds);
+  const fileEvents = await fetchFileEvents(fileAttachmentIds);
 
   // buildShFileEvents will have key=fileAttachmentId and value=fileEvent
   // of events that are build.sh files for verificationsCandidates
@@ -380,7 +380,30 @@ export async function filterVerificationsWithBuildScripts(verifications) {
     }
   }
 
-  return verificationsWithBuildShFiles;
+  // The relays can leave out file events, and nothing here notices a short
+  // answer. For an app without script fallback an older script must not pass
+  // for the newest one then: its scripts older than a verification with a
+  // missing file are left out. With none left, the app has no script this
+  // round, and the next round asks the relays again.
+  const returnedIds = new Set(fileEvents.map(fileEvent => fileEvent.id));
+  const newestWithMissingFile = new Map();
+  for (const verification of verificationsCandidates) {
+    const appId = getFirstTagValue(verification, 'i');
+    if (newestOnlyAppIds.includes(appId) && getFileAttachmentIDsForVerificationEvent(verification).some(id => !returnedIds.has(id))) {
+      newestWithMissingFile.set(appId, Math.max(newestWithMissingFile.get(appId) ?? 0, verification.created_at));
+    }
+  }
+  const kept = verificationsWithBuildShFiles.filter(({ verification }) =>
+    verification.created_at >= (newestWithMissingFile.get(getFirstTagValue(verification, 'i')) ?? 0)
+  );
+  const keptAppIds = new Set(getAppIdsFromVerifications(kept));
+  for (const appId of getAppIdsFromVerifications(verificationsWithBuildShFiles)) {
+    if (!keptAppIds.has(appId)) {
+      appLog.warn(`No script for appId=${appId} this round: the relays did not return a file of its newest verifications, and an older script is not used instead.`);
+    }
+  }
+
+  return kept;
 }
 
 export function filterAssetsWithoutVerification(assets, verifications) {
@@ -631,7 +654,9 @@ function matchPattern(fileName, pattern) {
   return regex.test(fileName);
 }
 
-export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY) {
+export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY, newestOnlyAppIds = NEWEST_SCRIPT_ONLY_APP_IDS) {
+  // No older script as a fallback for these apps (see config.mjs).
+  limit = newestOnlyAppIds.includes(appId) ? 1 : limit;
   const scriptsToReproduce = verificationsWithBuildShFiles
     .filter(verification => (
       getFirstTagValue(verification.verification, 'i') === appId &&

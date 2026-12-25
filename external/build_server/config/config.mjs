@@ -64,6 +64,13 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
   return true;
 }
 
+// Apps whose registered files are built with the newest script only: when that
+// script ends in error, no older script is tried and nothing is published. The
+// older OneKey scripts judge a combined firmware file by its main firmware
+// alone and could call it reproducible, although nobody can rebuild its thd89
+// part (Danny, 2026-12-25).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro'];
+
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
 // Hours between main process executions
