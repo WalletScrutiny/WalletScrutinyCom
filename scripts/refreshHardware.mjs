@@ -189,7 +189,7 @@ async function fetchJadeVersion(isPlus, token) {
   }
 }
 
-async function fetchOneKeyVersion(model, repoPath, token) {
+export async function fetchOneKeyVersion(model, repoPath, token) {
   const modelPrefixes = {
     classic: 'classic/',
     mini: 'mini/',
@@ -217,6 +217,7 @@ async function fetchOneKeyVersion(model, repoPath, token) {
       .filter(name => name.startsWith(prefix))
       .map(name => name.substring(prefix.length)) // Remove prefix
       .filter(name => /^v?[0-9]+\.[0-9]+\.[0-9]+/.test(name)) // Basic version format check
+      .filter(name => !name.endsWith('-btc')) // Bitcoin-only edition of the same version
       .sort((a, b) => {
         const aParts = normalizeVersion(a).split('.').map(Number);
         const bParts = normalizeVersion(b).split('.').map(Number);

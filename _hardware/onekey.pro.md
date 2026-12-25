@@ -7,7 +7,7 @@ authors:
 released: 2024-03-05
 discontinued: 
 updated: 2026-06-26
-version: 4.21.0-btc
+version: 4.21.0
 binaries: 
 dimensions:
 - 90
@@ -33,8 +33,10 @@ social:
 builds:
 - arch: arm
   types:
-    onekeypro:
-    - pro.*.signed.bin
+    btc-only:
+    - pro.*-Stable-btc-*_0x10*.bin
+    universal:
+    - pro.*-Stable-????-???????_*_0x10*.bin
 features: 
 
 ---

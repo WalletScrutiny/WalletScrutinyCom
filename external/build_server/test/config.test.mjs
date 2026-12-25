@@ -88,7 +88,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
       'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
       'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
-      'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus']);
+      'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
     assert.equal(isTrustedVerifierEvent(event('world.bitkey.app')), true);
     assert.equal(isTrustedVerifierEvent(event('keystone3.pro')), true);
@@ -108,6 +108,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('com.blitzwallet')), true);
     assert.equal(isTrustedVerifierEvent(event('com.avaxwallet')), true);
     assert.equal(isTrustedVerifierEvent(event('app.zeusln.zeus')), true);
+    assert.equal(isTrustedVerifierEvent(event('onekey.pro')), true);
     assert.equal(isTrustedVerifierEvent(event('org.electrum.electrum')), false);
     assert.equal(isTrustedVerifierEvent(event('com.wallet.crypto.trustapp')), false);
   });
