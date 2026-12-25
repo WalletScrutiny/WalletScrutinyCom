@@ -1,9 +1,64 @@
+const fs = require("fs");
 const path = require("path");
 const TerserPlugin = require('terser-webpack-plugin');
 const WebpackShellPluginNext = require('webpack-shell-plugin-next');
-const HtmlWebpackPlugin = require("html-webpack-plugin");
+const { minify: minifyHtml } = require('html-minifier-terser');
 const { spawn } = require("child_process");
 const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
+
+// Writes each src/templates/<name> to dist/<name> with every
+// <%= bundlePath('entry') %> replaced by the file name of that entry's bundle.
+// In production the result is minified.
+class BundlePathTemplatePlugin {
+  constructor(names) {
+    this.names = names;
+  }
+
+  apply(compiler) {
+    const name = 'BundlePathTemplatePlugin';
+    const { Compilation, WebpackError, sources } = compiler.webpack;
+
+    compiler.hooks.thisCompilation.tap(name, (compilation) => {
+      compilation.hooks.processAssets.tapPromise(
+        { name, stage: Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_INLINE },
+        async () => {
+          const bundles = [...compilation.entrypoints.values()]
+            .flatMap((entrypoint) => entrypoint.getFiles())
+            .filter((file) => file.endsWith('.js'));
+
+          for (const templateName of this.names) {
+            const templatePath = path.resolve(__dirname, 'src/templates', templateName);
+            compilation.fileDependencies.add(templatePath);
+
+            let html = fs.readFileSync(templatePath, 'utf8')
+              .replace(/<%=\s*bundlePath\('([^']+)'\)\s*%>/g, (match, entry) => {
+                const bundle = bundles.find((file) => path.basename(file).startsWith(entry + '.'));
+                if (!bundle) {
+                  compilation.errors.push(
+                    new WebpackError(`${templateName}: no bundle for entry "${entry}"`));
+                }
+                return bundle || '';
+              });
+
+            if (compiler.options.mode === 'production') {
+              html = await minifyHtml(html, {
+                collapseWhitespace: true,
+                keepClosingSlash: true,
+                removeComments: true,
+                removeRedundantAttributes: true,
+                removeScriptTypeAttributes: true,
+                removeStyleLinkTypeAttributes: true,
+                useShortDoctype: true,
+              });
+            }
+
+            compilation.emitAsset(templateName, new sources.RawSource(html));
+          }
+        },
+      );
+    });
+  }
+}
 
 module.exports = (env, argv) => {
   const analyze = Boolean(env && env.analyze);
@@ -127,20 +182,7 @@ module.exports = (env, argv) => {
       usedExports: true
     },
     plugins: [
-      new HtmlWebpackPlugin(
-        {
-          template: 'src/templates/scripts.html',
-          filename: 'scripts.html',
-          inject: false
-        }
-      ),
-      new HtmlWebpackPlugin(
-        {
-          template: 'src/templates/homepage-preloads.html',
-          filename: 'homepage-preloads.html',
-          inject: false
-        }
-      ),
+      new BundlePathTemplatePlugin(['scripts.html', 'homepage-preloads.html']),
       new WebpackShellPluginNext({
         onBuildStart: {
           scripts: [
