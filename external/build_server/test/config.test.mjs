@@ -86,7 +86,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
 
   test('scopes BitForBit to Carol’s approved apps', () => {
     assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
-      'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet',
+      'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
       'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
       'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
@@ -96,6 +96,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('to.bitkit')), true);
     assert.equal(isTrustedVerifierEvent(event('ch.swissbitcoinpay.checkout')), true);
     assert.equal(isTrustedVerifierEvent(event('co.edgesecure.app')), true);
+    assert.equal(isTrustedVerifierEvent(event('de.schildbach.wallet')), true);
     assert.equal(isTrustedVerifierEvent(event('com.getalby.mobile')), true);
     assert.equal(isTrustedVerifierEvent(event('frostsnap')), true);
     assert.equal(isTrustedVerifierEvent(event('bitBox2')), true);
