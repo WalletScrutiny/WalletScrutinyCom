@@ -36,18 +36,6 @@
   }
 }
 
-// Phones: the title sits as high, and about as big, as on the homepage.
-@media (max-width: 640px) {
-  #main:has(.vuln-news) {
-    margin-top: 16px;
-  }
-
-  .archive:has(.vuln-news) .page__title {
-    font-size: $font-xxl;
-    margin-bottom: 16px;
-  }
-}
-
 .vuln-news {
   max-width: 820px;
   // centred under the page title, which the archive layout centres

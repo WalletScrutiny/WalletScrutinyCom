@@ -85,6 +85,29 @@ test.describe('Navbar search', () => {
     });
   }
 
+  test('on phones the tap that closes the keyboard leaves the results open', async ({ page }, testInfo) => {
+    const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/methodology/');
+    await page.locator('.mobile-search-shortcut').click();
+    const searchbar = page.locator('.searchbar');
+    await searchbar.fill('zzzznotawalletname99999');
+    await waitForSearchControlsIdle(page);
+
+    const results = page.locator('.results-target');
+    await searchbar.click();
+    await expect(results).toHaveClass(/visible/);
+
+    await page.mouse.click(5, 700);
+    await expect(searchbar).not.toBeFocused();
+    await expect(results).toHaveClass(/visible/);
+
+    await page.mouse.click(5, 700);
+    await expect(results).not.toHaveClass(/visible/);
+    assertNoConsoleErrors();
+  });
+
   test('a broad term renders a first batch and more rows as the list scrolls', async ({ page }, testInfo) => {
     const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
 

@@ -14,7 +14,8 @@ permalink: /verifier/
 <style>
   #main {
     width: 100%;
-    margin: 0 auto;
+    margin-left: auto;
+    margin-right: auto;
     max-width: 97% !important;
   }
 

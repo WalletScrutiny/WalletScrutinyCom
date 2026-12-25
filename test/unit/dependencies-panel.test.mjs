@@ -1056,3 +1056,30 @@ describe('build-lock notices: JavaScript packages (issue 1045)', () => {
     assert.match(text(app), /Lockfile changed: the build changed yarn\.lock from what the release commits, so it may have installed other versions than the release lists\./);
   });
 });
+
+describe('build-lock notices: Dart and Rust packages (issue 992)', () => {
+  const none = { count: 0, names: [] };
+  const withLocked = (modules, locked) => ({ ...APP, releases: [{ ...APP.releases[0], buildLock: {
+    files: [{ platform: 'android', verifier: 'listed', match: 'ok', problem: null, differ: null, schema: 2, commit: 'c0ffee', modules }],
+    misnamed: [],
+    platforms: { android: { modules, builtNotResolved: none, descriptionsOnly: none, resolvedNotBuilt: none, ...locked } },
+  } }] });
+  const text = (app) => panelElement(panelModel(app, { platform: 'android' }), { appId: 'app.android' }).querySelector('.dp-notices')?.textContent || '';
+
+  test('counts for each, the ones from git named as not looked up, and both differences', () => {
+    const t = text(withLocked(40, {
+      pub: { packages: 304, fromGit: 15, builtNotResolved: none, resolvedNotBuilt: none },
+      cargo: { packages: 900, fromGit: 0, builtNotResolved: { count: 900, names: ['ahash@0.8.12', 'aho-corasick@1.1.4'] }, resolvedNotBuilt: { count: 1, names: ['windows-sys@0.59.0'] } },
+    }));
+    assert.match(t, /lists 304 Dart packages for this build, and they were checked for advisories too, except 15 taken straight from git, which can't be looked up\./);
+    assert.match(t, /lists 900 Rust packages for this build, and they were checked for advisories too\. 900 of them are not in the release's lockfiles: ahash@0\.8\.12, aho-corasick@1\.1\.4 and 898 more\. 1 packages in the release's lockfiles are not in the build's list: windows-sys@0\.59\.0\./);
+    assert.match(t, /The build downloaded 40 Gradle modules/);
+  });
+
+  test('a Rust build without Gradle says nothing about Gradle, and an older export nothing about Dart or Rust', () => {
+    const t = text(withLocked(0, { cargo: { packages: 3, fromGit: 0, builtNotResolved: none, resolvedNotBuilt: none } }));
+    assert.match(t, /3 Rust packages/);
+    assert.doesNotMatch(t, /Gradle modules|Dart packages/);
+    assert.doesNotMatch(text(withLocked(40, {})), /Dart packages|Rust packages/);
+  });
+});
