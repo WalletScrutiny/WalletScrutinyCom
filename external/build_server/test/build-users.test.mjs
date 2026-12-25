@@ -415,6 +415,38 @@ describe('build user reset', () => {
     assert.deepEqual(reasons, ['"restart its user systemd" failed with code 1', '"delete its units and jobs" timed out']);
   });
 
+  // The real step with a stand-in podman on PATH: it logs each call, lists
+  // the ids in "external" for ps -aq --external, and fails rm -f when told to.
+  function runPodmanStep({ external = [], rmFails = false } = {}) {
+    const dir = makeTempDir('podman');
+    const calls = path.join(dir, 'calls');
+    fs.writeFileSync(path.join(dir, 'external'), external.map(id => `${id}\n`).join(''));
+    fs.writeFileSync(path.join(dir, 'podman'), [
+      '#!/bin/sh',
+      `echo "$*" >> ${calls}`,
+      `case "$*" in "ps -aq --external") cat ${dir}/external;; "rm -f "*) exit ${rmFails ? 125 : 0};; esac`,
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const { args } = buildUserResetCommands('abs-token', '116').find(c => c.step === 'remove its podman containers');
+    const { status } = spawnSync(args[5], args.slice(6), { env: { ...process.env, HOME: dir, PATH: `${dir}:${process.env.PATH}` } });
+    return { status, calls: fs.readFileSync(calls, 'utf8').trim().split('\n') };
+  }
+
+  test('also removes the working containers a killed image build leaves', () => {
+    assert.deepEqual(runPodmanStep({ external: ['0a1b2c3d4e5f', 'f5e4d3c2b1a0'] }), {
+      status: 0,
+      calls: ['system migrate', 'rm -fa', 'ps -aq --external', 'rm -f 0a1b2c3d4e5f f5e4d3c2b1a0'],
+    });
+  });
+
+  test('with no working container left it removes nothing more and succeeds', () => {
+    assert.deepEqual(runPodmanStep(), { status: 0, calls: ['system migrate', 'rm -fa', 'ps -aq --external'] });
+  });
+
+  test('a working container that cannot be removed fails the step', () => {
+    assert.notEqual(runPodmanStep({ external: ['0a1b2c3d4e5f'], rmFails: true }).status, 0);
+  });
+
   test('a step that hangs is killed after its time limit', async () => {
     const started = Date.now();
     const result = await run(['sleep', '30'], { timeoutMs: 200 });

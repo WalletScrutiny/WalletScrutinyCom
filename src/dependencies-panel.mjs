@@ -1041,8 +1041,8 @@ function buildLockNotices(model) {
     }
   }
   for (const name of b.misnamed) items.push(el('span', {}, el('b', {}, 'Misnamed: '), `"${name}" looks like the build's download list, but only a file named exactly build-lock.json is read.`));
-  // a JavaScript build with no Gradle module says nothing about Gradle
-  if (b.modules !== null && (b.modules > 0 || !b.npm)) {
+  // a build of other packages with no Gradle module says nothing about Gradle
+  if (b.modules !== null && (b.modules > 0 || !(b.npm || b.pub || b.cargo))) {
     const parts = [`The build downloaded ${b.modules} Gradle modules (from the verifier's build-lock.json), and the ones with code were checked for advisories too.`];
     if (b.builtNotResolved.count) parts.push(` ${b.builtNotResolved.count} of them are not in the resolved list: ${some(b.builtNotResolved)}.`);
     if (b.descriptionsOnly.count) parts.push(` ${b.descriptionsOnly.count} downloaded descriptions without code (.pom or .module files only) were not counted: ${some(b.descriptionsOnly)}.`);
@@ -1058,6 +1058,13 @@ function buildLockNotices(model) {
     if (n.fromLockfile.length) {
       parts.push(` The list from ${n.fromLockfile.join(', ')} is the lockfile as the build left it, not a record of what was installed, so it may name more than the app uses, such as packages for other platforms or developer tools.`);
     }
+    items.push(parts.join(''));
+  }
+  for (const [d, label] of [[b.pub, 'Dart'], [b.cargo, 'Rust']]) {
+    if (!d) continue;
+    const parts = [`The verifier's build-lock.json lists ${d.packages} ${label} packages for this build, and they were checked for advisories too${d.fromGit ? `, except ${d.fromGit} taken straight from git, which can't be looked up` : ''}.`];
+    if (d.builtNotResolved.count) parts.push(` ${d.builtNotResolved.count} of them are not in the release's lockfiles: ${some(d.builtNotResolved)}.`);
+    if (d.resolvedNotBuilt.count) parts.push(` ${d.resolvedNotBuilt.count} packages in the release's lockfiles are not in the build's list: ${some(d.resolvedNotBuilt)}.`);
     items.push(parts.join(''));
   }
   return items;
