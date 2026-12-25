@@ -12,7 +12,7 @@ import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { buildLockRefs, reproducibleVersions } from '../reproducible.mjs';
 import { initDatabase, saveReproducibleVersions, getReproducibleVersions, getBuildLockRefs, saveVerifiedRef, recordAnalysis, getAnalyses } from '../ddbbUtils.mjs';
-import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, npmPackages, compareNpm, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
+import buildLockPlugin, { buildLockForReaders, loadBuildLock, parseBuildLock, matchBuild, gradleModules, compareWithResolution, npmPackages, compareNpm, lockedPackages, compareLocked, checkBuildLocks, BUILD_LOCK_LOCKFILE } from '../plugins/build-lock.mjs';
 import { buildQueries } from '../plugins/osv.mjs';
 import { summarizeResults } from '../appAnalysis.mjs';
 import { DEFAULT_BRANCH_REF, BUILD_LOCK_VERIFIERS } from '../config.mjs';
@@ -494,4 +494,66 @@ test('checkBuildLocks: a file without JavaScript packages keeps its old shape', 
   assert.equal('npmPackages' in result.files[0], false);
   assert.equal('changedLockfiles' in buildLockForReaders(result).files[0], false);
   assert.equal('npm' in buildLockForReaders(result).platforms.android, false);
+});
+
+// Issue 992: the build's Dart and Rust packages (ws-buildlock.sh 0.5.0 pub and cargo entries)
+const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
+const BWK = 'git+https://github.com/bwk-bitcoin/bwk?rev=7e531f74f04b7f99db0099d4a1ab5dd41e1b28f1#7e531f74f04b7f99db0099d4a1ab5dd41e1b28f1';
+const dart = (name, version, extra = {}) => ({ ecosystem: 'pub', name, version, source: 'hosted', resolved: 'https://pub.dev', sha256: `hash-${name}`, from: 'pubspec.lock', ...extra });
+const crate = (name, version, extra = {}) => ({ ecosystem: 'cargo', name, version, resolved: CRATES_IO, sha256: `hash-${name}`, ...extra });
+const lockRow = (ecosystem, name, version, extra = {}) => ({ ecosystem, lockfile: ecosystem === 'pub' ? 'pubspec.lock' : 'rust/Cargo.lock', name, version,
+  resolved: ecosystem === 'pub' ? 'https://pub.dev' : CRATES_IO, integrity: 'sha256:x', direct: true, dev: false, scope: 'app', dependants: null, tier: 'hash-pinned', ...extra });
+
+test('lockedPackages: one ecosystem at a time, without what comes with the Flutter SDK, a git fork beside the registry package', () => {
+  const artifacts = [dart('http', '1.2.0'), dart('http', '1.2.0', { from: 'example/pubspec.lock' }), dart('flutter', '0.0.0', { source: 'sdk', resolved: '', sha256: '' }),
+    crate('bwk', '0.1.0'), crate('bwk', '0.1.0', { resolved: BWK, sha256: '' }), { ecosystem: 'cargo', name: 'no-version' }];
+  assert.deepEqual([...lockedPackages(artifacts, 'pub').keys()], ['http@1.2.0']);
+  assert.deepEqual([...lockedPackages(artifacts, 'cargo').keys()], ['bwk@0.1.0', 'bwk@0.1.0#7e531f74f04b7f99db0099d4a1ab5dd41e1b28f1']);
+});
+
+test('compareLocked: only what the build lists alone is added; a git package is listed and not looked up', () => {
+  const rows = [{ ecosystem: 'cargo', lockfiles: ['rust/Cargo.lock'], resolutionNotes: [], entries: [lockRow('cargo', 'libc', '0.2.1'), lockRow('cargo', 'windows-sys', '0.59.0')] }];
+  const diff = compareLocked('cargo', lockedPackages([crate('libc', '0.2.1'), crate('time', '0.1.45'), crate('bwk', '0.1.0', { resolved: BWK, sha256: '' })], 'cargo'), rows, { lockfile: 'build-lock.json (android)' });
+  assert.deepEqual(diff.builtNotResolved, ['bwk@0.1.0', 'time@0.1.45']);
+  assert.deepEqual(diff.resolvedNotBuilt, ['windows-sys@0.59.0']);
+  assert.equal(diff.fromGit, 1);
+  assert.deepEqual(diff.added[0], { ecosystem: 'cargo', lockfile: 'build-lock.json (android)', name: 'time', version: '0.1.45', resolved: CRATES_IO,
+    integrity: 'sha256:hash-time', direct: null, dev: null, scope: null, dependants: null, tier: 'hash-pinned' });
+  const { queries, skipped } = buildQueries([{ ecosystem: 'cargo', entries: diff.added }]);
+  assert.deepEqual(queries.map(q => `${q.name}@${q.version}`), ['time@0.1.45']);
+  assert.deepEqual(skipped, { 'source-ref-pinned': 1 });
+});
+
+test('compareLocked: the same Dart packages on both sides, git ones too, add nothing', () => {
+  const git = 'git+https://github.com/ethicnology/bdk-dart#757d4e81a55d920fdf5c9d48d65723aa8790e6bd';
+  const rows = [{ ecosystem: 'pub', lockfiles: ['pubspec.lock'], resolutionNotes: [], entries: [lockRow('pub', 'http', '1.2.0'), lockRow('pub', 'bdk_dart', '1.0.1', { resolved: git, integrity: '', tier: 'source-ref-pinned' })] }];
+  const diff = compareLocked('pub', lockedPackages([dart('http', '1.2.0'), dart('bdk_dart', '1.0.1', { source: 'git', resolved: git, sha256: '' })], 'pub'), rows);
+  assert.deepEqual(diff, { added: [], builtNotResolved: [], resolvedNotBuilt: [], fromGit: 1 });
+});
+
+test('checkBuildLocks: the build\'s Dart and Rust packages become rows OSV looks up, with their own counts for the page', async () => {
+  const file = Buffer.from(JSON.stringify({ ...JSON.parse(FIXTURE), version: '0.5.0', artifacts: [...JSON.parse(FIXTURE).artifacts,
+    dart('http', '1.2.0'), dart('flutter', '0.0.0', { source: 'sdk', resolved: '', sha256: '' }), crate('time', '0.1.45'), crate('bwk', '0.1.0', { resolved: BWK, sha256: '' })] }));
+  const sha = sha256(file);
+  const rows = [...pinning(), { ecosystem: 'pub', lockfiles: ['pubspec.lock'], resolutionNotes: [], entries: [lockRow('pub', 'http', '1.2.0')] }];
+  const result = await checkBuildLocks({ locks: [ref({ sha256: sha })], misnamed: [] }, rows, { dir: tmpDir(), fetchImpl: blossom({ [sha]: file }) });
+  // the repository has no Cargo.lock: every Rust package is new
+  assert.deepEqual(rows.filter(a => a.lockfiles[0] === 'build-lock.json (android)').map(a => [a.ecosystem, a.entries.length]).filter(([e]) => e !== 'gradle'), [['cargo', 2]]);
+  const looked = buildQueries(rows).queries.map(q => `${q.ecosystem} ${q.name}@${q.version}`);
+  assert.ok(looked.includes('pub http@1.2.0') && looked.includes('cargo time@0.1.45'));
+  assert.deepEqual([result.files[0].pubPackages, result.files[0].cargoPackages], [1, 2]);
+  const none = { count: 0, names: [] };
+  assert.deepEqual(result.platforms.android.pub, { packages: 1, fromGit: 0, builtNotResolved: none, resolvedNotBuilt: none });
+  assert.deepEqual(result.platforms.android.cargo, { packages: 2, fromGit: 1, builtNotResolved: { count: 2, names: ['bwk@0.1.0', 'time@0.1.45'] }, resolvedNotBuilt: none });
+  const shown = buildLockForReaders(result);
+  assert.deepEqual([shown.files[0].pubPackages, shown.files[0].cargoPackages], [1, 2]);
+  assert.deepEqual(shown.platforms.android.cargo, result.platforms.android.cargo);
+});
+
+test('checkBuildLocks: a file without Dart or Rust packages keeps its old shape', async () => {
+  const result = await checkBuildLocks({ locks: [ref()], misnamed: [] }, pinning(), { dir: tmpDir(), fetchImpl: blossom({ [FIXTURE_SHA]: FIXTURE }) });
+  for (const o of [result, buildLockForReaders(result)]) {
+    assert.equal('pub' in o.platforms.android || 'cargo' in o.platforms.android, false);
+    assert.equal('pubPackages' in o.files[0] || 'cargoPackages' in o.files[0], false);
+  }
 });

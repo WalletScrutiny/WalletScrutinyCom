@@ -83,6 +83,11 @@ test('only exact registry versions are looked up', () => {
   assert.equal(uncheckableReason(entry('cargo', 'c', '0.1.0', { tier: 'source-ref-pinned', resolved: 'git+https://x' })), 'source-ref-pinned');
   assert.equal(uncheckableReason(entry('cargo', 'c', '0.1.0', { resolved: 'registry+https://github.com/rust-lang/crates.io-index' })), null);
   assert.equal(uncheckableReason(entry('pip', 'requests', '>=2.0')), 'no-exact-version');
+  // a hosted Dart package names its registry; one from another server is not pub.dev's package of that name
+  assert.equal(uncheckableReason(entry('pub', 'http', '0.13.0', { resolved: 'https://pub.dev' })), null);
+  assert.equal(uncheckableReason(entry('pub', 'http', '0.13.0', { resolved: 'https://pub.dartlang.org' })), null);
+  assert.equal(uncheckableReason(entry('pub', 'http', '0.13.0', { resolved: 'https://pub.example.com' })), 'git-or-path');
+  assert.equal(uncheckableReason(entry('pub', 'http', 'any', { resolved: 'https://pub.dev' })), 'no-exact-version');
   // yarn berry: the workspace itself is no registry package (MetaMask's root is named "metamask", a name OSV lists as malware)
   assert.equal(uncheckableReason(entry('npm', 'metamask', '0.0.0-use.local', { resolved: 'metamask@workspace:.' })), 'git-or-path');
   assert.equal(uncheckableReason(entry('npm', 'a', '1.0.0', { resolved: 'a@npm:1.0.0' })), null);

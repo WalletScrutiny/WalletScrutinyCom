@@ -8,12 +8,15 @@ import { reproducedRows, groupByMonth } from './reproduced-wallets-model.mjs';
 import { dependencyRows, FEED_VERDICTS, NOT_COMPARED_VERDICTS } from './reproduced-dependencies-model.mjs';
 import { whenAllWalletsLoaded } from './assets-table-utils.mjs';
 import { loadTip } from './source-analysis-export.mjs';
-import { walletOf, walletItem } from './used-by-wallets.mjs';
+import { walletOf, walletItem, walletIconUrl } from './used-by-wallets.mjs';
 import { wsIcon } from './icon.mjs';
 import { el, isSha256Hex } from './html-utils.mjs';
 import { renderProfilePictures } from './assets-table-profiles.js';
 
 const PAGE_ROWS = 100;
+// Characters of notes a card shows unfolded, about three lines
+const LONG_NOTES = 120;
+const NO_ICON = '/images/noimg.svg';
 
 function monthLabel(key) {
   return new Date(`${key}-01T00:00:00Z`).toLocaleDateString(undefined, { year: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -27,21 +30,48 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** One line of either list: date, name (a link when there is a page), version, a small tag, a badge after it, a note at the right. */
-function rowNode({ date, title, url, external = false, version, tag, badge = null, note }) {
+/** The icon at the left of a wallet's card; the placeholder image when the wallet has none or it does not load. */
+export function iconNode(wallet) {
+  const img = el('img', { className: 'reproduced__icon', src: walletIconUrl(wallet) || NO_ICON, alt: '', loading: 'lazy' });
+  img.addEventListener('error', () => { img.src = NO_ICON; }, { once: true });
+  return img;
+}
+
+/** The notes under a card's version; long ones folded, so one card does not stretch its whole line. */
+function notesNode(notes) {
+  if (!notes.length) {
+    return null;
+  }
+  const lines = notes.map(text => el('div', {}, text));
+  return notes.join('').length > LONG_NOTES
+    ? el('details', { className: 'reproduced__note' }, el('summary', {}, 'Details'), ...lines)
+    : el('div', { className: 'reproduced__note' }, ...lines);
+}
+
+/**
+ * One card of /reproduced/ or /dependencies/: an icon (wallets), name (a link when there is a page), version (text or nodes),
+ * a small tag, badges after it and [notes] under them; below, the date and a note, left out when there is neither.
+ */
+export function cardNode({ date, dateTitle, icon = null, title, url, external = false, version, tag, badges = [], notes = [], note }) {
   const name = url
-    ? el('a', external ? { href: url, target: '_blank', rel: 'noopener noreferrer' } : { href: url }, title)
-    : el('span', {}, title);
-  return el('li', { className: 'reproduced__row' },
-    el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString() }, dayLabel(date)),
-    el('span', { className: 'reproduced__wallet' }, name, ' ', el('span', { className: 'reproduced__version' }, version),
-      tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, badge ? ' ' : null, badge),
-    el('span', { className: 'reproduced__who' }, note));
+    ? el('a', external ? { className: 'reproduced__name', href: url, target: '_blank', rel: 'noopener noreferrer' } : { className: 'reproduced__name', href: url }, title)
+    : el('span', { className: 'reproduced__name' }, title);
+  return el('li', { className: 'reproduced__card' },
+    icon,
+    el('div', { className: 'reproduced__what' }, name, ' ',
+      el('div', { className: 'reproduced__details' }, version ? el('span', { className: 'reproduced__version' }, ...[version].flat()) : null,
+        tag ? el('span', { className: 'reproduced__platform' }, ` ${tag}`) : null, ...badges.flatMap(badge => [' ', badge])),
+      notesNode(notes)),
+    date || note
+      ? el('div', { className: 'reproduced__foot' },
+        date ? el('time', { className: 'reproduced__date', datetime: new Date(date * 1000).toISOString(), ...(dateTitle ? { title: dateTitle } : {}) }, dayLabel(date)) : null, ' ',
+        el('span', { className: 'reproduced__who' }, note))
+      : null);
 }
 
 /** A list by month under its lead line (and [extra], if any), [PAGE_ROWS] rows at a time; [empty] when there are no rows. */
 function renderList(root, list, shown = PAGE_ROWS) {
-  const { rows, lead, extra = null, empty, toRow, painted = null } = list;
+  const { rows, lead, extra = null, empty, toCard, painted = null } = list;
   root.replaceChildren();
   if (!rows.length) {
     root.append(el('p', { className: 'reproduced__status' }, empty));
@@ -59,7 +89,7 @@ function renderList(root, list, shown = PAGE_ROWS) {
     const slice = group.rows.slice(0, left);
     left -= slice.length;
     root.append(el('h2', { className: 'reproduced__month' }, monthLabel(group.key)),
-      el('ul', { className: 'reproduced__list' }, ...slice.map(row => rowNode(toRow(row)))));
+      el('ul', { className: 'reproduced__list' }, ...slice.map(row => cardNode(toCard(row)))));
   }
   if (rows.length > shown) {
     const more = el('button', { type: 'button', className: 'btn btn--primary reproduced__more' }, `Show more (${rows.length - shown} left)`);
@@ -83,8 +113,8 @@ export function renderReproduced(root, { rows, summary }) {
     empty: 'No reproduced wallets found yet.',
     lead: `${plural(summary.wallets, 'wallet', 'wallets')} reproduced from source, each shown with its newest reproduced version. `
       + `In the last 30 days: ${plural(summary.recentWallets, 'wallet', 'wallets')}.`,
-    toRow: row => ({
-      date: row.date, title: row.title, url: row.url, version: row.version, tag: row.platform,
+    toCard: row => ({
+      date: row.date, icon: iconNode(row.wallet), title: row.title, url: row.url, version: row.version, tag: row.platform,
       note: el('span', {}, verifiersNote(row),
         row.against ? ` · ${plural(row.against, 'verifier', 'verifiers')} could not reproduce it` : null),
     }),
@@ -209,9 +239,9 @@ export function renderDependencies(root, result, tip = null) {
     lead: `${plural(summary.reproduced, 'version', 'versions')} of ${plural(summary.packages, 'package', 'packages')} rebuilt from source and identical to the registry's file. `
       + `In the last 30 days: ${plural(summary.recent, 'version', 'versions')}.`,
     extra: verdictTable(summary.verdicts, tip),
-    toRow: row => ({
+    toCard: row => ({
       date: row.date, title: row.name, url: row.url, external: true, version: row.version, tag: row.ecosystem,
-      badge: verdictBadge(row.verdict),
+      badges: [verdictBadge(row.verdict)],
       note: usedByNote(row, tip),
     }),
   });
