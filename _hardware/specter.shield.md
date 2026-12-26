@@ -25,7 +25,11 @@ signer:
 twitter: specterwallet
 social:
 - https://www.linkedin.com/company/specterlabs
-builds: 
+builds:
+- arch: arm
+  types:
+    firmware:
+    - specter_upgrade_v*.bin
 features:
 - selfBuild
 - airGapped
