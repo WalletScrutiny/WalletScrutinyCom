@@ -685,11 +685,12 @@ describe('getScriptsToReproduce', () => {
   });
 
   test('keeps only the newest script for an app without script fallback', () => {
-    const candidates = ['onekey.classic.1s', 'onekey.pro', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
+    const candidates = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
       makeCandidate({ appId, platform: 'hardware', version: String(n), created_at: n, id: `${appId}-${n}` })));
-    // The two OneKey devices, as config.mjs lists them.
+    // The two OneKey devices and Specter Shield, as config.mjs lists them.
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.classic.1s', 'hardware').map(r => r.verification.id), ['onekey.classic.1s-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware').map(r => r.verification.id), ['onekey.pro-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'specter.shield', 'hardware').map(r => r.verification.id), ['specter.shield-4']);
     // Also when the caller asks for every script.
     assert.equal(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware', Infinity).length, 1);
     // Every other app keeps its three scripts.
@@ -715,7 +716,7 @@ describe('filterVerificationsWithBuildScripts', () => {
   };
 
   test('an older script does not pass for the newest when the relays leave out a file', async () => {
-    for (const appId of ['onekey.classic.1s', 'onekey.pro']) {
+    for (const appId of ['onekey.classic.1s', 'onekey.pro', 'specter.shield']) {
       assert.deepEqual(await scripts(appId, [1, 2, 3]), [`${appId}-3`]);
       // The newest script is missing: no script this round, not the one before it.
       assert.deepEqual(await scripts(appId, [1, 2]), []);
