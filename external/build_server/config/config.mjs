@@ -46,14 +46,16 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // for its v0.1.1 script (Danny, 2026-12-24), OneKey Classic 1S for its
   // v0.2.0 script (Danny, 2026-12-24), Bull Bitcoin for its v0.9.1 script
   // (Danny, 2026-12-24), Verus Desktop for its v0.1.5 script (Danny,
-  // 2026-12-25), and Alby Goldfish, SSP Key, the Green Android app, Cupcake
-  // and Trezor Safe 5 for Carol's published verifications of them (Danny,
+  // 2026-12-25), Alby Goldfish, SSP Key, the Green Android app, Cupcake and
+  // Trezor Safe 5 for Carol's published verifications of them (Danny,
+  // 2026-12-26), and Nunchuk Android for its v0.6.0 script (Danny,
   // 2026-12-26).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
     'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
-    'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5'],
+    'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
+    'io.nunchuk.android'],
 };
 
 /**
