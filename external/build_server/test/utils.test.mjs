@@ -239,14 +239,24 @@ describe('compareVersions', () => {
       ['7.14.3-BTC only', '7.14.3'], // KeepKey
       ['4.21.0', '4.21.0-btc'], // OneKey
       ['2.0.4-btc', '2.0.4-cypherpunk'], // Keystone
-      ['0.8.6-pi4', '0.8.6-pi02w'], // SeedSigner
-      ['9.24.0 - Multi', '9.24.0-Btc-Only'], // BitBox
+      ['0.8.7-pi4', '0.8.7'], // SeedSigner
+      ['0.8.7-pi4', '0.8.7-pi02w'],
+      ['26.08.0 - m5stickv', '26.08.0'], // Krux
+      ['9.29.0 - Multi', '9.29.0'], // BitBox
+      ['9.29.0 - Multi', '9.29.0-Btc-Only'],
+      ['0.6.3341 (Multi)', '0.6.3341'], // Cypherock
+      ['2.13.0-BTC only (Revision A+B)', '2.13.0'], // Trezor Safe 3
+      ['7.10.0-base', '7.10.0'],
       ['0.50.1', '0.50.1-FDROID'], // Unstoppable
       ['v2.16.7.bdd9', '2.16.7'], // D'CENT
       ['2.16.7.5dd9', '2.16.7'],
       ['0.9.9-4a', '0.9.9-4'] // Verus
     ]);
     assertOrder([['1.5.2Q', '1.5.3Q'], ['7.14.2', '7.14.3-BTC only']]);
+  });
+
+  test('text before the version does not hide the numbers after it', () => {
+    assertOrder([['fw-v0.3.3', 'fw-v0.3.4']]); // Portal
   });
 
   test('a slash inside a label does not hide the version', () => {
@@ -269,6 +279,8 @@ describe('compareVersions', () => {
       ['0.5.2048-test', '0.5.2048'], // Cypherock
       ['1.3.0-3-testnet', '1.3.0-3'], // Verus
       ['29.5.knots20260508rc1', '29.5.knots20260508'], // Bitcoin Knots
+      ['29.5.1.knots20260508rc1', '29.5.1.knots20260508'],
+      ['29.2.knots20251104rc1', '29.2.knots20251110'],
       ['0.17.0.1rc1', '0.17.0.1'], // Bitcoin Core
       ['13.2.6-rc1', '13.2.6'] // Zeus
     ]);
@@ -278,6 +290,7 @@ describe('compareVersions', () => {
     assertOrder([
       ['32.2rc1', '32.2rc2'], // Bitcoin Core
       ['0.1.0-beta9', '0.1.0-beta11'], // Kiss Signer
+      ['2.0.0-rc9', '2.0.0-rc10'],
       ['13.2.3-alpha1', '13.2.3-rc1'], // Zeus
       ['0.6.0a2', '0.6.0b1'],
       ['15.0', '16.0rc1'],
