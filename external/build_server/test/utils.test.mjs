@@ -185,12 +185,106 @@ describe('compareVersions', () => {
     assert.equal(compareVersions('refs/tags/1.0.0', 'refs/tags/2.0.0'), 1);
   });
 
-  test('only considers the leading X.Y.Z block of the version string', () => {
-    // The leading-semver capture (^\d+\.\d+\.\d+) trims any trailing characters
-    // before the per-part comparison runs, so suffixes after the third number
-    // are ignored.
-    assert.equal(compareVersions('1.3.5', '1.3.5Q'), 0);
-    assert.equal(compareVersions('1.2.3-beta', '1.2.3-rc'), 0);
+  // The wallet that uses such versions is named next to them.
+  function assertOrder(pairs) {
+    for (const [older, newer] of pairs) {
+      assert.equal(compareVersions(older, newer), 1, `${older} -> ${newer}`);
+      assert.equal(compareVersions(newer, older), -1, `${newer} -> ${older}`);
+    }
+  }
+
+  function assertSame(pairs) {
+    for (const [a, b] of pairs) {
+      assert.equal(compareVersions(a, b), 0, `${a} = ${b}`);
+      assert.equal(compareVersions(b, a), 0, `${b} = ${a}`);
+    }
+  }
+
+  test('a number after a dash is a newer build', () => {
+    assertOrder([
+      ['1.3.0', '1.3.0-1'], // Verus
+      ['1.3.0-1', 'v1.3.0-3'],
+      ['1.1.1-9', '1.1.1-13'],
+      ['1.2.17-6', '1.2.18'],
+      ['12.9.0', '12.9.0-3'], // BitPay
+      ['0.2-0.1', '0.2-0.2'] // Seedkeeper
+    ]);
+  });
+
+  test('a fourth number counts', () => {
+    assertOrder([
+      ['2.0.17', '2.0.17.1'], // Ginger
+      ['2.0.17.1', '2.0.17.2'],
+      ['2.0.17.2', '2.0.18'],
+      ['0.17.0', '0.17.0.1'], // Bitcoin Core
+      ['3.23.0.3', '3.23.0.4'] // Mycelium
+    ]);
+    assertSame([['3.21.0', '3.21.0.0']]);
+  });
+
+  test('the date of Bitcoin Knots counts after the numbers', () => {
+    assertOrder([
+      ['29.3.knots20260507', '29.3.knots20260508'],
+      ['29.2.knots20251010', 'v29.2.knots20251110'],
+      ['29.5.knots20260508', '29.5.1.knots20260508'],
+      ['29.3.knots20260508', '29.4.knots20260210'],
+      ['29.3', '29.3.knots20260210']
+    ]);
+  });
+
+  test('letters and edition names do not count', () => {
+    assertSame([
+      ['1.5.3', '1.5.3Q'], // Coldcard
+      ['6.6.2X', '6.6.2QX'],
+      ['7.14.3-BTC only', '7.14.3'], // KeepKey
+      ['4.21.0', '4.21.0-btc'], // OneKey
+      ['2.0.4-btc', '2.0.4-cypherpunk'], // Keystone
+      ['0.8.6-pi4', '0.8.6-pi02w'], // SeedSigner
+      ['9.24.0 - Multi', '9.24.0-Btc-Only'], // BitBox
+      ['0.50.1', '0.50.1-FDROID'], // Unstoppable
+      ['v2.16.7.bdd9', '2.16.7'], // D'CENT
+      ['2.16.7.5dd9', '2.16.7'],
+      ['0.9.9-4a', '0.9.9-4'] // Verus
+    ]);
+    assertOrder([['1.5.2Q', '1.5.3Q'], ['7.14.2', '7.14.3-BTC only']]);
+  });
+
+  test('a slash inside a label does not hide the version', () => {
+    assertSame([['26.08.0 - Yahboom/Cube /Wonder', '26.08.0 - TZT/EmbedFire/K-Pro']]); // Krux
+    assertOrder([['26.04.0 - Yahboom/Cube /Wonder', '26.08.0']]);
+    assert.equal(getVersionMajor('26.08.0 - Yahboom/Cube /Wonder'), 26);
+  });
+
+  test('a test version is older than its final release', () => {
+    assertOrder([
+      ['16.0rc1', '16.0'], // Liana
+      ['2.0.0rc3', '2.0.0'], // Bitcoin Safe
+      ['0.6.0a2', '0.6.0'],
+      ['4.6.0b1', '4.6.0'], // Electrum
+      ['2.5.0-pre1', '2.5.0'], // Specter
+      ['7.14.1 - Pre-Release', '7.14.1'], // KeepKey
+      ['1.5.0-beta1', '1.5.0'], // Passport Prime
+      ['2.4.0-beta-7', '2.4.0'], // Passport
+      ['0.0.2-alpha', '0.0.2'], // BitcoinMRE
+      ['0.5.2048-test', '0.5.2048'], // Cypherock
+      ['1.3.0-3-testnet', '1.3.0-3'], // Verus
+      ['29.5.knots20260508rc1', '29.5.knots20260508'], // Bitcoin Knots
+      ['0.17.0.1rc1', '0.17.0.1'], // Bitcoin Core
+      ['13.2.6-rc1', '13.2.6'] // Zeus
+    ]);
+  });
+
+  test('test versions are ordered among themselves and above the release before', () => {
+    assertOrder([
+      ['32.2rc1', '32.2rc2'], // Bitcoin Core
+      ['0.1.0-beta9', '0.1.0-beta11'], // Kiss Signer
+      ['13.2.3-alpha1', '13.2.3-rc1'], // Zeus
+      ['0.6.0a2', '0.6.0b1'],
+      ['15.0', '16.0rc1'],
+      ['0.17.0', '0.17.0.1rc1'],
+      ['1.3.0-2', '1.3.0-3-testnet'],
+      ['1.3.0-2', '1.3.0-3rc1']
+    ]);
   });
 
   test('compares partial versions component-by-component, missing parts default to 0', () => {
@@ -241,6 +335,24 @@ describe('findHighestVerificationInMajor', () => {
         '29.1'
       ),
       1
+    );
+  });
+});
+
+// ---- groupVerificationsByAppIdAndSortByVersion --------------------------
+
+describe('groupVerificationsByAppIdAndSortByVersion', () => {
+  test('puts the highest version first, whatever was published last', () => {
+    const versions = ['1.3.0', '1.3.0-3', '1.3.0-3-testnet', '1.3.0-1'];
+    const events = versions.map((version, i) => makeEvent({
+      created_at: 1000 + i,
+      tags: [['i', 'veruswallet'], ['version', version]]
+    }));
+
+    const sorted = groupVerificationsByAppIdAndSortByVersion(events).get('veruswallet');
+    assert.deepEqual(
+      sorted.map((entry) => entry.version),
+      ['1.3.0-3', '1.3.0-3-testnet', '1.3.0-1', '1.3.0']
     );
   });
 });

@@ -9,6 +9,7 @@ import path from 'path';
 import { parseCliFlags } from './helper.mjs';
 import {
   colors,
+  compareElectrumTags,
   createStats,
   getGitHubToken,
   generateReport,
@@ -65,17 +66,7 @@ async function fetchLatestElectrumRelease(repoUrl, token) {
   }
 
   // Sort tags semantically to find the latest version.
-  versionTags.sort((a, b) => {
-    const aParts = a.replace('b', '.').split('.').map(Number);
-    const bParts = b.replace('b', '.').split('.').map(Number);
-    const len = Math.max(aParts.length, bParts.length);
-    for (let i = 0; i < len; i++) {
-      const valA = aParts[i] || 0;
-      const valB = bParts[i] || 0;
-      if (valA !== valB) return valB - valA;
-    }
-    return 0;
-  });
+  versionTags.sort(compareElectrumTags);
 
   const latestVersion = versionTags[0];
   const latestTagObject = allTags.find(tag => tag.name === latestVersion);

@@ -88,6 +88,16 @@ describe('isRegression', () => {
     assert.equal(isRegression(base('not_reproducible', '6.32.0'), '6.30.0', 'ftbfs'), false);
   });
 
+  test('a version that is newer only in its fourth number counts', () => {
+    assert.equal(isRegression(base('reproducible', '3.23.0.3'), '3.23.0.4', 'ftbfs'), true);
+    assert.equal(isRegression(base('reproducible', '3.23.0.4'), '3.23.0.3', 'ftbfs'), false);
+  });
+
+  test('a final release counts as newer than its test version', () => {
+    assert.equal(isRegression(base('reproducible', '13.2.6-rc1'), '13.2.6', 'ftbfs'), true);
+    assert.equal(isRegression(base('reproducible', '13.2.6'), '13.2.6-rc1', 'ftbfs'), false);
+  });
+
   test('an older, equal or unparseable version is skipped', () => {
     assert.equal(isRegression(base('reproducible', '2.0.0'), '1.9.9', 'ftbfs'), false);
     assert.equal(isRegression(base('reproducible', 'v2.0.0'), '2.0.0', 'ftbfs'), false);

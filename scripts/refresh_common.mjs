@@ -213,6 +213,19 @@ export function areVersionsEquivalent(current, latest) {
   return normalizedCurrent === normalizedLatest;
 }
 
+/**
+ * Sort Electrum tags like "4.5.8" or "4.6.0b1", newest first. A beta comes
+ * after its final release.
+ */
+export function compareElectrumTags(a, b) {
+  const [aParts, bParts] = [a, b].map((tag) => {
+    const [numbers, beta = Infinity] = tag.split('b');
+    return [...numbers.split('.'), beta].map(Number);
+  });
+  const i = aParts.findIndex((part, index) => part !== bParts[index]);
+  return i === -1 ? 0 : (bParts[i] > aParts[i] ? 1 : -1);
+}
+
 // Common error handling
 export function handleProcessingError(error, fileName, stats) {
   if (error.message.includes('Repository not found') || error.message.includes('No GitHub repository')) {
