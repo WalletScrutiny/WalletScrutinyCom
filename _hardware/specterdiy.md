@@ -27,11 +27,7 @@ date: 2026-10-30
 signer: 
 twitter: SpecterWallet
 social: 
-builds:
-- arch: arm
-  types:
-    firmware:
-    - specter_upgrade_v*.bin
+builds: 
 features:
 - selfBuild
 - airGapped
