@@ -343,6 +343,16 @@ describe('getLastVerificationStatusForAppId', () => {
     assert.equal(getLastVerificationStatusForAppId('com.app', 'iphone', info), 'reproducible');
   });
 
+  test('a build number or a label does not hide the newest version', () => {
+    const statusOf = versions => getLastVerificationStatusForAppId('com.app', 'desktop', makeAssetInfo({
+      verifications: versions.map(([version, status]) => makeVerification({
+        appId: 'com.app', platform: 'linux', version, extraTags: [['status', status], ['x', HASH_A]],
+      })),
+    }));
+    assert.equal(statusOf([['1.3.0-1', 'not_reproducible'], ['1.3.0-3', 'reproducible']]), 'reproducible');
+    assert.equal(statusOf([['9.26.3', 'not_reproducible'], ['9.26.5 - Multi', 'reproducible']]), 'reproducible');
+  });
+
   test('returns null without a matching verification', () => {
     assert.equal(getLastVerificationStatusForAppId('com.app', 'desktop', info), null);
     assert.equal(getLastVerificationStatusForAppId('com.missing', 'android', info), null);

@@ -13,6 +13,7 @@ import {
   bundleHasFullVerification,
   getAssetBundleDedupKey,
 } from './asset-utils.mjs';
+import { oldestFirst, parseVersionComponents } from '../../src/version-order.mjs';
 
 const appInfoURL = 'https://walletscrutiny.com/api/buildServerInfo.json';
 export const MAX_SCRIPTS_TO_TRY = 3;
@@ -92,90 +93,15 @@ export function sanitizeFilesystemSegment(value) {
   return String(value).replace(/[^a-zA-Z0-9.-]/g, '_');
 }
 
-// Marks a test version, weakest first. "a" and "b" only count with a number (4.6.0b1).
-const TEST_VERSION_STAGES = [
-  /test(?:net|ing)?/,
-  /(?:pre)?alpha|a(?=\d)|dev|nightly/,
-  /beta|b(?=\d)/,
-  /rc|pre[- ]?release|preview|pre/
-].map((words) => new RegExp(`(?:^|[^a-z])(?:${words.source})[-. ]?(\\d*)(?![0-9a-z])`, 'i'));
-
-// The numbers after X.Y.Z. Skips a number that runs into other letters than a
-// test version (0.17.0.1rc1), like a commit hash.
-const MORE_NUMBERS =
-  /^((?:\.\d+)*)(-\d+(?:[.-]\d+)*)?(?=$|[^0-9a-z]|(?:rc|beta|alpha|pre|nightly|[ab])\d*(?![0-9a-z]))/i;
-
-function parseTestStage(rest) {
-  for (const [stage, pattern] of TEST_VERSION_STAGES.entries()) {
-    const match = rest.match(pattern);
-    if (match) return [stage, Number(match[1])];
-  }
-  return [TEST_VERSION_STAGES.length, 0];
-}
-
-/**
- * Split a version string into what decides its order. Handles prefixes like
- * "v" and "refs/tags/".
- *   numbers: the numbers between dots, "2.0.17.2" -> [2, 0, 17, 2]
- *   build:   the numbers after a dash, "1.3.0-3" -> [3]
- *   date:    the Bitcoin Knots date, "29.3.knots20260508" -> [20260508]
- *   stage:   test versions (rc, beta, testnet, ...) rank below the final release
- * Any other text is a label or an edition ("1.5.3Q", "7.14.3-BTC only") and is
- * left out, so it never makes a version newer or older.
- */
-export function parseVersionComponents(version) {
-  // A slash inside a label is no path: "26.08.0 - Yahboom/Cube".
-  const normalized = String(version).replace(/^(?!v?\d).*\//i, '').replace(/^v/i, '');
-  if (!normalized) {
-    return null;
-  }
-
-  const [leading] = normalized.match(/^\d+(?:\.\d+){0,2}/) ?? [];
-  if (leading === undefined) {
-    return {
-      numbers: normalized.split('.').map((part) => parseInt(part, 10) || 0),
-      build: [],
-      date: [],
-      stage: parseTestStage(normalized)
-    };
-  }
-
-  let rest = normalized.slice(leading.length);
-  const [more, dots, dashes = ''] = rest.match(MORE_NUMBERS) ?? ['', ''];
-  rest = rest.slice(more.length);
-  const date = rest.match(/^\.?knots(\d{8})/i);
-
-  return {
-    numbers: `${leading}${dots}`.split('.').map(Number),
-    build: dashes.split(/[.-]/).filter(Boolean).map(Number),
-    date: date ? [Number(date[1])] : [],
-    stage: parseTestStage(rest)
-  };
-}
-
 /** First numeric component of a version (the major release line). */
 export function getVersionMajor(version) {
   return parseVersionComponents(version)?.numbers[0] ?? null;
 }
 
-// Compare two versions, see parseVersionComponents for the order of the parts.
+// The order is oldestFirst's, the sign is the other way round:
 // Returns 1 when b is newer than a, -1 when a is newer, 0 when equal.
 export function compareVersions(a, b) {
-  const pa = parseVersionComponents(a);
-  const pb = parseVersionComponents(b);
-
-  if (!pa || !pb) {
-    return 0;
-  }
-
-  for (const key of ['numbers', 'build', 'date', 'stage']) {
-    for (let i = 0; i < Math.max(pa[key].length, pb[key].length); i++) {
-      const aNumber = pa[key][i] ?? 0;
-      const bNumber = pb[key][i] ?? 0;
-      if (aNumber !== bNumber) return aNumber < bNumber ? 1 : -1;
-    }
-  }
-  return 0;
+  return oldestFirst(b, a);
 }
 
 /**

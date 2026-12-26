@@ -29,6 +29,11 @@ describe('newestVerifications', () => {
     assert.deepEqual({ version, verdict, verifiers, against, date }, { version: '1.10.0', verdict: 'reproducible', verifiers: 2, against: 1, date: 20 });
   });
 
+  test('a release is newer than its test version', () => {
+    const v = newestVerifications([ev('a', 'blue', '13.2.6-rc1', 'ftbfs', 1), ev('a', 'blue', '13.2.6', 'reproducible', 2)], wallets).get(blue);
+    assert.equal(v.version, '13.2.6');
+  });
+
   test('not reproducible outranks failed to build; a verifier with both counts once', () => {
     const v = newestVerifications([ev('a', 'blue', '1', 'ftbfs', 1), ev('a', 'blue', '1', 'not_reproducible', 2)], wallets).get(blue);
     assert.equal(v.verdict, 'not_reproducible');

@@ -10,6 +10,7 @@
 
 import { verificationDraftKind } from './nostr-constants.mjs';
 import { getFirstTagValue, getStatusText } from './verifications_common.mjs';
+import { oldestFirst } from './version-order.mjs';
 
 // The digits of a version: "android-v2.8.4" -> "2.8.4", "v1.4.0-beta1" -> "1.4.0-beta1".
 export function versionCore(s) {
@@ -60,13 +61,9 @@ export function normalizeVersionName(version) {
 export function compareVersionNames(a, b) {
   const na = normalizeVersionName(a);
   const nb = normalizeVersionName(b);
-  const partsA = na.split('.').map(part => parseInt(part, 10) || 0);
-  const partsB = nb.split('.').map(part => parseInt(part, 10) || 0);
-  for (let i = 0; i < Math.max(partsA.length, partsB.length); i++) {
-    const diff = (partsA[i] || 0) - (partsB[i] || 0);
-    if (diff !== 0) {
-      return diff;
-    }
+  const order = oldestFirst(na, nb);
+  if (order !== 0) {
+    return order;
   }
   const preA = /[-+]/.test(na);
   const preB = /[-+]/.test(nb);

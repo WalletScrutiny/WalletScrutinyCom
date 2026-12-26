@@ -61,6 +61,8 @@ test('newestReproduced: the listing\'s own newest, whatever the order', () => {
   assert.equal(newestReproduced(electrum, 'other'), null);
   assert.equal(newestReproduced({ releases: [{ ref: '4.8.4' }] }, 'electrum'), null, 'analysed is not reproduced');
   assert.equal(newestReproduced(null, 'electrum'), null);
+  const zeus = { releases: ['v13.2.6-rc1', 'v13.2.6', 'v13.2.5'].map(ref => rel(ref, ['app.zeusln.zeus', 'android', ref.slice(1)])) };
+  assert.equal(newestReproduced(zeus, 'app.zeusln.zeus').version, '13.2.6', 'a release is newer than its rc');
 });
 
 test('reviewedVersion: the greater of the page\'s version and the newest reproduced one', () => {

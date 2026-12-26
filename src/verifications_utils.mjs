@@ -55,6 +55,7 @@ import {
   buildVerificationHashTags,
 } from './asset-utils.mjs';
 import { formatDate } from './format-utils.mjs';
+import { oldestFirst } from './version-order.mjs';
 import { getNostrProfile } from './nostr-profile.mjs';
 import {
   saveEventsToIDB,
@@ -1662,19 +1663,6 @@ function doDraftVerificationAction(draftVerificationEventId, action) {
   }
 }
 
-// Helper to compare semantic versions like "1.2.3"
-function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const na = pa[i] || 0;
-    const nb = pb[i] || 0;
-    if (na > nb) return 1;
-    if (na < nb) return -1;
-  }
-  return 0;
-}
-
 // Events grouped by their `i` (appId) tag, in the same order as a walk over
 // `verifications.values()` then `assets.values()`. The search dropdown looks
 // up one app per rendered row and two per sort comparison; without the index
@@ -1746,13 +1734,13 @@ function getMaxAssetVersion(getAllAssetInformationResult, appId = null, platform
       const platformFromTag = getFirstTagValue(asset, 'platform');
       const platformMatches = !platform || isSamePlatform(platform, platformFromTag);
       if (version && platformMatches) {
-        if (!maxVersion || compareVersions(version, maxVersion) > 0) {
+        if (!maxVersion || oldestFirst(version, maxVersion) > 0) {
           maxVersion = version;
           maxDate = formatDate(asset.created_at, true);
         }
 
         const status = getFirstTagValue(asset, 'status');
-        if (status === 'reproducible' && (!verifiedVersion || compareVersions(version, verifiedVersion) > 0)) {
+        if (status === 'reproducible' && (!verifiedVersion || oldestFirst(version, verifiedVersion) > 0)) {
           verifiedVersion = version;
           verifiedDate = formatDate(asset.created_at, true);
         }
@@ -1801,7 +1789,7 @@ function findLastVerificationStatus(verifications, platform) {
     const version = getFirstTagValue(asset, 'version', null);
     const platformFromTag = getFirstTagValue(asset, 'platform');
     if (version && isSamePlatform(platform, platformFromTag)) {
-      if (!maxVersion || compareVersions(version, maxVersion) > 0) {
+      if (!maxVersion || oldestFirst(version, maxVersion) > 0) {
         verification = asset;
         maxVersion = version;
       }
