@@ -8,6 +8,7 @@
 @use "build-verifications";
 @use "vuln-news";
 @use "build-log";
+@use "build-recording";
 @use "user-profile";
 
 // The "Dependencies" and "Known vulnerabilities" steps of a wallet page stay

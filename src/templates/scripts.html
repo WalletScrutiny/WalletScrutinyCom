@@ -41,6 +41,9 @@
 {% include_cached scripts-base.html %}
 <script type="text/javascript" src="{{ site.baseurl }}/dist/<%= bundlePath('site_main') %>"></script>
 
+{% if page.build_recording %}
+<script type="text/javascript" defer src="{{ site.baseurl }}/dist/<%= bundlePath('build_recording') %>"></script>
+{% endif %}
 {% if page.url == "/" %}
 <script type="text/javascript" src="{{ site.baseurl }}/assets/js/searchWallets.js?v={{ 'assets/js/searchWallets.js' | file_digest }}"></script>
 <script type="text/javascript" src="{{ site.baseurl }}/assets/js/landingPageWalletGrid.js"></script>

@@ -131,6 +131,8 @@ module.exports = (env, argv) => {
         import: ['./src/opinions/moderation-page-boot.mjs'],
         dependOn: ['dom_sanitization', 'verifications_data'],
       },
+      // The player of _includes/build-recording.html; only pages with one load it.
+      build_recording: ['./src/build-recording.mjs'],
     },
     output: {
       filename: argv.mode === 'production' ? '[name].[contenthash].bundle.min.js' : '[name].bundle.min.js',
