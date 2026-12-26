@@ -90,7 +90,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
       'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
       'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
       'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
-      'io.nunchuk.android']);
+      'io.nunchuk.android', 'com.cypherstack.stackwallet']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
     assert.equal(isTrustedVerifierEvent(event('world.bitkey.app')), true);
     assert.equal(isTrustedVerifierEvent(event('keystone3.pro')), true);
@@ -120,6 +120,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('com.cakewallet.cupcake')), true);
     assert.equal(isTrustedVerifierEvent(event('trezorSafe5')), true);
     assert.equal(isTrustedVerifierEvent(event('io.nunchuk.android')), true);
+    assert.equal(isTrustedVerifierEvent(event('com.cypherstack.stackwallet')), true);
     assert.equal(isTrustedVerifierEvent(event('org.electrum.electrum')), false);
     assert.equal(isTrustedVerifierEvent(event('com.wallet.crypto.trustapp')), false);
   });
