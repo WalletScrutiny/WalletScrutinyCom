@@ -246,6 +246,8 @@ describe('compareVersions', () => {
       ['9.29.0 - Multi', '9.29.0-Btc-Only'],
       ['0.6.3341 (Multi)', '0.6.3341'], // Cypherock
       ['2.13.0-BTC only (Revision A+B)', '2.13.0'], // Trezor Safe 3
+      ['2.13.2 - T2B1', '2.13.2'], // Trezor model names
+      ['2.13.2 (T3B1)', '2.13.2'],
       ['7.10.0-base', '7.10.0'],
       ['0.50.1', '0.50.1-FDROID'], // Unstoppable
       ['v2.16.7.bdd9', '2.16.7'], // D'CENT

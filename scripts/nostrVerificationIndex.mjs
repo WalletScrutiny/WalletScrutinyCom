@@ -1,21 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import { oldestFirst } from '../src/version-order.mjs';
 
 const VERIFICATION_KIND = 30301;
 const CLIENT_TAG = 'WalletScrutiny.com';
 const DESKTOP_PLATFORMS = new Set(['linux', 'windows', 'macos']);
-
-function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const na = pa[i] || 0;
-    const nb = pb[i] || 0;
-    if (na > nb) return 1;
-    if (na < nb) return -1;
-  }
-  return 0;
-}
 
 function getFirstTagValue(event, tagName) {
   return event.tags.find(tag => tag[0] === tagName)?.[1];
@@ -85,7 +74,7 @@ export function buildVerificationIndex(projectRoot = process.cwd()) {
     }
 
     const history = [...byVersion.values()]
-      .sort((a, b) => compareVersions(a.version, b.version))
+      .sort((a, b) => oldestFirst(a.version, b.version))
       .map(entry => entry.status);
 
     if (history.length > 0) {
