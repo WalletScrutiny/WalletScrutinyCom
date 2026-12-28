@@ -5,8 +5,8 @@ authors:
 - danny
 released: 2026-11-04
 discontinued: 
-updated: 2026-11-26
-version: 0.4.1
+updated: 2026-12-02
+version: 0.5.1
 binaries: https://github.com/amisatoshi/icebox/releases
 provider: Blockchainology
 providerWebsite: https://www.blockchainology.co.uk
@@ -15,10 +15,18 @@ repository: https://github.com/amisatoshi/icebox
 bugbounty: 
 meta: ok
 verdict: sourceavailable
-date: 2026-11-26
+date: 2026-12-28
 twitter: weareblockchain
 social: 
-builds: 
+builds:
+- arch: x86_64-linux-gnu
+  types:
+    deb:
+    - Icebox_*_amd64.deb
+    rpm:
+    - Icebox-*.x86_64.rpm
+    appimage:
+    - Icebox_*_amd64.AppImage
 features:
 - companion
 - customNode
@@ -54,7 +62,7 @@ Blockchainology as its company, and Blockchainology posted the
 of Frostsnap.
 
 The project is young. The repository was created in October 2026, the first release came out on
-2026-11-04, and every release so far is marked as a pre-release. The README says "early and
+2026-11-04, and every release before 0.5.1 is marked as a pre-release. The README says "early and
 unaudited" and asks users to try it with test coins first.
 
 ## The keys
