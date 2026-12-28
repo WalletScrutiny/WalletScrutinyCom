@@ -195,6 +195,19 @@ describe('getMaxAssetVersion', () => {
     assert.equal(newest.lastVerifiedVersion, '3.22.0');
   });
 
+  test('names the reproduced version by its newest reproducible result, whatever is read first', () => {
+    const result = (version, created_at, hash) => makeVerification({
+      appId: 'com.app', platform: 'hardware', version, created_at, extraTags: [['status', 'reproducible'], ['x', hash]],
+    });
+    const universal = result('2.13.1-Universal', 100, HASH_A);
+    const btcOnly = result('2.13.1-BTC only', 200, HASH_B);
+    for (const verifications of [[universal, btcOnly], [btcOnly, universal]]) {
+      const newest = getMaxAssetVersion(makeAssetInfo({ verifications }));
+      assert.equal(newest.lastVerifiedVersion, '2.13.1-BTC only');
+      assert.equal(newest.lastVersion, '2.13.1-BTC only');
+    }
+  });
+
   test('filters by app id when provided', () => {
     const info = makeAssetInfo({
       verifications: [
