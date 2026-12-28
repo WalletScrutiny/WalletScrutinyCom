@@ -4,6 +4,7 @@
 // repository, with the release tags it affects. No DOM here, so the unit
 // tests can run it.
 import { SEVERITY_ORDER } from './dependencies-panel-model.mjs';
+import { oldestFirst } from './version-order.mjs';
 
 // -1, 0 or 1; numbers compare as numbers (4.10.0 after 4.9.1).
 export function compareVersions(a, b) {
@@ -40,7 +41,7 @@ export function newestReproduced(app, appId, platform = null) {
     const listing = (release.reproducedFor || []).find(l => l.appId === appId && (!platform || l.platform === platform));
     if (!listing || !release.ref) continue;
     const version = listing.version || release.ref;
-    if (!newest || compareVersions(plain(version), plain(newest.version)) > 0) newest = { version, ref: release.ref };
+    if (!newest || oldestFirst(plain(version), plain(newest.version)) > 0) newest = { version, ref: release.ref };
   }
   return newest;
 }
@@ -53,7 +54,7 @@ export function newestReproduced(app, appId, platform = null) {
 export function reviewedVersion(app, pageVersion, { appId = null, platform = null } = {}) {
   const page = String(pageVersion ?? '').trim();
   const reproduced = appId ? newestReproduced(app, appId, platform) : null;
-  if (reproduced && (!page || compareVersions(plain(reproduced.version), plain(page)) >= 0)) {
+  if (reproduced && (!page || oldestFirst(plain(reproduced.version), plain(page)) >= 0)) {
     return String(reproduced.ref).replace(/^v(?=\d)/i, '');
   }
   return page || null;

@@ -7,6 +7,7 @@ import { assetBundleRegistrationKind, verificationKind, verificationDraftKind } 
 import { formatDate } from "./format-utils.mjs";
 import { createStatusPillMark, getStatusText } from "./assets-table-utils.mjs";
 import { getFirstTagValue } from "./verifications_common.mjs";
+import { oldestFirst } from "./version-order.mjs";
 import {
   mergeBundleAssetRows,
   getRowLookupHashes,
@@ -514,25 +515,14 @@ export function paintMainAssetsTable({
 
   if (sortByVersion) {
     sortedItems.sort((a, b) => {
-      let versionA = getFirstTagValue(a.items[0], 'version');
-      let versionB = getFirstTagValue(b.items[0], 'version');
-      versionA = versionA.replace(/^[vV]/, '');
-      versionB = versionB.replace(/^[vV]/, '');
+      const versionA = getFirstTagValue(a.items[0], 'version');
+      const versionB = getFirstTagValue(b.items[0], 'version');
       const hasVaryA = versionA.includes('VARY');
       const hasVaryB = versionB.includes('VARY');
       if (hasVaryA !== hasVaryB) {
         return hasVaryB ? 1 : -1;
       }
-      const partsA = versionA.split('.').map(part => parseInt(part) || 0);
-      const partsB = versionB.split('.').map(part => parseInt(part) || 0);
-      for (let i = 0; i < Math.max(partsA.length, partsB.length); i++) {
-        const numA = partsA[i] || 0;
-        const numB = partsB[i] || 0;
-        if (numA !== numB) {
-          return numB - numA;
-        }
-      }
-      return 0;
+      return oldestFirst(versionB, versionA);
     });
   } else {
     sortedItems.sort((a, b) => new Date(b.items[0].created_at) - new Date(a.items[0].created_at));

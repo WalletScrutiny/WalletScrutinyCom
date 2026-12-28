@@ -58,6 +58,12 @@ describe('compareVersionNames', () => {
       ['v13.2.1', '13.2.2-beta1', '13.2.2-rc1', '13.2.2', '13.2.3-alpha1', '13.10.0'],
     );
   });
+
+  test('a number after a dash is a newer build, an edition is not', () => {
+    // Verus: the page opened on 1.3.0 although 1.3.0-3 was out
+    assert.deepEqual(['1.3.0-3', '1.3.0', '1.3.0-1'].sort(compareVersionNames), ['1.3.0', '1.3.0-1', '1.3.0-3']);
+    assert.deepEqual(['7.14.3', '7.14.3-BTC only', '7.14.2'].sort(compareVersionNames), ['7.14.2', '7.14.3-BTC only', '7.14.3']);
+  });
 });
 
 describe('buildVersionTimeline', () => {

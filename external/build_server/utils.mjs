@@ -13,6 +13,7 @@ import {
   bundleHasFullVerification,
   getAssetBundleDedupKey,
 } from './asset-utils.mjs';
+import { oldestFirst, parseVersionComponents } from '../../src/version-order.mjs';
 
 const appInfoURL = 'https://walletscrutiny.com/api/buildServerInfo.json';
 export const MAX_SCRIPTS_TO_TRY = 3;
@@ -92,62 +93,15 @@ export function sanitizeFilesystemSegment(value) {
   return String(value).replace(/[^a-zA-Z0-9.-]/g, '_');
 }
 
-function parseVersionPart(part) {
-  const match = part.match(/^(\d+)(.*)$/);
-  if (match) {
-    return { numeric: parseInt(match[1], 10), suffix: match[2] };
-  }
-  return { numeric: 0, suffix: part };
-}
-
-/**
- * Normalize a version string into comparable numeric/suffix parts.
- * Handles prefixes like "v", "refs/tags/", and leading X.Y.Z blocks.
- */
-export function parseVersionComponents(version) {
-  let normalized = String(version).split('/').pop();
-  normalized = normalized.replace(/^v/i, '');
-
-  const semverMatch = normalized.match(/^(\d+\.\d+\.\d+)/);
-  if (semverMatch) {
-    normalized = semverMatch[1];
-  }
-
-  if (!normalized) {
-    return [];
-  }
-
-  return normalized.split('.').map(parseVersionPart);
-}
-
 /** First numeric component of a version (the major release line). */
 export function getVersionMajor(version) {
-  const parts = parseVersionComponents(version);
-  return parts.length > 0 ? parts[0].numeric : null;
+  return parseVersionComponents(version)?.numbers[0] ?? null;
 }
 
-// Helper to compare semantic versions like "1.2.3" or "1.3.5Q".
+// The order is oldestFirst's, the sign is the other way round:
 // Returns 1 when b is newer than a, -1 when a is newer, 0 when equal.
 export function compareVersions(a, b) {
-  const pa = parseVersionComponents(a);
-  const pb = parseVersionComponents(b);
-
-  if (pa.length === 0 || pb.length === 0) {
-    return 0;
-  }
-
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const aPart = pa[i] || { numeric: 0, suffix: '' };
-    const bPart = pb[i] || { numeric: 0, suffix: '' };
-
-    if (aPart.numeric < bPart.numeric) return 1;
-    if (aPart.numeric > bPart.numeric) return -1;
-
-    if (aPart.suffix !== bPart.suffix) {
-      return aPart.suffix.localeCompare(bPart.suffix);
-    }
-  }
-  return 0;
+  return oldestFirst(b, a);
 }
 
 /**
