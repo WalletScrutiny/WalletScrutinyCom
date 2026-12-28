@@ -180,6 +180,21 @@ describe('getMaxAssetVersion', () => {
     assert.ok(result.lastVerifiedVersionDate);
   });
 
+  test('names the version by its newest result; a registered file is no result', () => {
+    const result = (version, status, created_at, hash) => makeVerification({
+      appId: 'com.app', platform: 'hardware', version, created_at, extraTags: [['status', status], ['x', hash]],
+    });
+    const file = makeEvent({
+      kind: assetRegistrationKind, created_at: 900, tags: [['i', 'com.app'], ['version', '3.22.0 - Files'], ['x', HASH_C]],
+    });
+    const newest = getMaxAssetVersion(makeAssetInfo({
+      verifications: [result('3.22.0', 'reproducible', 100, HASH_A), result('3.22.0-BTC only', 'not_reproducible', 200, HASH_B)],
+      assets: [file],
+    }));
+    assert.equal(newest.lastVersion, '3.22.0-BTC only');
+    assert.equal(newest.lastVerifiedVersion, '3.22.0');
+  });
+
   test('filters by app id when provided', () => {
     const info = makeAssetInfo({
       verifications: [
@@ -351,6 +366,20 @@ describe('getLastVerificationStatusForAppId', () => {
     }));
     assert.equal(statusOf([['1.3.0-1', 'not_reproducible'], ['1.3.0-3', 'reproducible']]), 'reproducible');
     assert.equal(statusOf([['9.26.3', 'not_reproducible'], ['9.26.5 - Multi', 'reproducible']]), 'reproducible');
+  });
+
+  test('the newest result wins when several names are the same version, whatever is read first', () => {
+    const bare = created_at => makeVerification({
+      appId: 'com.app', platform: 'hardware', version: '3.22.0', created_at, extraTags: [['status', 'reproducible'], ['x', HASH_A]],
+    });
+    const label = created_at => makeVerification({
+      appId: 'com.app', platform: 'hardware', version: '3.22.0-BTC only', created_at, extraTags: [['status', 'not_reproducible'], ['x', HASH_B]],
+    });
+    const statusOf = verifications => getLastVerificationStatusForAppId('com.app', 'hardware', makeAssetInfo({ verifications }));
+    assert.equal(statusOf([bare(100), label(200)]), 'not_reproducible');
+    assert.equal(statusOf([label(200), bare(100)]), 'not_reproducible');
+    assert.equal(statusOf([bare(200), label(100)]), 'reproducible');
+    assert.equal(statusOf([label(100), bare(200)]), 'reproducible');
   });
 
   test('returns null without a matching verification', () => {

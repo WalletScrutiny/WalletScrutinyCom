@@ -272,6 +272,9 @@ describe('compareVersions', () => {
       ['16.0rc1', '16.0'], // Liana
       ['2.0.0rc3', '2.0.0'], // Bitcoin Safe
       ['0.6.0a2', '0.6.0'],
+      ['fw-v0.3.4b1', 'fw-v0.3.4'], // Portal's prefix
+      ['fw-v0.3.4a2', 'fw-v0.3.4'],
+      ['release-1.2b1', 'release-1.2'],
       ['4.6.0b1', '4.6.0'], // Electrum
       ['2.5.0-pre1', '2.5.0'], // Specter
       ['7.14.1 - Pre-Release', '7.14.1'], // KeepKey

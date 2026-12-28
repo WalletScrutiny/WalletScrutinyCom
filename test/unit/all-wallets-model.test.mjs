@@ -34,6 +34,17 @@ describe('newestVerifications', () => {
     assert.equal(v.version, '13.2.6');
   });
 
+  test('the name with the newest result wins when several names are the same version', () => {
+    const newest = (bareDate, labelDate) => newestVerifications([
+      ev('a', 'blue', '3.22.0', 'reproducible', bareDate),
+      ev('a', 'blue', '3.22.0-BTC only', 'not_reproducible', labelDate),
+    ], wallets).get(blue);
+    assert.equal(newest(100, 200).version, '3.22.0-BTC only');
+    assert.equal(newest(100, 200).verdict, 'not_reproducible');
+    assert.equal(newest(200, 100).version, '3.22.0');
+    assert.equal(newest(200, 100).verdict, 'reproducible');
+  });
+
   test('not reproducible outranks failed to build; a verifier with both counts once', () => {
     const v = newestVerifications([ev('a', 'blue', '1', 'ftbfs', 1), ev('a', 'blue', '1', 'not_reproducible', 2)], wallets).get(blue);
     assert.equal(v.verdict, 'not_reproducible');

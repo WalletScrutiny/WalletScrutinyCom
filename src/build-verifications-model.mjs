@@ -10,7 +10,7 @@
 
 import { verificationDraftKind } from './nostr-constants.mjs';
 import { getFirstTagValue, getStatusText } from './verifications_common.mjs';
-import { oldestFirst } from './version-order.mjs';
+import { oldestFirst, oldestResultFirst } from './version-order.mjs';
 
 // The digits of a version: "android-v2.8.4" -> "2.8.4", "v1.4.0-beta1" -> "1.4.0-beta1".
 export function versionCore(s) {
@@ -78,8 +78,9 @@ function isDraft(event) {
 }
 
 /**
- * Every version of the wallet, oldest first, each with its builds and the verifications of
- * them. Rows without a version tag have no place on a timeline and are left out.
+ * Every version of the wallet, oldest first (names of the same version by their newest
+ * verification), each with its builds and the verifications of them. Rows without a version
+ * tag have no place on a timeline and are left out.
  *
  * @param {Array<{ sha256: string, summary: object }>} rows the assets table's rows, each with
  *   the `summary` paintMainAssetsTable attaches
@@ -129,7 +130,8 @@ export function buildVersionTimeline(rows) {
     version.prerelease = /alpha|beta|-rc/i.test(version.name);
     Object.assign(version, splitVersionName(version.name));
   }
-  timeline.sort((a, b) => compareVersionNames(a.name, b.name));
+  const order = version => ({ version: version.name, resultAt: version.verifications[0]?.created_at });
+  timeline.sort((a, b) => oldestResultFirst(order(a), order(b)) || compareVersionNames(a.name, b.name));
   return timeline;
 }
 
