@@ -1765,6 +1765,7 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
   const claimedWalletVersion = returnParamsFromCompilationJob.claimedWalletVersion;
   const content = buildVerificationContent({
     verdict,
+    platform,
     version: newWalletVersion,
     architecture,
     type,

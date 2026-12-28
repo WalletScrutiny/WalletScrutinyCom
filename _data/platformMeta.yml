@@ -63,14 +63,16 @@ iphone:
     As a result, iPhone app reproducibility was an open question.
     
     
-    We asked around. Several years passed. Nobody could reproduce any iPhone
-    app.
-    
-    
-    At this point, we shift the burden of proof onto the providers (or Apple).
-    If you want people to trust your app (or platform), explain how it can be
-    audited.
-  notes: Apple does not make it possible for us to audit wallet apps from the App Store even when the wallet source-code is publicly available.
+    Several years passed before the first iPhone app was reproduced, in 2026.
+    Few apps are prepared for it yet.
+
+
+    For iPhone, "reproducible" says less than for Android. Apple encrypts the
+    app's code, so we compare our build with the hashes in Apple's signature.
+    A match protects you from a wallet provider who ships something other than
+    the public source code. It does not protect you from Apple, and you cannot
+    check which code is on your own iPhone.
+  notes: For iPhone apps, "reproducible" protects you from the wallet provider, not from Apple.
   verdicts:
     - wip
     - fake

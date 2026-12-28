@@ -11,9 +11,10 @@ permalink: /reproduced/
 
 <div id="reproduced-panel-wallets" role="tabpanel" aria-labelledby="reproduced-tab-wallets">
   <p class="reproduced__intro">
-    Wallet versions that verifiers rebuilt from source and found identical to the published app,
+    Wallet versions that verifiers rebuilt from source and found to match the published app,
     newest first. Each result is a signed verification on Nostr; the date is when the version was
-    first reproduced. <a href="/verifications/">How verifications work</a>.
+    first reproduced. For iPhone apps, a match protects you from the wallet provider,
+    <a href="/verifications/#iphone">not from Apple</a>. <a href="/verifications/">How verifications work</a>.
   </p>
   <div id="reproducedWallets" class="reproduced">
     <p class="reproduced__status">Loading…</p>

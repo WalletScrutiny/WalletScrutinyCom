@@ -55,6 +55,12 @@ describe('buildVerificationContent', () => {
     assert.match(buildVerificationContent({ ...base, verdict: 'ftbfs' }), /^\*\*Failed to build\.\*\* We could not build version 1\.2\.3 from/);
   });
 
+  test('an iPhone match names the copy our server downloaded and Apple\'s hashes, not what users download', () => {
+    const [headline] = buildVerificationContent({ ...base, verdict: 'reproducible', platform: 'iphone' }).split('\n');
+    assert.equal(headline, '**Reproducible.** We built version 1.2.3 from its public source code and it matches the copy our server downloaded from the App Store, going by the code hashes in Apple\'s signature.');
+    assert.ok(buildVerificationContent({ ...base, verdict: 'reproducible', platform: 'android' }).includes('got the same app users download.'));
+  });
+
   test('lists every official file hash when there are several', () => {
     const content = buildVerificationContent({ ...base, verdict: 'reproducible', hashes: ['aa', 'bb'] });
     assert.ok(content.includes('**Official files (SHA-256):**\n- `aa`\n- `bb`'));

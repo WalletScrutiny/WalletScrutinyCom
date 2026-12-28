@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { marked } from 'marked';
 
-import { fillReportAuthors, rewriteLegacyReport, shortenReportHashes, tidyBuildServerReport } from '../../src/build-server-report.mjs';
+import { correctIphoneReport, fillReportAuthors, rewriteLegacyReport, shortenReportHashes, tidyBuildServerReport } from '../../src/build-server-report.mjs';
 
 const HASH = '748c84c0ff5457b9b6a426a456984f0efbe78fb926f1b86d4e6c1ea146f74318';
 const BASED_ON = '6dbdacbeff5ebdcfbcaf7e54320749a887af6ed34796053d1a0b6cf1b0b76c07';
@@ -79,6 +79,20 @@ describe('tidyBuildServerReport', () => {
     const mine = '<details>\n<summary>Other information</summary>\n\nI ran - Command: x myself.\n\n</details>';
     assert.equal(tidyBuildServerReport(mine), mine);
     assert.equal(tidyBuildServerReport('I built it and it matches.'), 'I built it and it matches.');
+  });
+});
+
+describe('correctIphoneReport', () => {
+  test('an iPhone report does not say users download the same app', () => {
+    const corrected = correctIphoneReport(REPORT, 'iphone');
+    assert.ok(corrected.startsWith('**Reproducible.** We built version 2026.11.2 (1) from its public source code and it matches the copy our server downloaded from the App Store, going by the code hashes in Apple\'s signature.\n\n**Official app'));
+    assert.equal(corrected.split('\n').slice(1).join('\n'), REPORT.split('\n').slice(1).join('\n'));
+    assert.equal(correctIphoneReport(corrected, 'iphone'), corrected);
+  });
+
+  test('other platforms and other reports are left alone', () => {
+    assert.equal(correctIphoneReport(REPORT, 'android'), REPORT);
+    assert.equal(correctIphoneReport('I built it and got the same app users download.', 'iphone'), 'I built it and got the same app users download.');
   });
 });
 
