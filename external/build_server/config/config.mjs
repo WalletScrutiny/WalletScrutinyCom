@@ -77,8 +77,10 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // alone and could call it reproducible, although nobody can rebuild its thd89
 // part (Danny, 2026-12-25). The older Specter Shield script packs the
 // bootloader into the upgrade file, unlike the official 1.10.5 file, so it
-// would call a matching file not_reproducible.
-export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield'];
+// would call a matching file not_reproducible. The older Cosmostation script
+// gave wrong ftbfs results for three versions, as its image lacks an Android SDK
+// that they need (Danny, 2026-12-28).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
