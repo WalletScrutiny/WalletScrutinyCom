@@ -609,15 +609,20 @@ function matchPattern(fileName, pattern) {
 }
 
 export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY, newestOnlyAppIds = NEWEST_SCRIPT_ONLY_APP_IDS) {
-  // No older script as a fallback for these apps (see config.mjs).
-  limit = newestOnlyAppIds.includes(appId) ? 1 : limit;
   const scriptsToReproduce = verificationsWithBuildShFiles
     .filter(verification => (
       getFirstTagValue(verification.verification, 'i') === appId &&
       getFirstTagValue(verification.verification, 'platform') === platform
     ))
     .sort((a, b) => b.verification.created_at - a.verification.created_at);
-  const limitedScriptsToReproduce = scriptsToReproduce.slice(0, limit);
+  // No older script as a fallback for these apps (see config.mjs). Without a
+  // limit, for the APK signer match, every verification with the newest script
+  // stays, as each can be on an APK with another signer (GitHub, Google Play).
+  const newestOnly = newestOnlyAppIds.includes(appId);
+  const newestScriptId = scriptsToReproduce[0]?.buildShFileEvent.id;
+  const limitedScriptsToReproduce = scriptsToReproduce
+    .filter(({ buildShFileEvent }) => !newestOnly || buildShFileEvent.id === newestScriptId)
+    .slice(0, newestOnly && Number.isFinite(limit) ? 1 : limit);
 
   appLog.info(
     `     - found ${scriptsToReproduce.length} scripts to reproduce appId=${appId}, platform=${platform}; ` +

@@ -38,6 +38,7 @@ import {
   bundleHasFullVerification,
   getAssetBundleDedupKey,
 } from '../asset-utils.mjs';
+import { selectCandidatesBySigner } from '../apk-signer.mjs';
 
 const debugBuildDir = fileURLToPath(new URL('../build_server_build_dir', import.meta.url));
 const tempDirs = [];
@@ -812,18 +813,38 @@ describe('getScriptsToReproduce', () => {
   });
 
   test('keeps only the newest script for an app without script fallback', () => {
-    const candidates = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
+    const candidates = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
       makeCandidate({ appId, platform: 'hardware', version: String(n), created_at: n, id: `${appId}-${n}` })));
-    // The two OneKey devices, Specter Shield and Cosmostation, as config.mjs lists them.
+    // The two OneKey devices, Specter Shield, Cosmostation and Stack Wallet, as config.mjs lists them.
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.classic.1s', 'hardware').map(r => r.verification.id), ['onekey.classic.1s-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware').map(r => r.verification.id), ['onekey.pro-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'specter.shield', 'hardware').map(r => r.verification.id), ['specter.shield-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'wannabit.io.cosmostaion', 'hardware').map(r => r.verification.id), ['wannabit.io.cosmostaion-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'com.cypherstack.stackwallet', 'hardware').map(r => r.verification.id), ['com.cypherstack.stackwallet-4']);
     // Also when the caller asks for every script.
     assert.equal(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware', Infinity).length, 1);
     // Every other app keeps its three scripts.
     assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware').map(r => r.verification.id), ['a-4', 'a-3', 'a-2']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'a', 'hardware', 3, ['a']).map(r => r.verification.id), ['a-4']);
+  });
+
+  test('an app without script fallback keeps every verification with the newest script', async () => {
+    const appId = 'com.cypherstack.stackwallet';
+    const candidate = (id, created_at, script) => ({
+      verification: makeVerification({ appId, platform: 'android', version: id, created_at, id }),
+      buildShFileEvent: makeEvent({ id: script })
+    });
+    // Google Play and GitHub sign with different keys, and one script covers both.
+    const signers = { play: 'google', github: 'developer', old: 'developer' };
+    const candidates = [candidate('old', 1, 'v1'), candidate('github', 2, 'v2'), candidate('play', 3, 'v2')];
+    const kept = getScriptsToReproduce(candidates, appId, 'android', Infinity);
+    assert.deepEqual(kept.map(r => r.verification.id), ['play', 'github']);
+    for (const signer of ['google', 'developer']) {
+      const selected = await selectCandidatesBySigner(kept, signer, async v => signers[v.id], 3);
+      assert.deepEqual(selected.map(r => r.buildShFileEvent.id), ['v2']);
+    }
+    // With a limit, without a signer match, the script comes once.
+    assert.deepEqual(getScriptsToReproduce(candidates, appId, 'android').map(r => r.verification.id), ['play']);
   });
 });
 
@@ -844,7 +865,7 @@ describe('filterVerificationsWithBuildScripts', () => {
   };
 
   test('an older script does not pass for the newest when the relays leave out a file', async () => {
-    for (const appId of ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion']) {
+    for (const appId of ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet']) {
       assert.deepEqual(await scripts(appId, [1, 2, 3]), [`${appId}-3`]);
       // The newest script is missing: no script this round, not the one before it.
       assert.deepEqual(await scripts(appId, [1, 2]), []);

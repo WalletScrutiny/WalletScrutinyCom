@@ -50,14 +50,15 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // Trezor Safe 5 for Carol's published verifications of them (Danny,
   // 2026-12-26), Nunchuk Android for its v0.6.0 script (Danny, 2026-12-26),
   // Specter DIY and Specter Shield for their shared v0.1.1 script (Danny,
-  // 2026-12-26), Cosmostation for its v0.2.0 script (Danny, 2026-12-28), and
-  // Ashigaru Desktop for its v0.1.1 script (Danny, 2026-12-28).
+  // 2026-12-26), Cosmostation for its v0.2.0 script (Danny, 2026-12-28),
+  // Ashigaru Desktop for its v0.1.1 script (Danny, 2026-12-28), and the Stack
+  // Wallet Android app for its v0.2.0 script (Danny, 2026-12-26).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
     'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
     'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
-    'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop'],
+    'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet'],
 };
 
 /**
@@ -80,8 +81,10 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // bootloader into the upgrade file, unlike the official 1.10.5 file, so it
 // would call a matching file not_reproducible. The older Cosmostation script
 // gave wrong ftbfs results for three versions, as its image lacks an Android SDK
-// that they need (Danny, 2026-12-28).
-export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion'];
+// that they need (Danny, 2026-12-28). The older Stack Wallet script (v0.1.13)
+// cannot build 2.7.5, as its Dart is too old, and would call it ftbfs (Danny,
+// 2026-12-28).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
