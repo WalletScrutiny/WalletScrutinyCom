@@ -34,6 +34,28 @@ test.describe('Navigation and read-only pages', () => {
     assertNoConsoleErrors();
   });
 
+  test('menu links hide in a narrow window and return in a wide one', async ({ page }, testInfo) => {
+    const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
+    const visibleLinks = page.locator('#site-nav .visible-links > *');
+    const toggle = page.locator('#site-nav .greedy-nav__toggle');
+
+    await page.goto('/about/');
+    const linksAtFullWidth = await visibleLinks.count();
+    expect(linksAtFullWidth).toBeGreaterThan(0);
+
+    for (const width of [390, 240]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(visibleLinks).toHaveCount(0);
+      await expect(toggle).toBeVisible();
+
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await expect(visibleLinks).toHaveCount(linksAtFullWidth);
+      await expect(toggle).toBeHidden();
+    }
+
+    assertNoConsoleErrors();
+  });
+
   test('methodology page loads static documentation', async ({ page }, testInfo) => {
     const assertNoConsoleErrors = attachConsoleGuards(testInfo, page);
 
