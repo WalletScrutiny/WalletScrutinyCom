@@ -64,7 +64,7 @@
 #   --yaml         COMPARISON_RESULTS.yaml to append a `build_lock:` block to (optional)
 set -u
 
-export WS_BUILDLOCK_VERSION="0.5.0"
+export WS_BUILDLOCK_VERSION="0.5.1"
 
 OUT="" SRC="" YAML="" APP_ID="" APP_VERSION="" PLATFORM="" COMMIT_FLAG=""
 GRADLE_HOMES=() PUB_CACHES=() CARGO_HOMES=()
@@ -128,6 +128,8 @@ for home in "${GRADLE_HOMES[@]}"; do
   # <group>/<artifact>/<version>/<sha1>/<file>, relative to the cache
   while IFS= read -r rel; do
     IFS=/ read -r group artifact version sha1 file <<< "$rel"
+    # Gradle names the folder without the hash's leading zeros (issue 1063)
+    printf -v sha1 '%40s' "$sha1"; sha1=${sha1// /0}
     sha256=$(sha256sum "$cache/$rel" | cut -d' ' -f1)
     printf '{"ecosystem":"gradle","name":%s,"version":%s,"file":%s,"sha1":%s,"sha256":"%s"}\n' \
       "$(json_str "$group:$artifact")" "$(json_str "$version")" "$(json_str "$file")" "$(json_str "$sha1")" "$sha256" >> "$ENTRIES"

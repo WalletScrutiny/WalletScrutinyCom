@@ -111,50 +111,39 @@ function initGreedyNavigation() {
     return;
   }
 
-  const breaks = [];
-
   function updateNav() {
-    const availableSpace = btn.classList.contains('hidden')
+    // The bar is only as wide as its content: put all links back to see how many fit.
+    vlinks.append(...hlinks.children);
+    btn.classList.add('hidden');
+
+    const availableSpace = () => (btn.classList.contains('hidden')
       ? elementWidth(nav)
-      : elementWidth(nav) - elementWidth(btn) - 30;
+      : elementWidth(nav) - elementWidth(btn) - 30);
 
-    if (elementWidth(vlinks) > availableSpace) {
-      breaks.push(elementWidth(vlinks));
-      const lastChild = vlinks.lastElementChild;
-      if (lastChild) {
-        hlinks.insertBefore(lastChild, hlinks.firstElementChild);
-      }
+    // The space can be negative in a very narrow window: stop when no link is left to move.
+    while (vlinks.childElementCount > 0 && elementWidth(vlinks) > availableSpace()) {
+      hlinks.prepend(vlinks.lastElementChild);
       btn.classList.remove('hidden');
-    } else {
-      if (breaks.length > 0 && availableSpace > breaks[breaks.length - 1]) {
-        const firstHidden = hlinks.firstElementChild;
-        if (firstHidden) {
-          vlinks.appendChild(firstHidden);
-        }
-        breaks.pop();
-      }
-
-      if (breaks.length < 1) {
-        btn.classList.add('hidden');
-        hlinks.classList.add('hidden');
-      }
     }
 
-    btn.setAttribute('count', String(breaks.length));
-
-    if (elementWidth(vlinks) > availableSpace) {
-      updateNav();
+    if (hlinks.childElementCount === 0) {
+      hlinks.classList.add('hidden');
+      btn.classList.remove('close');
     }
+    btn.setAttribute('count', String(hlinks.childElementCount));
   }
 
   let resizeScheduled = false;
+  let navWindowWidth = window.innerWidth;
   window.addEventListener('resize', () => {
-    if (resizeScheduled) {
+    // phones also fire this when the address bar hides, which changes only the height
+    if (resizeScheduled || window.innerWidth === navWindowWidth) {
       return;
     }
     resizeScheduled = true;
     requestAnimationFrame(() => {
       resizeScheduled = false;
+      navWindowWidth = window.innerWidth;
       updateNav();
     });
   });

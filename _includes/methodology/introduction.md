@@ -38,14 +38,16 @@ start, which probably is the case for some wallets, too.
   view, we hope to expand to cover licenses in the future, too.
 * **We do not** endorse the security of any wallet.
 * **We do not** guarantee that your version of the wallet is verified to match
-  the public code or the version that we investigated. A tool for that is under
-  development. If version 3.4.5 of your wallet is reproducible according to us
+  the public code or the version that we investigated. If version 3.4.5 of your
+  wallet is reproducible according to us
   then you might still have received a different version 3.4.5 than the one we
   reviewed. For example Google lets the developers slice the market by country,
   device brand
   and even individual users. You would have to compare the fingerprint of the
-  binary on your device with the one reported here. For hardware wallets it's even
-  harder to make general statements about the device you hold in hands.
+  binary on your device with the one reported here. Our
+  [Android app](/androidApp/) does that for you. On an iPhone it is not possible,
+  and a match there [does not protect you from Apple](/methodology/?faq).
+  For hardware wallets it's even harder to make general statements about the device you hold in hands.
 
 ## How verifications work
 

@@ -25,8 +25,8 @@ test('records every cached Gradle artifact with its hash, and the lockfiles the 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildlock-'));
   const cache = 'gh/caches/modules-2/files-2.1';
   write(root, {
-    [`${cache}/com.squareup.okio/okio/3.6.0/aaaa/okio-3.6.0.jar`]: 'jar bytes',
-    [`${cache}/com.squareup.okio/okio/3.6.0/bbbb/okio-3.6.0.pom`]: 'pom bytes',
+    [`${cache}/com.squareup.okio/okio/3.6.0/${'a'.repeat(40)}/okio-3.6.0.jar`]: 'jar bytes',
+    [`${cache}/com.squareup.okio/okio/3.6.0/${'b'.repeat(40)}/okio-3.6.0.pom`]: 'pom bytes',
     'gh/caches/modules-2/metadata-2.106/descriptors/x': 'not an artifact',
     'src/node_modules/.package-lock.json': '{}',
     'src/node_modules/a/node_modules/.package-lock.json': '{}', // nested, not the tree's
@@ -40,15 +40,30 @@ test('records every cached Gradle artifact with its hash, and the lockfiles the 
   assert.equal(r.status, 0, r.stderr);
   const lock = JSON.parse(fs.readFileSync(path.join(out, 'build-lock.json'), 'utf8'));
   assert.deepEqual(lock.artifacts, [
-    { ecosystem: 'gradle', name: 'com.squareup.okio:okio', version: '3.6.0', file: 'okio-3.6.0.jar', sha1: 'aaaa',
+    { ecosystem: 'gradle', name: 'com.squareup.okio:okio', version: '3.6.0', file: 'okio-3.6.0.jar', sha1: 'a'.repeat(40),
       sha256: crypto.createHash('sha256').update('jar bytes').digest('hex') },
-    { ecosystem: 'gradle', name: 'com.squareup.okio:okio', version: '3.6.0', file: 'okio-3.6.0.pom', sha1: 'bbbb',
+    { ecosystem: 'gradle', name: 'com.squareup.okio:okio', version: '3.6.0', file: 'okio-3.6.0.pom', sha1: 'b'.repeat(40),
       sha256: crypto.createHash('sha256').update('pom bytes').digest('hex') },
   ]);
   assert.deepEqual(lock.lockfiles, ['app/pubspec.lock', 'node_modules/.package-lock.json', 'rust/Cargo.lock']);
   assert.ok(fs.existsSync(path.join(out, 'lockfiles/rust/Cargo.lock')));
   const yamlText = fs.readFileSync(yamlFile, 'utf8');
   assert.match(yamlText, /^build_lock:\n  tool_version: .*\n  status: ok\n  gradle_artifacts: 2\n/);
+});
+
+test('a Gradle folder name without its leading zeros becomes the full sha1', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'buildlock-'));
+  const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
+  const files = { 'one.module': 'module 18', 'two.module': 'module 969' }; // one and two leading zeros
+  for (const [file, content] of Object.entries(files)) {
+    write(root, { [`gh/caches/modules-2/files-2.1/g/a/1/${sha1(content).replace(/^0+/, '')}/${file}`]: content });
+  }
+  const out = path.join(root, 'out');
+  const r = run(['--out', out, '--gradle-home', path.join(root, 'gh')]);
+  assert.equal(r.status, 0, r.stderr);
+  const rows = JSON.parse(fs.readFileSync(path.join(out, 'build-lock.json'), 'utf8')).artifacts;
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.equal(row.sha1, sha1(files[row.file]), row.file);
 });
 
 test('nothing to record is said out loud, and is still not a failure', () => {
@@ -109,7 +124,7 @@ test('schema 2: the flags and the checkout commit go into the file, and the uplo
   const lock = JSON.parse(text);
   assert.deepEqual(Object.keys(lock), ['schema', 'tool', 'version', 'appId', 'appVersion', 'platform', 'commit', 'generatedAt', 'lockfiles', 'jsLockfiles', 'artifacts']);
   assert.equal(lock.schema, 2);
-  assert.equal(lock.version, '0.5.0');
+  assert.equal(lock.version, '0.5.1');
   assert.deepEqual([lock.appId, lock.appVersion, lock.platform, lock.commit], ['com.example.wallet', '1.2.3', 'android', head]);
   const sha = crypto.createHash('sha256').update(text).digest('hex');
   assert.ok(r.stdout.includes(`=== Upload this file with the verification ===

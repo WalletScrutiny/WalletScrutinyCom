@@ -6,8 +6,12 @@
  * the same, so keep the two alike.
  */
 
+const REPRODUCED = 'and got the same app users download.';
+// Apple encrypts the code of App Store apps, so on iPhone we compare hashes Apple signed, of the copy our server got.
+const REPRODUCED_IPHONE = 'and it matches the copy our server downloaded from the App Store, going by the code hashes in Apple\'s signature.';
+
 const VERDICT_HEADLINES = {
-  reproducible: (subject) => `**Reproducible.** We built ${subject} from its public source code and got the same app users download.`,
+  reproducible: (subject, platform) => `**Reproducible.** We built ${subject} from its public source code ${platform === 'iphone' ? REPRODUCED_IPHONE : REPRODUCED}`,
   not_reproducible: (subject) => `**Not reproducible.** We built ${subject} from its public source code, and the result does not match the official app.`,
   ftbfs: (subject) => `**Failed to build.** We could not build ${subject} from its public source code.`
 };
@@ -38,6 +42,7 @@ function plainTextToMarkdown(text) {
  */
 export function buildVerificationContent({
   verdict,
+  platform,
   version,
   architecture,
   type,
@@ -61,7 +66,7 @@ export function buildVerificationContent({
   const variant = [architecture, type].filter(Boolean).join(' / ');
   const subject = `version ${version}${variant ? ` (${variant})` : ''}`;
   // Unknown verdicts (one old "warning") get no sentence rather than a wrong one.
-  const sections = [VERDICT_HEADLINES[verdict]?.(subject)].filter(Boolean);
+  const sections = [VERDICT_HEADLINES[verdict]?.(subject, platform)].filter(Boolean);
 
   const officialHashes = (hashes ?? []).filter(Boolean);
   if (officialHashes.length === 1) {
@@ -160,6 +165,16 @@ export function rewriteLegacyReport(report, tags = []) {
     buildDir,
     versionOverrideNote,
   });
+}
+
+/** An iPhone report from before the iPhone sentence existed, with that sentence. Any other report comes back unchanged. */
+export function correctIphoneReport(report, platform) {
+  const text = String(report ?? '');
+  const [headline] = text.split('\n', 1);
+  if (platform !== 'iphone' || !headline.startsWith('**Reproducible.** We built ') || !headline.endsWith(REPRODUCED)) {
+    return text;
+  }
+  return headline.slice(0, -REPRODUCED.length) + REPRODUCED_IPHONE + text.slice(headline.length);
 }
 
 const OTHER = '<summary>Other information</summary>';

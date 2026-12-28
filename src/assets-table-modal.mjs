@@ -5,7 +5,7 @@ import { formatDate } from "./format-utils.mjs";
 import { formatZapAmount, getStatusText, formatCommentDate, whenAllWalletsLoaded } from "./assets-table-utils.mjs";
 import { getFirstTagValue } from "./verifications_common.mjs";
 import { parseMarkdownToSafeHtml, prefetchMarked } from './marked-loader.mjs';
-import { fillReportAuthors, rewriteLegacyReport, shortenReportHashes, tidyBuildServerReport } from './build-server-report.mjs';
+import { correctIphoneReport, fillReportAuthors, rewriteLegacyReport, shortenReportHashes, tidyBuildServerReport } from './build-server-report.mjs';
 import { renderCommentsSection } from './assets-table-comments.mjs';
 import {
   getAssetTableResponse,
@@ -909,6 +909,10 @@ export async function showVerificationModal(sha256Hash, verificationId, appId, p
         el('span', { className: 'verification-self-attestation-badge' }, 'Self-attestation'),
         ' Signed by a developer of this app, as marked by WalletScrutiny admins. Not an independent reproduction.')
       : null,
+    isReproducible && verificationPlatform === 'iphone'
+      ? el('p', { className: 'verification-modal-platform-note' },
+        'This protects you from the wallet provider, ', el('a', { href: '/verifications/#iphone' }, 'not from Apple'), '.')
+      : null,
   ].filter(Boolean));
 
   /* -------------------- Toolbar: one row of quiet action chips -------------------- */
@@ -1057,7 +1061,7 @@ export async function showVerificationModal(sha256Hash, verificationId, appId, p
   }
 
   const itemContent = JSON.parse(verification.content).content;
-  const report = rewriteLegacyReport(itemContent, verification.tags) ?? itemContent;
+  const report = rewriteLegacyReport(itemContent, verification.tags) ?? correctIphoneReport(itemContent, verificationPlatform);
   const parsedMarkdown = shortenReportHashes(await parseMarkdownToSafeHtml(tidyBuildServerReport(report)));
 
   /* The report's tools: any diffoscope report, as chips above the text. */

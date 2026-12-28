@@ -23,7 +23,7 @@ const VERIFIED_GROUP = 'sourceAvailable';
 
 // The verdict verifiers gave a product's newest verified version, with what it means, and the color of the dependency verdict it matches
 const VERIFICATION_WORDS = {
-  reproducible: ['Reproducible', 'A verifier built its newest verified version from source and got the published app.'],
+  reproducible: ['Reproducible', 'A verifier built its newest verified version from source, and the result matches the published app.'],
   not_reproducible: ['Not reproducible', 'Verifiers built its newest verified version from source, and the result differs from the published app.'],
   ftbfs: ['Failed to build', 'Verifiers could not build its newest verified version from the source provided.'],
   [NOT_VERIFIED]: ['Not verified yet', 'No verifier has published a verdict on any version yet.'],
