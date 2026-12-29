@@ -6,6 +6,7 @@
 import { getFirstTagValue } from './verifications_common.mjs';
 import { normalizeVersionName, compareVersionNames } from './build-verifications-model.mjs';
 import { walletIndex } from './reproduced-wallets-model.mjs';
+import { oldestResultFirst } from './version-order.mjs';
 
 // A version's verdict, best first: one reproduction outranks a failure elsewhere, the way the
 // Asset Registry counts a file (assets-table-filters.mjs)
@@ -50,7 +51,9 @@ export function newestVerifications(verifications, wallets) {
   }
   const newest = new Map();
   for (const [wallet, versions] of byVersion) {
-    const entry = [...versions.values()].sort((a, b) => compareVersionNames(b.version, a.version))[0];
+    const order = entry => ({ version: entry.version, resultAt: entry.date });
+    const entry = [...versions.values()]
+      .sort((a, b) => oldestResultFirst(order(b), order(a)) || compareVersionNames(b.version, a.version))[0];
     const verdict = VERIFICATION_VERDICTS.find(v => entry.by[v].size);
     const all = new Set(VERIFICATION_VERDICTS.flatMap(v => [...entry.by[v]]));
     newest.set(wallet, {

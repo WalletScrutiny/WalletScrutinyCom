@@ -116,7 +116,9 @@ export function renderReproduced(root, { rows, summary }) {
     toCard: row => ({
       date: row.date, icon: iconNode(row.wallet), title: row.title, url: row.url, version: row.version, tag: row.platform,
       note: el('span', {}, verifiersNote(row),
-        row.against ? ` · ${plural(row.against, 'verifier', 'verifiers')} could not reproduce it` : null),
+        row.against ? ` · ${plural(row.against, 'verifier', 'verifiers')} could not reproduce it` : null,
+        ...row.againstOtherNames.map(other =>
+          ` · ${plural(other.verifiers, 'verifier', 'verifiers')} could not reproduce ${other.version} (${dayLabel(other.date)})`)),
     }),
     painted: shownRows => {
       if (typeof window !== 'undefined' && window.getNostrProfile) {

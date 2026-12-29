@@ -81,6 +81,20 @@ describe('buildVersionTimeline', () => {
     assert.equal(defaultVersionKey(timeline), '2.0.0');
   });
 
+  test('opens on the name with the newest result when several names are the same version', () => {
+    const opensOn = (...versions) => defaultVersionKey(buildVersionTimeline(versions.map(([version, created_at, kind], i) => row({
+      version,
+      sha256: [HASH_A, HASH_B][i],
+      attestations: created_at ? [verification({ id: version, created_at, kind })] : [],
+    }))));
+    assert.equal(opensOn(['3.22.0', 100], ['3.22.0-BTC only', 200]), '3.22.0-BTC only');
+    assert.equal(opensOn(['3.22.0', 200], ['3.22.0-BTC only', 100]), '3.22.0');
+    // registered files or a draft alone are no result
+    assert.equal(opensOn(['3.22.0', null], ['3.22.0-BTC only', 100]), '3.22.0-BTC only');
+    assert.equal(opensOn(['3.22.0', 200, verificationDraftKind], ['3.22.0-BTC only', 100]), '3.22.0-BTC only');
+    assert.equal(opensOn(['3.23.0', null], ['3.22.0', 100]), '3.23.0');
+  });
+
   test('keeps drafts apart from the published tally', () => {
     const timeline = buildVersionTimeline([
       row({ attestations: [verification({ id: 'd', kind: verificationDraftKind, status: 'not_reproducible' })] }),
