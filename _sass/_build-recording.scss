@@ -1,0 +1,290 @@
+@use "type-scale" as *;
+
+/* A build recording that plays in the page: _includes/build-recording.html and
+   src/build-recording.mjs. A terminal, so dark in both themes, in the palette of the
+   build log viewer (_build-log.scss), which also has the ANSI colours. */
+.build-recording {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #0f1117;
+  color: #d6dbe8;
+  box-shadow: 0 0 0 1px #262c3a, 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+}
+
+.build-recording__bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+  background: #161a24;
+  border-bottom: 1px solid #262c3a;
+}
+
+.build-recording__dots {
+  display: flex;
+  gap: 7px;
+
+  i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #353c4e;
+  }
+}
+
+.build-recording__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: $font-xs;
+  color: #9aa0b8;
+}
+
+.build-recording__stage {
+  position: relative;
+}
+
+.build-recording__screen {
+  height: 380px;
+  overflow: auto;
+  padding: 14px 0;
+  outline: none;
+  scrollbar-color: #3a4256 transparent;
+  scrollbar-width: thin;
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+}
+
+.build-recording__lines {
+  font-family: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+  font-size: 13px; // type-scale-exempt: terminal text
+  line-height: 1.5;
+}
+
+.build-recording__tag--ok {
+  color: #7ee787;
+}
+
+.build-recording__tag--info {
+  color: #79c0ff;
+}
+
+.build-recording__tag--warn,
+.build-recording__tag--warning {
+  color: #ffd866;
+}
+
+.build-recording__tag--error {
+  color: #ff7b72;
+}
+
+.build-recording__verdict-line {
+  color: #7ee787;
+  font-weight: bold;
+}
+
+// Without JavaScript, or when the file did not load: only the download link.
+.build-recording__fallback {
+  margin: 0;
+  padding: 0 16px;
+  font-size: $font-sm;
+
+  a {
+    color: #7ee787;
+  }
+}
+
+.build-recording:not(.is-ready) {
+  .build-recording__overlay,
+  .build-recording__controls {
+    display: none;
+  }
+
+  .build-recording__screen {
+    height: auto;
+  }
+}
+
+.build-recording.is-ready .build-recording__fallback {
+  display: none;
+}
+
+// Over the finished log until the first play: the verdict stays readable behind it.
+.build-recording__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(15, 17, 23, 0.74);
+  color: #fff;
+  font-family: inherit;
+  font-size: $font-md;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &:hover,
+  &:focus-visible {
+    background: rgba(15, 17, 23, 0.62);
+    outline: none;
+
+    .build-recording__overlay-icon {
+      transform: scale(1.06);
+    }
+  }
+
+  &:focus-visible .build-recording__overlay-icon {
+    box-shadow: 0 0 0 3px #fff;
+  }
+}
+
+.build-recording__overlay-icon {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #0f1117;
+  font-size: 26px; // type-scale-exempt: icon
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s ease;
+
+  // The triangle's weight is on its left: centre it by eye.
+  .ws-icon {
+    margin-left: 4px;
+  }
+}
+
+.build-recording__controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px 8px 10px;
+  background: #161a24;
+  border-top: 1px solid #262c3a;
+}
+
+.build-recording__toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #d6dbe8;
+  font-size: 16px; // type-scale-exempt: icon
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: rgba(255, 255, 255, 0.1);
+    outline: none;
+  }
+
+  .ws-icon-pause {
+    display: none;
+  }
+}
+
+.build-recording.is-playing .build-recording__toggle {
+  .ws-icon-play {
+    display: none;
+  }
+
+  .ws-icon-pause {
+    display: inline-block;
+  }
+}
+
+.build-recording__seek {
+  --played: 0%;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  appearance: none;
+  cursor: pointer;
+
+  &::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--played), #353c4e var(--played));
+  }
+
+  &::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--played), #353c4e var(--played));
+  }
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+  }
+
+  &::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.build-recording__clock {
+  flex: none;
+  font-size: $font-xs;
+  font-variant-numeric: tabular-nums;
+  color: #9aa0b8;
+}
+
+@media screen and (max-width: 600px) {
+  .build-recording__screen {
+    height: 320px;
+  }
+
+  .build-recording__lines {
+    font-size: 11.5px; // type-scale-exempt: terminal text
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-recording__overlay,
+  .build-recording__overlay-icon {
+    transition: none;
+  }
+}
