@@ -24,14 +24,14 @@ screenshots:
 # Our own check of a release, shown under the screenshots. After checking a newer release,
 # replace the recording and all values below together.
 build_recording:
-  file: /assets/recordings/wsa-3.3.5-arm.cast
-  title: "WalletScrutiny 3.3.5 (arm), build and comparison"
-  version: "3.3.5"
+  file: /assets/recordings/wsa-3.6.1-arm.cast
+  title: "WalletScrutiny 3.6.1 (arm), build and comparison"
+  version: "3.6.1"
   flavor: arm
-  date: 2026-10-12
-  sha256: 9ce952915059869429f4f09ae14a546e14d9eaf9e1d3bad55fc81ae8fc3da6cb
-  commit: f64b64297a0cc1659a0d6ca512c0381cd603a8bb
-  script: https://github.com/xrviv/bitcoinAppReproducibilityVerificationScripts/blob/main/test/android/wsa-v0.3.1_build.sh
+  date: 2026-12-26
+  sha256: f3fb698db5b705d4e101e61872aecfa2f1175b1a94cba8748b9fadf003f0ea2f
+  commit: daffea6cfc01765df7babc1966d37d17a1513279
+  script: https://github.com/xrviv/bitcoinAppReproducibilityVerificationScripts/blob/main/test/android/wsa-v0.4.0_build.sh
 ---
 
 {% assign ws_app_repo = "https://gitlab.com/walletscrutiny/walletscrutinyandroid" %}
