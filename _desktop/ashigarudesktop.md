@@ -58,7 +58,7 @@ In the v2.1.1 source, the Whirlpool coordinator addresses are the same as in the
 
 The release checksums are signed with a Bitcoin message signature tied to the fork's BIP47 payment code, separate from the project's PGP release key (`445F 8079 96F7 0586 B715 C7B8 A138 06B1 FA2A 676B`). We checked the signature of v2.1.1: it is valid for the address `1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ`, which the release notes name as the signer.
 
-We built the Linux x86_64 AppImage of version **2.1.0** from its source. It is **not reproducible** (see "Build Verifications" above), but the differences are small: the times when the files were packed, and one license text. The swap engine is identical. We [reported both causes](https://github.com/linkinparkrulz/ashigaru-desktop/issues/87) to the developer. We have not built version 2.1.1 or the files for Windows, macOS and ARM.
+We built the Linux x86_64 AppImages of versions **2.1.0** and **2.1.1** from their source. Both are **not reproducible** (see "Build Verifications" above), but the differences are small: the times when the files were packed, and one license text. We [reported both causes](https://github.com/linkinparkrulz/ashigaru-desktop/issues/87) to the developer. In our 2.1.1 build, some file permissions differ too, because of a folder setting on our build server. In both versions, the swap engine we built is identical to the official one. We have not built the files for Windows, macOS and ARM.
 
 {% include featureEvidence.html feature="foss" quote="Ashigaru Desktop is released under the Free and Open Source license GNU GPLv3" source="[README](https://github.com/linkinparkrulz/ashigaru-desktop)" %}
 
@@ -66,4 +66,4 @@ We built the Linux x86_64 AppImage of version **2.1.0** from its source. It is *
 
 {% include featureEvidence.html feature="TOR" quote="Built-in Tor." source="[README](https://github.com/linkinparkrulz/ashigaru-desktop)" %}
 
-This app is **source available**: the GPLv3 source is published and tagged for the current release. Our build result above is for version 2.1.0, not for 2.1.1.
+This app is **source available**: the GPLv3 source is published and tagged for the current release. Our build results above are only for the Linux x86_64 AppImage.
