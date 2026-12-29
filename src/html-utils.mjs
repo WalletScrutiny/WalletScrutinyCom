@@ -20,6 +20,16 @@ export function isSha256Hex(value) {
   return typeof value === 'string' && SHA256_HEX_RE.test(value);
 }
 
+/** Text for use inside an HTML string, as element content or as a quoted attribute value. */
+export function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /** Strip tags when DOMPurify has no DOM (unit tests). */
 export function stripHtmlTags(value) {
   return String(value ?? '').replace(/<[^>]*>/g, '');

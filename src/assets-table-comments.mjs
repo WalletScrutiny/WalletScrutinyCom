@@ -1,5 +1,5 @@
 import { wsIcon } from './icon.mjs';
-import { el, isSha256Hex } from './html-utils.mjs';
+import { el, escapeHtml, isSha256Hex } from './html-utils.mjs';
 import { getProfileImageUrl, PROFILE_PLACEHOLDER_IMAGE, profileImageFallback } from './nostr-profile.mjs';
 import { hasExtension } from './nip07.mjs';
 
@@ -10,15 +10,6 @@ let commentAuthorPubkeys = [];
 let messageCounter = 0;
 
 const MAX_COMMENTS_TO_SHOW = 3;
-
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 function addCommentStyles() {
   const styleId = 'comments-section-styles';
