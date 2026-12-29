@@ -245,9 +245,9 @@ function generateFeedbackText(workingArray, platform, queryRaw, redirected = fal
   feedback.style["text-alignment"] = 'center';
   let feedbackText = false;
   const platformText = document.querySelector(`.dropdown-options.dropdown-platform .option.${platform}`).getAttribute("data-name");
-  if (queryRaw.length > 0 && workingArray.length === 0) { feedbackText = `No wallets match for <b>"${decodeURI(queryRaw)}"</b> in <i>${platformText}</i>.`; }
+  if (queryRaw.length > 0 && workingArray.length === 0) { feedbackText = `No wallets match for <b class="feedback-query"></b> in <i>${platformText}</i>.`; }
   // Else If
-  else if (queryRaw.length > 0 && workingArray.length > 0) { feedbackText = `Found ${workingArray.length} wallets for <b>"${decodeURI(queryRaw)}"</b> in <i>${platformText}</i>.`; }
+  else if (queryRaw.length > 0 && workingArray.length > 0) { feedbackText = `Found ${workingArray.length} wallets for <b class="feedback-query"></b> in <i>${platformText}</i>.`; }
 
   if (queryRaw.length === 0) {
     if (workingArray.length === 0) {
@@ -263,7 +263,7 @@ function generateFeedbackText(workingArray, platform, queryRaw, redirected = fal
   }
   // further addition
   if (redirected) {
-    feedbackText = `Your query for <b>"${decodeURI(queryRaw)}"</b> in the <b>${platformText}</b> platform has yielded <b>${workingArray.length}</b> results. 
+    feedbackText = `Your query for <b class="feedback-query"></b> in the <b>${platformText}</b> platform has yielded <b>${workingArray.length}</b> results. 
     <br>You have been redirected to the last available page. 
     <br>Need help selecting a wallet? Join us in <a href="https://discord.gg/TftHx2zZXc" target="_blank" rel="noopener noreferrer">discord</a>.`;
   }
@@ -272,6 +272,7 @@ function generateFeedbackText(workingArray, platform, queryRaw, redirected = fal
 
   if (feedbackText) {
     feedback.innerHTML = feedbackText;
+    feedback.querySelector('.feedback-query')?.append(`"${decodeURI(queryRaw)}"`);
     document.querySelector(".wallet-placeholder").prepend(feedback);
   }
 }

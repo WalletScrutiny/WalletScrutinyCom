@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { getPublicKey, generateSecretKey } from 'nostr-tools/pure';
 
 import {
+  escapeHtml,
   sanitizeRichHtml,
   sanitizeHttpUrl,
   isSha256Hex,
@@ -55,6 +56,18 @@ function assertSafeRenderedHtml(html) {
     }
   }
 }
+
+describe('escapeHtml', () => {
+  test('shows any value as text, in an element and in a quoted attribute', () => {
+    const value = `<b title="x">'&amp;'</b>`;
+    const mount = document.createElement('div');
+    mount.innerHTML = `<p title="${escapeHtml(value)}">${escapeHtml(value)}</p>`;
+    assert.equal(mount.querySelector('p').textContent, value);
+    assert.equal(mount.querySelector('p').getAttribute('title'), value);
+    assert.equal(mount.querySelectorAll('b').length, 0);
+    assert.equal(escapeHtml(12), '12');
+  });
+});
 
 describe('sanitizeRichHtml — untrusted markdown HTML must not keep handlers/URLs', () => {
   for (const payload of MARKDOWN_XSS_PAYLOADS) {

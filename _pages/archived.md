@@ -31,8 +31,9 @@ window.addEventListener('allWalletsLoaded', async () => {
   );
 
   if (!wallet) {
-    document.getElementById('archived-wallet-container').innerHTML = 
-      `<div class="page"><h1>Wallet Not Found</h1><p>No archived wallet found with appId="${appId}" and platform="${platform}".</p></div>`;
+    const container = document.getElementById('archived-wallet-container');
+    container.innerHTML = '<div class="page"><h1>Wallet Not Found</h1><p></p></div>';
+    container.querySelector('p').textContent = `No archived wallet found with appId="${appId}" and platform="${platform}".`;
     return;
   }
 

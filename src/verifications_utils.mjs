@@ -66,7 +66,7 @@ import {
   readFullSyncAt,
   writeFullSyncAt,
 } from './nostr-idb.mjs';
-import { isSha256Hex, stripHtmlTags } from './html-utils.mjs';
+import { escapeHtml, isSha256Hex, stripHtmlTags } from './html-utils.mjs';
 
 // Configure DOMPurify to be more restrictive
 const purifyConfig = {
@@ -2061,6 +2061,8 @@ if (typeof window !== 'undefined') {
   window.createAuthorizationEvent = createAuthorizationEvent;
   window.getTagValue = getTagValue;
   window.parseHashListInput = parseHashListInput;
+  window.escapeHtml = escapeHtml;
+  window.isSha256Hex = isSha256Hex;
 }
 
 export {
