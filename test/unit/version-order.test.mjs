@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { oldestFirst } from '../../src/version-order.mjs';
+import { oldestFirst, oldestResultFirst } from '../../src/version-order.mjs';
 import { buildVerificationIndex, getReproducibilityHistory } from '../../scripts/nostrVerificationIndex.mjs';
 
 // More version shapes are in external/build_server/test/utils.test.mjs, which uses the same order.
@@ -26,6 +26,42 @@ describe('oldestFirst', () => {
   test('a label makes no version newer or older', () => {
     assert.equal(oldestFirst('9.29.0 - Multi', '9.29.0 - BTC'), 0);
     assert.equal(oldestFirst('2.13.2 - T2B1', '2.13.2'), 0);
+    assert.equal(oldestFirst('fw-v2.13.2 - T2B1', 'fw-v2.13.2'), 0);
+  });
+
+  test('a test version comes before its release, also after a prefix', () => {
+    for (const [testVersion, release] of [
+      ['fw-v0.3.4b1', 'fw-v0.3.4'],
+      ['release-1.2b1', 'release-1.2'],
+      ['fw-v0.3.4a2', 'fw-v0.3.4'],
+      ['fw-v0.3.4rc1', 'fw-v0.3.4'],
+      ['fw-v0.3.4-beta1', 'fw-v0.3.4'],
+      ['v0.3.4b1', 'v0.3.4'],
+      ['refs/tags/v0.3.4b1', 'refs/tags/v0.3.4'],
+    ]) {
+      assert.equal(oldestFirst(testVersion, release), -1, testVersion);
+      assert.equal(oldestFirst(release, testVersion), 1, testVersion);
+    }
+  });
+});
+
+describe('oldestResultFirst', () => {
+  const names = entries => [...entries].sort(oldestResultFirst).map(entry => entry.version);
+
+  test('among names of the same version, the newest result comes last', () => {
+    const bare = resultAt => ({ version: '3.22.0', resultAt });
+    const label = resultAt => ({ version: '3.22.0-BTC only', resultAt });
+    assert.deepEqual(names([label(200), bare(100)]), ['3.22.0', '3.22.0-BTC only']);
+    assert.deepEqual(names([bare(200), label(100)]), ['3.22.0-BTC only', '3.22.0']);
+  });
+
+  test('a name without a result comes before one with a result', () => {
+    assert.deepEqual(names([{ version: '3.22.0' }, { version: '3.22.0-BTC only', resultAt: 1 }]), ['3.22.0', '3.22.0-BTC only']);
+    assert.deepEqual(names([{ version: '3.22.0-BTC only' }, { version: '3.22.0', resultAt: 1 }]), ['3.22.0-BTC only', '3.22.0']);
+  });
+
+  test('a newer version stays newer, whatever the dates', () => {
+    assert.deepEqual(names([{ version: '3.22.0' }, { version: '3.21.0', resultAt: 500 }]), ['3.21.0', '3.22.0']);
   });
 });
 

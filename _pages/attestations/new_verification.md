@@ -719,7 +719,7 @@ permalink: /new_verification/
   }
 
   function addHash(hash, fileName = null, { silent = false } = {}) {
-    if (!hash) return;
+    if (!isSha256Hex(hash)) return;
     // Keep the hash as given (event tags and URL parameters are already lower-case);
     // only pasted text is normalised by parseHashListInput. Compare case-insensitively.
     const existing = otherHashes.find(h => h.toLowerCase() === hash.toLowerCase());
@@ -803,7 +803,7 @@ permalink: /new_verification/
       const fileItem = document.createElement('div');
       fileItem.className = 'file-item';
       fileItem.innerHTML = `
-      <span>${file.name} (${(file.size / 1024).toFixed(1)} KB)</span>
+      <span>${escapeHtml(file.name)} (${(file.size / 1024).toFixed(1)} KB)</span>
       <button type="button" class="remove-file" title="Remove this file" data-index="${index}">×</button>
     `;
       fileItem.querySelector('.remove-file').addEventListener('click', (e) => {
@@ -871,7 +871,7 @@ permalink: /new_verification/
       const fileItem = document.createElement('div');
       fileItem.className = 'file-item';
       fileItem.innerHTML = `
-      <span>${file.name} ${!isNaN(file.size) ? `(${(file.size / 1024 / 1024).toFixed(2)} MB)` : ''}</span>
+      <span>${escapeHtml(file.name)} ${!isNaN(file.size) ? `(${(file.size / 1024 / 1024).toFixed(2)} MB)` : ''}</span>
       <button type="button" class="remove-file" title="Remove this file" data-index="${index}">×</button>`;
 
       fileItem.querySelector('.remove-file').addEventListener('click', (e) => {
@@ -1174,15 +1174,16 @@ permalink: /new_verification/
             const verifierHref = `/verifier/?pubkey=${encodeURIComponent(pubkey)}`;
 
             const app = window.wallets.find(it => [it.appId, it.androidAppId, it.iphoneAppId].includes(appId)) ?? null;
-            const appTitle = app?.title ?? appId;
+            // Titles in window.wallets are already HTML ("&amp;"); all other values are plain text.
+            const appTitleHtml = app?.title ?? escapeHtml(appId);
             const provenance = version
-              ? ` - (from verification for ${appTitle} v${version}${status ? ` - ${status}` : ''})`
+              ? ` - (from verification for ${appTitleHtml} v${escapeHtml(version)}${status ? ` - ${escapeHtml(status)}` : ''})`
               : '';
 
             const scriptItem = document.createElement('div');
             scriptItem.className = 'script-item';
             scriptItem.innerHTML = `
-            <span>${name} ${sizeText}${provenance} - by <a href="${verifierHref}" class="pubkey-link" target="_blank" rel="noopener noreferrer">${pubkeyShort}</a></span>
+            <span>${escapeHtml(name)} ${sizeText}${provenance} - by <a href="${verifierHref}" class="pubkey-link" target="_blank" rel="noopener noreferrer">${pubkeyShort}</a></span>
             <button type="button" class="add-script" title="Mark this script as used in this verification">
               {% include icon.html name="plus" %}
             </button>`;

@@ -21,6 +21,17 @@ screenshots:
   - file: screenshot-5.webp
     alt: "About: WalletScrutiny.com checks whether the wallet apps people actually run can be rebuilt from their public source code"
     caption: "Free software under the MIT licence."
+# Our own check of a release, shown under the screenshots. After checking a newer release,
+# replace the recording and all values below together.
+build_recording:
+  file: /assets/recordings/wsa-3.6.1-arm.cast
+  title: "WalletScrutiny 3.6.1 (arm), build and comparison"
+  version: "3.6.1"
+  flavor: arm
+  date: 2026-12-26
+  sha256: f3fb698db5b705d4e101e61872aecfa2f1175b1a94cba8748b9fadf003f0ea2f
+  commit: daffea6cfc01765df7babc1966d37d17a1513279
+  script: https://github.com/xrviv/bitcoinAppReproducibilityVerificationScripts/blob/main/test/android/wsa-v0.4.0_build.sh
 ---
 
 {% assign ws_app_repo = "https://gitlab.com/walletscrutiny/walletscrutinyandroid" %}
@@ -60,6 +71,49 @@ screenshots:
     {% endfor %}
   </div>
 </div>
+
+{% assign rec = page.build_recording %}
+<section class="android-app-check" aria-labelledby="android-app-check-title">
+  <div class="android-app-check__intro">
+    <h2 id="android-app-check-title">We check our own app too</h2>
+    <p>
+      We built version {{ rec.version }} from its public source code and compared
+      the result with the APK we released. Apart from the release signature,
+      which only we can make, they are the same.
+    </p>
+  </div>
+
+  {% include build-recording.html %}
+  <p class="android-app-check__note">Long pauses are shortened. The clock shows the real build time.</p>
+
+  <dl class="android-app-check__facts">
+    <div>
+      <dt>Result</dt>
+      <dd><span class="android-app-check__result">{% include icon.html name="circle-check" %} Reproducible</span></dd>
+    </div>
+    <div>
+      <dt>Version</dt>
+      <dd>{{ rec.version }} ({{ rec.flavor }})</dd>
+    </div>
+    <div>
+      <dt>Checked on</dt>
+      <dd>{{ rec.date | date: "%-d %B %Y" }}</dd>
+    </div>
+    <div>
+      <dt>Source</dt>
+      <dd><a href="{{ ws_app_repo }}/-/commit/{{ rec.commit }}" target="_blank" rel="noopener noreferrer"><code>{{ rec.commit | slice: 0, 12 }}</code></a></dd>
+    </div>
+    <div class="android-app-check__hash">
+      <dt>SHA-256 of the released APK</dt>
+      <dd><code>{{ rec.sha256 }}</code></dd>
+    </div>
+  </dl>
+
+  <p class="android-app-check__own">
+    We made both the app and this check, so you don't have to take our word for
+    it: <a href="{{ rec.script }}" target="_blank" rel="noopener noreferrer">run the same script yourself</a>.
+  </p>
+</section>
 
 </div>
 

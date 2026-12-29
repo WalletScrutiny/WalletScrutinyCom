@@ -2,11 +2,12 @@
 // server (external/build_server/utils.mjs).
 
 // Marks a test version, weakest first. "a" and "b" only count with a number after
-// them (4.6.0b1) and none before them: T2B1 is a Trezor model.
+// them (4.6.0b1), and a number before them must have a dot (fw-v0.3.4b1): T2B1 is a
+// Trezor model.
 const TEST_VERSION_STAGES = [
   /(?:^|[^a-z])test(?:net|ing)?/,
-  /(?:^|[^a-z])(?:(?:pre)?alpha|dev|nightly)|(?:^|[^a-z0-9])a(?=\d)/,
-  /(?:^|[^a-z])beta|(?:^|[^a-z0-9])b(?=\d)/,
+  /(?:^|[^a-z])(?:(?:pre)?alpha|dev|nightly)|(?:^|[^a-z0-9]|\.\d+)a(?=\d)/,
+  /(?:^|[^a-z])beta|(?:^|[^a-z0-9]|\.\d+)b(?=\d)/,
   /(?:^|[^a-z])(?:rc|pre[- ]?release|preview|pre)/
 ].map((words) => new RegExp(`(?:${words.source})[-. ]?(\\d*)(?![0-9a-z])`, 'i'));
 
@@ -80,4 +81,13 @@ export function oldestFirst(a, b) {
     }
   }
   return 0;
+}
+
+/**
+ * Sort comparator for { version, resultAt }, where resultAt is the time of the newest result
+ * for that name. Of several names for the same version ("3.21.0", "3.21.0-BTC only") the one
+ * with the newest result comes last; a name without a result comes before those with one.
+ */
+export function oldestResultFirst(a, b) {
+  return oldestFirst(a.version, b.version) || (a.resultAt ?? 0) - (b.resultAt ?? 0);
 }

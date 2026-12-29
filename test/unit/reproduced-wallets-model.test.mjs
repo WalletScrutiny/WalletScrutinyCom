@@ -41,7 +41,7 @@ describe('reproducedRows', () => {
       verification({ id: '2', status: 'ftbfs', version: '1.0.0', pubkey: B, created_at: NOW - DAY }),
       verification({ id: '3', version: '1.0.0', created_at: NOW - 2 * DAY }),
     ], wallets, NOW);
-    assert.deepEqual(rows.map(r => [r.version, r.against]), [['1.0.0', 1]]);
+    assert.deepEqual(rows.map(r => [r.version, r.against, r.againstOtherNames]), [['1.0.0', 1, []]]);
   });
 
   test('"v1.0.0" and "1.0.0" are one version; newest first; unknown wallets keep their id', () => {
@@ -72,6 +72,31 @@ describe('reproducedRows', () => {
     assert.deepEqual([summary.wallets, summary.recentWallets], [1, 1]);
   });
 
+  test('of several names for the same version, the one with the newest result, whatever is read first', () => {
+    const universal = verification({ id: '1', version: '2.13.1-Universal', created_at: NOW - 2 * DAY });
+    const btcOnly = verification({ id: '2', version: '2.13.1-BTC only', created_at: NOW - DAY });
+    const later = verification({ id: '3', pubkey: B, version: '2.13.1-Universal', status: 'not_reproducible', created_at: NOW });
+    const shown = events => reproducedRows(events, wallets, NOW).rows.map(r => [r.version, r.against]);
+    assert.deepEqual(shown([universal, btcOnly]), [['2.13.1-BTC only', 0]]);
+    assert.deepEqual(shown([btcOnly, universal]), [['2.13.1-BTC only', 0]]);
+    assert.deepEqual(shown([universal, btcOnly, later]), [['2.13.1-Universal', 1]], 'a dissent is a result too, as on the wallet page');
+  });
+
+  test('a dissent under another name of the same version is named with its date', () => {
+    const { rows } = reproducedRows([
+      verification({ id: '1', version: '3.21.0-BTC only', created_at: NOW - 60 * DAY }),
+      verification({ id: '2', version: '3.21.0', pubkey: B, status: 'not_reproducible', created_at: NOW - 2 * DAY }),
+      verification({ id: '3', version: '3.21.0', pubkey: B, status: 'not_reproducible', created_at: NOW - DAY }),
+      verification({ id: '4', version: '3.21.0 - Multi', pubkey: B, status: 'ftbfs', created_at: NOW }),
+      verification({ id: '5', version: '3.20.0', pubkey: B, status: 'not_reproducible', created_at: NOW }),
+      verification({ id: '6', version: '3.21.0', appId: 'org.other', pubkey: B, status: 'not_reproducible', created_at: NOW }),
+    ], wallets, NOW);
+    assert.deepEqual(rows.map(r => [r.version, r.against, r.againstOtherNames]), [['3.21.0-BTC only', 0, [
+      { version: '3.21.0 - Multi', verifiers: 1, date: NOW },
+      { version: '3.21.0', verifiers: 1, date: NOW - DAY },
+    ]]]);
+  });
+
   test('events without an app id or version are ignored', () => {
     const odd = makeEvent({ id: 'x', pubkey: A, kind: verificationKind, created_at: 1, tags: [['status', 'reproducible']] });
     assert.equal(reproducedRows([odd], wallets, NOW).rows.length, 0);
@@ -94,7 +119,7 @@ describe('renderReproduced', () => {
     const { renderReproduced } = await import('../../src/reproduced-wallets.mjs');
     const rows = [];
     for (let i = 0; i < 120; i++) {
-      rows.push({ appId: `app${i}`, version: '1.0', platform: 'android', title: i === 0 ? '<img src=x onerror=alert(1)>' : `Wallet ${i}`, url: i === 1 ? '/mobile/w1/' : null, date: NOW - i * 3600, lastDate: NOW, verifiers: 1, against: i === 2 ? 1 : 0 });
+      rows.push({ appId: `app${i}`, version: '1.0', platform: 'android', title: i === 0 ? '<img src=x onerror=alert(1)>' : `Wallet ${i}`, url: i === 1 ? '/mobile/w1/' : null, date: NOW - i * 3600, lastDate: NOW, verifiers: 1, against: i === 2 ? 1 : 0, againstOtherNames: i === 3 ? [{ version: '3.21.0', verifiers: 2, date: Date.UTC(2026, 11, 24) / 1000 }] : [] });
     }
     const root = document.createElement('div');
     renderReproduced(root, { rows, summary: { wallets: 120, recentWallets: 120, newest: NOW } });
@@ -103,6 +128,7 @@ describe('renderReproduced', () => {
     assert.equal(root.querySelector('a').getAttribute('href'), '/mobile/w1/');
     assert.match(root.textContent, /120 wallets reproduced from source/);
     assert.match(root.textContent, /1 verifier could not reproduce it/);
+    assert.match(root.querySelectorAll('li')[3].textContent, /2 verifiers could not reproduce 3\.21\.0 \(.*2026.*\)/);
     root.querySelector('button').click();
     assert.equal(root.querySelectorAll('li').length, 120);
     assert.equal(root.querySelector('button'), null);

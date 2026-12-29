@@ -19,6 +19,7 @@ import {
 } from './drag-and-drop-utils.mjs';
 import { isDebugEnv } from './verifications_common.mjs';
 import { renderDropPanelResult } from './drop-panel.mjs';
+import { escapeHtml } from './html-utils.mjs';
 
 const uploadsActivated = true;
 const maxFileSize = 500;  // MB
@@ -220,6 +221,12 @@ function buildActionUrlParams(primaryHash, processedFiles, { appId, version, pla
   return urlParams;
 }
 
+function walletPageUrl(platform, appId, hash) {
+  // No empty segment: "//<appId>/" would be an address on another host.
+  const path = [platform, appId].filter(Boolean).map(encodeURIComponent).join('/');
+  return `/${path}/?hash=${encodeURIComponent(hash)}`;
+}
+
 async function processFiles(files, dropAreaElement) {
   if (files.length > 1) {
     alert('Please select or drop only one file at a time.');
@@ -262,7 +269,7 @@ async function processFiles(files, dropAreaElement) {
     } catch (error) {
       updateDomElementInClass(
         'drop-area-textbox',
-        `<p style="color: red;">Could not read the ZIP file: ${error.message}</p>`,
+        `<p style="color: red;">Could not read the ZIP file: ${escapeHtml(error.message)}</p>`,
         dropAreaElement
       );
       return;
@@ -340,7 +347,7 @@ async function processFiles(files, dropAreaElement) {
     console.error('Error processing dropped file', error);
     updateDomElementInClass(
       'drop-area-textbox',
-      `<p style="color: red;">Could not process the file: ${error.message}</p>`,
+      `<p style="color: red;">Could not process the file: ${escapeHtml(error.message)}</p>`,
       dropAreaElement
     );
   } finally {
@@ -450,7 +457,7 @@ async function displayAllInfo(dropAreaElement, {
 
   verdict     = appInfoFromNostr?.verdict ?? null;
   date        = appInfoFromNostr?.createdAt ?? null;
-  platform    = appInfoFromNostr?.platform ?? app?.folder ?? null;
+  platform    = appInfoFromNostr?.platform || app?.folder || null;  // a missing tag reads as ''
   appTitle    = apkInfo?.application?.label?.[0] ?? app?.title ?? appId;
 
   const platformLegacy = ['linux', 'windows', 'macos'].includes(platform) ? 'desktop' : platform;
@@ -463,32 +470,34 @@ async function displayAllInfo(dropAreaElement, {
     return;
   }
 
-  let fileInfoHtml = `<h3>${appTitle ?? ''}</h3>`;
+  // Titles in window.wallets are already HTML ("&amp;"); all other values are plain text.
+  const appTitleHtml = appTitle && appTitle === app?.title ? appTitle : escapeHtml(appTitle ?? '');
+  let fileInfoHtml = `<h3>${appTitleHtml}</h3>`;
 
   if (appId) {
-    fileInfoHtml += `<strong>App ID:</strong> ${appId}<br>`;
+    fileInfoHtml += `<strong>App ID:</strong> ${escapeHtml(appId)}<br>`;
   }
   if (version) {
-    fileInfoHtml += `<strong>Version:</strong> ${version}<br>`;
+    fileInfoHtml += `<strong>Version:</strong> ${escapeHtml(version)}<br>`;
   }
   if (verdict) {
-    fileInfoHtml += `<strong>Verdict:</strong><span class="verdict ${verdict}">${verdict}</span><br>`;
+    fileInfoHtml += `<strong>Verdict:</strong><span class="verdict ${escapeHtml(verdict)}">${escapeHtml(verdict)}</span><br>`;
   }
   if (date) {
-    fileInfoHtml += `<strong>Date:</strong> ${date}<br>`;
+    fileInfoHtml += `<strong>Date:</strong> ${escapeHtml(date)}<br>`;
   }
 
   if (isApkBundle) {
-    fileInfoHtml += `<strong>Archive:</strong> ${sourceZip.name}<br>`;
+    fileInfoHtml += `<strong>Archive:</strong> ${escapeHtml(sourceZip.name)}<br>`;
     fileInfoHtml += `<strong>APK files:</strong> ${processedFiles.length}<br>`;
     fileInfoHtml += '<ul>';
     for (const entry of processedFiles) {
       const tooLarge = (entry.data.size / 1024 / 1024) > maxFileSize;
-      fileInfoHtml += `<li><strong>${entry.fileName}</strong> (${formatFileSize(entry.data.size)}${tooLarge ? ` <span style="color: red;">(upload size limit is ${maxFileSize} MB)</span>` : ''})<br><strong>SHA-256:</strong> ${entry.sha256}</li>`;
+      fileInfoHtml += `<li><strong>${escapeHtml(entry.fileName)}</strong> (${formatFileSize(entry.data.size)}${tooLarge ? ` <span style="color: red;">(upload size limit is ${maxFileSize} MB)</span>` : ''})<br><strong>SHA-256:</strong> ${entry.sha256}</li>`;
     }
     fileInfoHtml += '</ul>';
   } else {
-    fileInfoHtml += `<strong>File:</strong> ${file ? file.name : 'N/A'}<br>`;
+    fileInfoHtml += `<strong>File:</strong> ${file ? escapeHtml(file.name) : 'N/A'}<br>`;
     fileInfoHtml += `<strong>Size:</strong> ${formatFileSize(file.size) ?? 'N/A'} ${(file.size / 1024 / 1024) > maxFileSize ? ` <span style="color: red;">(upload size limit is ${maxFileSize} MB)</span>` : ''}<br>`;
     fileInfoHtml += `<strong>SHA-256:</strong> ${hash}<br>`;
   }
@@ -500,12 +509,12 @@ async function displayAllInfo(dropAreaElement, {
   const missingAndroidMetadata = blockingMessage != null;
 
   if (missingAndroidMetadata) {
-    fileInfoHtml += `<br><p style="color: red;">${blockingMessage}</p>`;
+    fileInfoHtml += `<br><p style="color: red;">${escapeHtml(blockingMessage)}</p>`;
   } else if (!appInfoFromNostr && apkInfo) {
     const bundleSuffix = isApkBundle ? ` The ZIP contains <b>${processedFiles.length}</b> APK files whose hashes will be included if you register or verify this asset.` : '';
     fileInfoHtml += '<br>' + (
       app ?
-        `<p>This appears to be version <b>${version}</b> of <b>${appTitle}</b>, but <b><u>nobody has verified this specific version yet</u></b>.${bundleSuffix}</p>` :
+        `<p>This appears to be version <b>${escapeHtml(version)}</b> of <b>${appTitleHtml}</b>, but <b><u>nobody has verified this specific version yet</u></b>.${bundleSuffix}</p>` :
         `<p>This is an APK for an unknown application. You can register it on Nostr so others can try to reproduce it.${bundleSuffix}</p>`);
   } else if (isApkBundle) {
     fileInfoHtml += `<br><p>The ZIP contains <b>${processedFiles.length}</b> APK files. All of their hashes will be included if you register or verify this asset.</p>`;
@@ -538,20 +547,20 @@ async function displayAllInfo(dropAreaElement, {
     }
   } else if (!hasAssets && !hasVerifications) {
     if (window.location.pathname !== '/new_asset/') {
-      actionsHtml += `<li><a href="#" onclick="handleUploadAsset('${urlParams}'); return false;" class="btn btn-small">Register this new asset</a> on Nostr so others can try to reproduce the build process.</li>`;
+      actionsHtml += `<li><a href="#" class="btn btn-small register-asset">Register this new asset</a> on Nostr so others can try to reproduce the build process.</li>`;
     }
-    actionsHtml += `<li><a href="/new_verification/${urlParams}" class="btn btn-small">Create a verification</a> for this file so others can see if you were able to reproduce it or not.</li>`;
+    actionsHtml += `<li><a href="/new_verification/${escapeHtml(urlParams)}" class="btn btn-small">Create a verification</a> for this file so others can see if you were able to reproduce it or not.</li>`;
   } else if (hasAssets && !hasVerifications) {
     actionsHtml += `<li>This asset is <a href="/asset/?sha256=${encodeURIComponent(hash)}">already registered in Nostr</a>, but nobody tried to create a <b>verification</b> yet.`;
-    actionsHtml += ` You can <a href="/new_verification/${urlParams}" class="btn btn-small">create one</a> yourself.`;
+    actionsHtml += ` You can <a href="/new_verification/${escapeHtml(urlParams)}" class="btn btn-small">create one</a> yourself.`;
     actionsHtml += `</li>`;
   } else if (hasVerifications) {
     fileInfoHtml += viewVerificationsCtaHtml(hash, verificationCount);
-    actionsHtml += `<li>You can also <a href="/new_verification/${urlParams}" class="btn btn-small">create a new verification</a>.</li>`;
+    actionsHtml += `<li>You can also <a href="/new_verification/${escapeHtml(urlParams)}" class="btn btn-small">create a new verification</a>.</li>`;
   }
 
   if (app && !isPageForAppId(appId)) {
-    actionsHtml += `<li>You can go to the <a href="/${platformLegacy}/${appId}/?hash=${encodeURIComponent(hash)}" class="btn btn-small">${appTitle} page</a> to see all the information about this app.</li>`;
+    actionsHtml += `<li>You can go to the <a href="${escapeHtml(walletPageUrl(platformLegacy, appId, hash))}" class="btn btn-small">${appTitleHtml} page</a> to see all the information about this app.</li>`;
   }
 
   actionsHtml += `<li>Check out <a href="/verifications/" class="btn btn-small" target="_blank">How Verifications Work</a>.</li>`;
@@ -561,6 +570,10 @@ async function displayAllInfo(dropAreaElement, {
   }
 
   updateDomElementInClass('drop-area-textbox', fileInfoHtml, dropAreaElement);
+  dropAreaElement.querySelector('.register-asset')?.addEventListener('click', event => {
+    event.preventDefault();
+    handleUploadAsset(urlParams);
+  });
 }
 
 function allVerificationEvents(allAssetsInformation) {
@@ -616,7 +629,7 @@ function paintPanel(dropAreaElement, {
       version = assetInfo.version ?? null;
       app = window.wallets.find(it => it.appId === appId) ?? null;
       appTitle = app?.title ?? appTitle ?? appId;
-      platform = assetInfo.platform ?? app?.folder ?? platform;
+      platform = assetInfo.platform || app?.folder || platform;
       platformLegacy = ['linux', 'windows', 'macos'].includes(platform) ? 'desktop' : platform;
     }
   }
@@ -630,7 +643,7 @@ function paintPanel(dropAreaElement, {
   const verifications = allVerificationEvents(allAssetsInformation);
   const assetUrl = `/asset/?sha256=${encodeURIComponent(hash)}`;
   const otherWalletUrl = app && isThisWallet === false
-    ? `/${platformLegacy}/${appId}/?hash=${encodeURIComponent(hash)}`
+    ? walletPageUrl(platformLegacy, appId, hash)
     : null;
 
   renderDropPanelResult(dropAreaElement.querySelector('.drop-area-textbox'), {
@@ -652,7 +665,6 @@ function paintPanel(dropAreaElement, {
   });
 }
 
-window.handleUploadAsset = handleUploadAsset;
 window.maxFileSize = maxFileSize;
 window.calculateFileHash = calculateFileHash;
 window.expandDroppedFile = expandDroppedFile;

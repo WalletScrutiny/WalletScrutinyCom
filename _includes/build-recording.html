@@ -1,0 +1,29 @@
+{%- comment -%}
+A build recording that plays in the page (src/build-recording.mjs). The page needs
+`build_recording` in its front matter, see _pages/androidApp/index.md: scripts.html loads
+the player from it.
+{%- endcomment -%}
+{% assign rec = page.build_recording %}
+<div class="build-recording" data-recording="{{ site.baseurl }}{{ rec.file }}">
+  <div class="build-recording__bar">
+    <span class="build-recording__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="build-recording__title">{{ rec.title }}</span>
+  </div>
+  <div class="build-recording__stage">
+    <div class="build-recording__screen" tabindex="0" role="region" aria-label="Build log">
+      <div class="build-recording__lines"></div>
+      <p class="build-recording__fallback">
+        <a href="{{ site.baseurl }}{{ rec.file }}" download>Download the recording</a> and play it with asciinema.
+      </p>
+    </div>
+    <button type="button" class="build-recording__overlay" aria-label="Play the build recording">
+      <span class="build-recording__overlay-icon">{% include icon.html name="play" %}</span>
+      <span class="build-recording__overlay-text">Watch the build</span>
+    </button>
+  </div>
+  <div class="build-recording__controls">
+    <button type="button" class="build-recording__toggle" aria-label="Play" title="Play">{% include icon.html name="play" %}{% include icon.html name="pause" %}</button>
+    <input type="range" class="build-recording__seek" min="0" max="1" step="any" value="0" aria-label="Position in the recording">
+    <span class="build-recording__clock"></span>
+  </div>
+</div>

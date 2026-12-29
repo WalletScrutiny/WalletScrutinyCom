@@ -335,3 +335,116 @@
     flex: none;
   }
 }
+
+// /androidApp/: the recording of our own check, wider than the screenshots above it
+.android-app-check {
+  margin: 4rem auto 2.5rem;
+  max-width: 860px;
+}
+
+.android-app-check__intro {
+  margin: 0 auto 1.75rem;
+  max-width: 600px;
+  text-align: center;
+
+  h2 {
+    margin: 0 0 0.75rem;
+    font-size: $font-xl;
+    font-weight: $title-font-weight;
+    line-height: 1.3;
+  }
+
+  p {
+    margin: 0;
+    line-height: 1.6;
+    color: var(--neutral-2);
+    font-weight: $paragraph-font-weight;
+  }
+}
+
+.android-app-check__note {
+  margin: 0.75rem 0 0;
+  text-align: center;
+  font-size: $font-xs;
+  color: var(--neutral-2);
+}
+
+.android-app-check__facts {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+  gap: 1.25rem 1.5rem;
+  margin: 1.75rem 0 0;
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--neutral-5);
+  border-bottom: 1px solid var(--neutral-5);
+
+  div {
+    min-width: 0;
+  }
+
+  dt {
+    margin: 0 0 0.25rem;
+    font-size: $font-xs;
+    font-weight: $paragraph-font-weight;
+    color: var(--neutral-2);
+  }
+
+  dd {
+    margin: 0;
+    font-size: $font-sm;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  code {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    font-size: 0.95em;
+    font-weight: 400;
+    color: inherit;
+    overflow-wrap: anywhere;
+
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+}
+
+.android-app-check__hash {
+  grid-column: 1 / -1;
+}
+
+.android-app-check__result {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  color: #1a7a45;
+}
+
+body.dark .android-app-check__result {
+  color: #6ee7a0;
+}
+
+.android-app-check__own {
+  margin: 1.25rem auto 0;
+  max-width: 600px;
+  text-align: center;
+  font-size: $font-sm;
+  line-height: 1.6;
+  color: var(--neutral-2);
+  font-weight: $paragraph-font-weight;
+}
+
+@media (max-width: 767px) {
+  .android-app-check {
+    margin-top: 2.75rem;
+  }
+
+  .android-app-check__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

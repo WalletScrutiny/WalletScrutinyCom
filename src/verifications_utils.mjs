@@ -55,7 +55,7 @@ import {
   buildVerificationHashTags,
 } from './asset-utils.mjs';
 import { formatDate } from './format-utils.mjs';
-import { oldestFirst } from './version-order.mjs';
+import { oldestResultFirst } from './version-order.mjs';
 import { getNostrProfile } from './nostr-profile.mjs';
 import {
   saveEventsToIDB,
@@ -66,7 +66,7 @@ import {
   readFullSyncAt,
   writeFullSyncAt,
 } from './nostr-idb.mjs';
-import { isSha256Hex, stripHtmlTags } from './html-utils.mjs';
+import { escapeHtml, isSha256Hex, stripHtmlTags } from './html-utils.mjs';
 
 // Configure DOMPurify to be more restrictive
 const purifyConfig = {
@@ -1716,9 +1716,9 @@ function getMaxAssetVersion(getAllAssetInformationResult, appId = null, platform
     throw new Error('getAllAssetInformationResult.verifications is not defined');
   }
 
-  let maxVersion = null;
+  let max = null;
   let maxDate = null;
-  let verifiedVersion = null;
+  let verified = null;
   let verifiedDate = null;
 
   let allAssetArrays;
@@ -1734,14 +1734,16 @@ function getMaxAssetVersion(getAllAssetInformationResult, appId = null, platform
       const platformFromTag = getFirstTagValue(asset, 'platform');
       const platformMatches = !platform || isSamePlatform(platform, platformFromTag);
       if (version && platformMatches) {
-        if (!maxVersion || oldestFirst(version, maxVersion) > 0) {
-          maxVersion = version;
+        // a registered file has no status: it is no result
+        const status = getFirstTagValue(asset, 'status');
+        const candidate = { version, resultAt: status ? asset.created_at : null };
+        if (!max || oldestResultFirst(candidate, max) > 0) {
+          max = candidate;
           maxDate = formatDate(asset.created_at, true);
         }
 
-        const status = getFirstTagValue(asset, 'status');
-        if (status === 'reproducible' && (!verifiedVersion || oldestFirst(version, verifiedVersion) > 0)) {
-          verifiedVersion = version;
+        if (status === 'reproducible' && (!verified || oldestResultFirst(candidate, verified) > 0)) {
+          verified = candidate;
           verifiedDate = formatDate(asset.created_at, true);
         }
       }
@@ -1749,9 +1751,9 @@ function getMaxAssetVersion(getAllAssetInformationResult, appId = null, platform
   }
 
   return {
-    lastVersion: maxVersion,
+    lastVersion: max?.version ?? null,
     lastVersionDate: maxDate,
-    lastVerifiedVersion: verifiedVersion,
+    lastVerifiedVersion: verified?.version ?? null,
     lastVerifiedVersionDate: verifiedDate
   };
 }
@@ -1783,15 +1785,16 @@ function getLastVerificationStatusForAppId(appId, platform, info = window.allAss
 
 function findLastVerificationStatus(verifications, platform) {
   let verification = null;
-  let maxVersion = null;
+  let max = null;
 
   for (const asset of verifications) {
     const version = getFirstTagValue(asset, 'version', null);
     const platformFromTag = getFirstTagValue(asset, 'platform');
     if (version && isSamePlatform(platform, platformFromTag)) {
-      if (!maxVersion || oldestFirst(version, maxVersion) > 0) {
+      const candidate = { version, resultAt: asset.created_at };
+      if (!max || oldestResultFirst(candidate, max) > 0) {
         verification = asset;
-        maxVersion = version;
+        max = candidate;
       }
     }
   }
@@ -2058,6 +2061,8 @@ if (typeof window !== 'undefined') {
   window.createAuthorizationEvent = createAuthorizationEvent;
   window.getTagValue = getTagValue;
   window.parseHashListInput = parseHashListInput;
+  window.escapeHtml = escapeHtml;
+  window.isSha256Hex = isSha256Hex;
 }
 
 export {
