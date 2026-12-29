@@ -24,7 +24,24 @@ date: 2026-12-29
 signer: 
 twitter: arcbtc
 social: 
-builds: 
+builds:
+- arch: lilygo_tdisplay
+  # One arch per board, as in the names of the release files. The .zip of each board holds the same firmware.
+  types:
+    bin:
+    - Bowser-Wallet-v*-lilygo_tdisplay.bin
+- arch: esp32_2432s028r
+  types:
+    bin:
+    - Bowser-Wallet-v*-esp32_2432s028r.bin
+- arch: esp32_3248s035c
+  types:
+    bin:
+    - Bowser-Wallet-v*-esp32_3248s035c.bin
+- arch: waveshare_esp32_c6_lcd_1_3
+  types:
+    bin:
+    - Bowser-Wallet-v*-waveshare_esp32_c6_lcd_1_3.bin
 features:
 - selfBuild
 - airGapped
