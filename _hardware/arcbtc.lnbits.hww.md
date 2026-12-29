@@ -1,5 +1,5 @@
 ---
-title: Arcbtc LNbits Hardware Wallet
+title: LNbits Hardware Wallet (Bowser Wallet)
 appId: arcbtc.lnbits.hww
 authors:
 - danny
@@ -15,7 +15,7 @@ providerWebsite: https://lnbits.com/
 website: 
 shop: https://shop.lnbits.com/product/hardware-wallet
 country: UK
-price: 20 GBP
+price: 20 GBP to 39.99 GBP
 repository: https://github.com/lnbits/hardware-wallet
 bugbounty: 
 meta: ok
@@ -51,7 +51,7 @@ features:
 
 ## Product Description
 
-The LNbits Hardware Wallet is open source firmware that turns a cheap, widely available ESP32 board into a Bitcoin signing device. Since version 0.8.1 the release files call it **Bowser Wallet**.
+The LNbits Hardware Wallet is open source firmware that turns a cheap, widely available ESP32 board into a Bitcoin signing device. Since version 0.8.1 the release files call it **Bowser Wallet**. This is not the older "Bowser" wallet from 2020, which has [its own page]({{ site.baseurl }}/hardware/bowser/).
 
 Every release has one firmware file for each supported board:
 
@@ -92,8 +92,6 @@ The device can create the seed itself and shows the seed words on its own screen
 > WebSerial mode is intended for smaller day-to-day amounts. For more sensitive use, the air-gapped microSD and keypad mode with dice-generated entropy is recommended.
 
 {% include walletLink.html wallet='hardware/arcbtc.baby.bowser' verdict='true' %} is the predecessor by the same developer.
-
-{% include walletLink.html wallet='hardware/bowser' verdict='true' %} is an older project for another device.
 
 {% include featureEvidence.html feature="foss" quote="MIT License Copyright (c) 2022 LNbits Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the &quot;Software&quot;), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software" source="GitHub README" %}
 
