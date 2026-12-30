@@ -1,6 +1,6 @@
 ---
 title: DFX BTC Taro Wallet
-date: 2026-10-30
+date: 2026-12-30
 authors:
 - danny
 website: https://dfx.swiss/
@@ -14,6 +14,7 @@ features:
 - foss
 - hd
 - segwit
+- spark
 redirect_from:
 - /android/swiss.dfx.bitcoin/
 - /iphone/swiss.dfx.bitcoin/
@@ -25,23 +26,37 @@ android:
   updated: 2026-09-04
   version: 2.0.27
   meta: ok
-  verdict: sourceavailable
+  verdict: custodial
   developerName: DFX AG
   repository: https://github.com/DFXswiss/btc-wallet
 iphone:
   appId: swiss.dfx.bitcoin
   idd: '6466037617'
-  appCountry: jp
+  appCountry: ch
   released: 2023-10-03
-  updated: 2026-07-16
-  version: 2.0.18
-  reviews: 0
+  updated: 2026-12-29
+  version: 2.0.41
+  reviews: 8
   meta: ok
-  verdict: sourceavailable
+  verdict: custodial
   developerName: DFX AG
   repository: https://github.com/DFXswiss/btc-wallet
 
 ---
+
+**⚠️ Warning:** Do not send Bitcoin to a lightning.space account or an @lightning.space address. The provider [shut down permanently](https://lightning.space/) after a hack on 15 November 2026. It says it paid out all balances on 8 December 2026, to the Bitcoin address each user signed in with. We did not verify this. The Android version on Google Play (2.0.27) still offers this account.
+
+## Update 2026-12-30 Verdict Change
+
+The verdict changes from `sourceavailable` to `custodial` on both platforms. The reason is the Lightning balance. The on-chain and multisig wallets are not the concern: their keys are on the user's device.
+
+**Android 2.0.27: an unmarked custodial account.** Right after a wallet is created, the app opens a screen to add Lightning ([`add.js`](https://github.com/DFXswiss/btc-wallet/blob/fcefc3b39fbd29a91be89edc2b91b91d4c7a56cb/screen/wallets/add.js#L125-L132)). The preselected provider is lightning.space ([`add-lightning.tsx`](https://github.com/DFXswiss/btc-wallet/blob/fcefc3b39fbd29a91be89edc2b91b91d4c7a56cb/screen/wallets/dfx/add-lightning.tsx#L140-L149)). This is an LNDHub account, so the provider holds the coins. Users can skip the step, but nothing on the screen says that the account is custodial. It only says that users accept "the terms and conditions of the corresponding provider" ([`en.json`](https://github.com/DFXswiss/btc-wallet/blob/fcefc3b39fbd29a91be89edc2b91b91d4c7a56cb/loc/en.json#L399)). The app calls itself a "self-custodial wallet" ([`en.json`](https://github.com/DFXswiss/btc-wallet/blob/fcefc3b39fbd29a91be89edc2b91b91d4c7a56cb/loc/en.json#L405)), and Google Play says "You own your private keys at all times." We found no custody notice for this account on the DFX web pages we read either.
+
+**iPhone 2.0.41: a Spark balance without an advertised exit.** This version no longer offers lightning.space and marks old accounts as "discontinued" ([`en.json`](https://github.com/DFXswiss/btc-wallet/blob/f61e54e86d29794a93e903df869492b2c0926822/loc/en.json#L404-L405)). Its Lightning wallet now runs on Spark, through the Breez SDK ([`package.json`](https://github.com/DFXswiss/btc-wallet/blob/f61e54e86d29794a93e903df869492b2c0926822/package.json#L100)). On Spark, payments and withdrawals need the operators to sign alongside the user. We found no advertised way to move this balance to the Bitcoin blockchain without them, neither in the app's texts nor in its documentation. The app shows a recovery phrase for using the Lightning wallet "in a different app" ([`en.json`](https://github.com/DFXswiss/btc-wallet/blob/f61e54e86d29794a93e903df869492b2c0926822/loc/en.json#L386)), but it does not present this as such an exit. We read the published source code of this version, not the App Store file.
+
+Our [rules](/methodology/#custodial) rate a product that claims to be non-custodial but contains an unmarked custodial account as custodial as a whole. They also count a Spark balance as custodial unless an exit without the operators is clearly advertised.
+
+We would review the verdict again if a released version no longer offers a custodial account, or clearly marks it, and also advertises an exit for the Spark balance or clearly marks that it depends on the operators.
 
 ## Android
 
@@ -67,7 +82,7 @@ DFX’s website and [FAQ](https://dfx.swiss/faq.html) describe a separation betw
 
 The published [GitHub repository](https://github.com/DFXswiss/btc-wallet) and tagged release correspond to the Google Play release of the same version, with source code and Android build artifacts made publicly available on the same date.
 
-This app is **source-available** and **for verification**.
+The verdict was `sourceavailable` until our 2026-12-30 update above.
 
 {% include featureEvidence.html feature="foss" quote="LICENSE MIT" source="GitHub README" %}
 
@@ -81,7 +96,9 @@ An issue has been opened at [https://github.com/DFXswiss/btc-wallet/issues/167](
 
 ## iPhone
 
-The Android analysis above applies to the iPhone app too.
+The on-chain part of the Android analysis applies to the iPhone app too. Its Lightning wallet differs since version 2.0.34: see the 2026-12-30 update above.
+
+{% include featureEvidence.html feature="spark" source="[Product documentation](https://github.com/DFXswiss/btc-wallet/blob/f61e54e86d29794a93e903df869492b2c0926822/docs/product/features/lightning-wallets.md)" quote="Spark wallet (self-custodial Lightning)" %}
 
 {% include featureEvidence.html feature="ln" quote="Lightning Network supported" source="GitHub README" %}
 
