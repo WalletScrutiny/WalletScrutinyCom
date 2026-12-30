@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect } from '@playwright/test';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
@@ -186,22 +187,18 @@ export async function measureHomepagePagination(page, targetPage, timeout = HOME
 }
 
 /**
- * Inject a minimal NIP-07 signer so zap flows can sign requests in E2E.
+ * Inject a minimal NIP-07 signer with a throwaway key: its events carry valid signatures.
  * @param {Page} page
  */
 export async function injectNip07Signer(page) {
-  await page.addInitScript(() => {
-    const pubkey = '0'.repeat(63) + '1';
+  const secretKey = generateSecretKey();
+  await page.exposeFunction('e2eSignEvent', (unsigned) => finalizeEvent(unsigned, secretKey));
+  await page.addInitScript((pubkey) => {
     window.nostr = {
       getPublicKey: () => pubkey,
-      signEvent: async (unsigned) => ({
-        ...unsigned,
-        pubkey,
-        id: 'e'.repeat(64),
-        sig: 'f'.repeat(128),
-      }),
+      signEvent: (unsigned) => window.e2eSignEvent(unsigned),
     };
-  });
+  }, getPublicKey(secretKey));
 }
 
 /**
