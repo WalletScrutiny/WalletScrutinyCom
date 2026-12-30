@@ -44,9 +44,7 @@ iphone:
 
 ---
 
-**⚠️ Warning:** Do not send Bitcoin to a lightning.space account or an @lightning.space address. The provider [shut down permanently](https://lightning.space/) after a hack on 15 November 2026. It says it paid out all balances on 8 December 2026, to the Bitcoin address each user signed in with. We did not verify this. The Android version on Google Play (2.0.27) still offers this account.
-
-Do not use deposit addresses you received from DFX before 18 November 2026 either: DFX [was hacked that day and replaced them](https://dfx.swiss/security-incident).
+<div class="alertBox"><div>🚨 <b>Warning:</b> Do not send Bitcoin to a lightning.space account or an @lightning.space address. The provider <a href="https://lightning.space/">shut down permanently</a> after a hack on 15 November 2026. It says it paid out all balances on 8 December 2026, to the Bitcoin address each user signed in with. We did not verify this. The Android version on Google Play (2.0.27) still offers this account.<br><br>Do not use deposit addresses you received from DFX before 18 November 2026 either: DFX <a href="https://dfx.swiss/security-incident">was hacked that day and replaced them</a>.</div></div>
 
 ## Update 2026-12-30 Verdict Change
 
