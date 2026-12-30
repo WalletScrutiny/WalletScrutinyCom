@@ -25,6 +25,14 @@ const MARKUP_APK = readFileSync(
   fileURLToPath(new URL('./fixtures/drop-area/markup-in-metadata.apk', import.meta.url)),
 );
 
+/**
+ * The homepage writes the search from the link again when late data arrives, which undoes
+ * a step that came just before. Repeats the step until its checks hold.
+ */
+async function untilItStays(step) {
+  await expect(step).toPass({ timeout: 45_000 });
+}
+
 async function expectNoMarkup(page) {
   await expect(page.locator('img[src="x"]')).toHaveCount(0);
   expect(await page.evaluate(() => window.markupRan)).toBeUndefined();
@@ -50,14 +58,60 @@ test.describe('Values from the URL', () => {
     await expect(feedback).toContainText(/Found \d+ wallets for "zeus" in/);
 
     const query = markup('query');
-    await page.evaluate((q) => window.generateFeedbackText([{}], 'allPlatforms', q), query);
-    await expect(feedback).toContainText(`Found 1 wallets for "${query}" in`);
+    await untilItStays(async () => {
+      await page.evaluate((q) => window.generateFeedbackText([{}], 'allPlatforms', q), query);
+      await expect(feedback).toContainText(`Found 1 wallets for "${query}" in`, { timeout: 1_000 });
+    });
     await expectNoMarkup(page);
 
-    await page.evaluate((q) => window.generateFeedbackText([{}], 'allPlatforms', q, true), query);
-    await expect(feedback).toContainText(`Your query for "${query}" in the`);
-    await expect(feedback.getByRole('link', { name: 'discord' })).toBeVisible();
+    await untilItStays(async () => {
+      await page.evaluate((q) => window.generateFeedbackText([{}], 'allPlatforms', q, true), query);
+      await expect(feedback).toContainText(`Your query for "${query}" in the`, { timeout: 1_000 });
+      await expect(feedback.getByRole('link', { name: 'discord' })).toBeVisible({ timeout: 1_000 });
+    });
     await expectNoMarkup(page);
+  });
+
+  test('homepage search with a percent sign or an unknown platform', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const placeholder = page.locator('.wallet-placeholder');
+    const expectSearched = async (query) => {
+      await expect(placeholder.locator('> p')).toContainText(new RegExp(`(for|query) "${query}" in`));
+      await expect(placeholder).not.toContainText('Loading...');
+      await expect(page.locator('.query-string')).toHaveValue(query);
+      await expect(page.locator('.dropdown-platform > .selected')).toHaveAttribute('data', 'allPlatforms');
+    };
+
+    await page.goto('/?platform=allPlatforms&query-string=100%25');
+    await expectSearched('100%');
+
+    for (const platform of ['nosuch', 'no such >']) {
+      await page.goto(`/?platform=${encodeURIComponent(platform)}&query-string=zeus`);
+      await expectSearched('zeus');
+    }
+
+    await untilItStays(async () => {
+      await page.locator('.query-string').fill('50%');
+      await page.locator('.query-string').press('Enter');
+      await expect(placeholder.locator('> p')).toContainText('"50%"', { timeout: 1_000 });
+    });
+    await expectSearched('50%');
+    expect(new URL(page.url()).searchParams.get('query-string')).toBe('50%');
+    expect(errors).toEqual([]);
+  });
+
+  test('asset page without a valid hash', async ({ page }) => {
+    await page.goto(`/asset/?sha256=${encodeURIComponent('<u>no hash</u>')}`);
+    await waitForVerificationsUi(page);
+    await waitForLoadingSpinnerHidden(page);
+
+    await expect(page.locator('#explanationText')).toHaveText('This link has no valid SHA256 hash.');
+    await expect(page.locator('#sha256title')).toBeEmpty();
+    await expect(page.locator('#registerAssetButton')).toBeHidden();
+
+    await page.goto(`/asset/?sha256=${HASH}`);
+    await expect(page.locator('#sha256title')).toHaveText(HASH);
   });
 
   for (const [name, appId, platform] of [
@@ -200,6 +254,22 @@ test.describe('Values from dropped files', () => {
       await expectNoMarkup(page);
     });
   }
+
+  test('files handed over to the new asset page', async ({ page }) => {
+    await page.addInitScript((files) => {
+      sessionStorage.setItem('wsPendingAssetFiles', JSON.stringify(files));
+    }, [
+      { sha256: markup('hash'), fileName: 'no-hash.apk' },
+      { sha256: HASH, fileName: markup('file') },
+    ]);
+    await page.goto('/new_asset/');
+    await waitForVerificationsUi(page);
+    await waitForLoadingSpinnerHidden(page);
+
+    await expect(page.locator('.file-item-hash')).toHaveText([HASH]);
+    await expect(page.locator('.file-item-name-input')).toHaveValue(markup('file'));
+    await expectNoMarkup(page);
+  });
 
   for (const [label, platformTags, path] of [
     ['a host as platform', [['platform', '/a.example']], '/%2Fa.example/app.zeusln.zeus/'],

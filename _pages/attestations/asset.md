@@ -31,8 +31,13 @@ permalink: /asset/
     });
 
     const urlParams = new URLSearchParams(window.location.search);
-    const sha256 = DOMPurify.sanitize(urlParams.get('sha256'), purifyConfig);
-    document.getElementById('sha256title').innerHTML = sha256;
+    const sha256 = urlParams.get('sha256');
+    if (!isSha256Hex(sha256)) {
+      document.getElementById('explanationText').textContent = 'This link has no valid SHA256 hash.';
+      document.getElementById('loadingSpinner').style.display = 'none';
+      return;
+    }
+    document.getElementById('sha256title').textContent = sha256;
 
     const result = await renderAssetsTable({
       htmlElementId: 'binariesTable',

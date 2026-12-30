@@ -46,24 +46,31 @@ for (const [key, value] of Object.entries(wfInputTargets)) {
 function updateWalletGridInputOriginatingFromUI() {
   const platform = document.querySelector(".dropdown-platform .selected") ? document.querySelector(".dropdown-platform .selected").getAttribute("data") : "allPlatforms";
   const page = document.querySelector(".pagination .selected") ? document.querySelector(".pagination .selected").innerHTML : 1;
-  const queryRaw = document.querySelector(".query-string").value.length > 0 ? encodeURI(document.querySelector(".query-string").value) : "";
-  window.history.pushState('data', null, `/?platform=${platform}&page=${page}${queryRaw.length > 0 ? '&query-string=' : ''}${queryRaw}`);
+  const queryRaw = document.querySelector(".query-string").value;
+  window.history.pushState('data', null, `/?platform=${platform}&page=${page}${queryRaw.length > 0 ? '&query-string=' : ''}${encodeURI(queryRaw)}`);
   const query = queryRaw.toUpperCase();
   buildWalletGridAndPaginationUI(platform, page, query, queryRaw);
 }
 
+// A platform that is not in the dropdown counts as all platforms.
+function getPlatformFromURL(param) {
+  const platform = param.get('platform');
+  const options = [...document.querySelectorAll(".dropdown-platform > .option")];
+  return options.some((option) => option.getAttribute("data") === platform) ? platform : "allPlatforms";
+}
+
 function updateWalletGridInputOriginatingFromURL() {
   const param = (new URL(window.location)).searchParams;
+  const platform = getPlatformFromURL(param);
   for (const [key, value] of Object.entries(wfInputTargets)) {
     const urlParam = param.get(key);
     if (urlParam) {
-      if (value.type === 'dropdown') { setDropdown(key, urlParam); }
+      if (value.type === 'dropdown') { setDropdown(key, platform); }
       if (value.type === 'string') {
-        document.querySelector(`.${key}`).value = decodeURI(urlParam);
+        document.querySelector(`.${key}`).value = urlParam;
       }
     }
   }
-  const platform = param.get('platform') ? param.get('platform') : "allPlatforms";
   const queryRaw = param.get('query-string') ? param.get('query-string') : "";
   const query = queryRaw.toUpperCase();
   const page = param.get('page') || "1";
@@ -72,7 +79,6 @@ function updateWalletGridInputOriginatingFromURL() {
 }
 
 function buildWalletGridAndPaginationUI(platform, page, query, queryRaw) {
-  query = decodeURI(query);
   const workingArray = getFilteredWallets(platform, query);
 
   generateAndAppendWalletTiles(workingArray, page, platform);
@@ -272,7 +278,7 @@ function generateFeedbackText(workingArray, platform, queryRaw, redirected = fal
 
   if (feedbackText) {
     feedback.innerHTML = feedbackText;
-    feedback.querySelector('.feedback-query')?.append(`"${decodeURI(queryRaw)}"`);
+    feedback.querySelector('.feedback-query')?.append(`"${queryRaw}"`);
     document.querySelector(".wallet-placeholder").prepend(feedback);
   }
 }
