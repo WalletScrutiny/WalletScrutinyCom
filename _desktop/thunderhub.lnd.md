@@ -21,10 +21,8 @@ social:
 builds:
 - arch: x86_64-linux
   types:
-    standard:
-    - thunderhub-standard-*-amd64.tar
-    base:
-    - thunderhub-base-*-amd64.tar
+    standard: []
+    base: []
 features:
 - foss
 - ln
