@@ -95,6 +95,33 @@ export function platformVerdict (block) {
   return isEmpty(block.verdict) ? '' : block.verdict;
 }
 
+/**
+ * Badges next to a link to a mobile wallet: verdict and status (unless ok).
+ * What both platforms share goes to `badges`, the rest to `platformBadges`,
+ * one entry per platform.
+ */
+export function mobileLinkBadges (mobile) {
+  const platforms = [['Android', mobile.android], ['iPhone', mobile.iphone]]
+    .filter(([, block]) => block?.appId || block?.idd);
+  const badges = [];
+  const platformBadges = platforms.map(([platform]) => ({ platform, badges: [] }));
+  for (const read of [platformVerdict, platformMeta]) {
+    const values = platforms.map(([, block]) => read(block));
+    if (new Set(values).size === 1) {
+      badges.push(values[0]);
+    } else {
+      values.forEach((value, i) => platformBadges[i].badges.push(value));
+    }
+  }
+  const shown = (keys) => keys.filter((key) => key && key !== 'ok');
+  return {
+    badges: shown(badges),
+    platformBadges: platformBadges
+      .map((entry) => ({ ...entry, badges: shown(entry.badges) }))
+      .filter((entry) => entry.badges.length > 0),
+  };
+}
+
 /** Move root `verdict` into platform blocks; keep verdict only under android:/iphone:. */
 export function stripRootRepository (mobile) {
   delete mobile.repository;

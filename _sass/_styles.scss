@@ -1163,6 +1163,26 @@ table tr td label {
   line-height: 2em;
 }
 
+// links to mobile wallets can have badges for two platforms: each platform can
+// go to its own line, and on a phone also the name and each badge
+.wallet-link__platforms {
+  white-space: normal;
+
+  > span {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .wallet-link--mobile {
+    white-space: normal;
+
+    .stamp {
+      white-space: nowrap;
+    }
+  }
+}
+
 .wallet-link>.verdictBadge>span {
   font-size: .5em;
   border-radius: 5px !important;
