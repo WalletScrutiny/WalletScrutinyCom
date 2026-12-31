@@ -28,6 +28,8 @@ builds:
     - Bitcoin-Safe-*-x86_64.AppImage.tar.gz
     deb:
     - Bitcoin-Safe-*-x86_64.deb
+    flatpak:
+    - Bitcoin-Safe-*-x86_64.flatpak
 - arch: x86_64-windows
   types:
     portable:
