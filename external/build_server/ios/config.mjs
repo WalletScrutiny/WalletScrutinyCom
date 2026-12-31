@@ -48,6 +48,14 @@ export const IOS_BUILD_STEP_NAME = 'Build';
 export const IOS_ARTIFACT_NAME = 'unsigned-app';
 export const IOS_ARTIFACT_FILE = 'unsigned.ipa';
 
+// The parts of a desktop release that need a Mac are built in the same
+// repository by a workflow of their own (mac.mjs). Only a person starts it,
+// through try-script.sh. The runner is written in the workflow itself and is
+// not an input; it is named here for the record of a run.
+export const MAC_BUILDS_WORKFLOW = 'mac.yml';
+export const MAC_BUILDS_RUNNER = 'macos-26-intel';
+export const MAC_ARTIFACT_NAME = 'mac-files';
+
 export const GITHUB_API_URL = 'https://api.github.com';
 
 // How long ABS waits for a Mac build: the workflow's own limit (240 minutes)

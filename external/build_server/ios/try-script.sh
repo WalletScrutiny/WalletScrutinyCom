@@ -8,12 +8,15 @@
 #   try-script.sh list
 #   try-script.sh download <bundle id>
 #   try-script.sh verify <bundle id> <version> < build.sh
+#   try-script.sh mac <app> <version> <Xcode build> < build.sh
 #   try-script.sh clean
 #
 # verify prints the driver's output and leaves it, with COMPARISON_RESULTS.yaml,
 # the script and the rebuilt app, in a new folder under /tmp that everyone can
-# read; clean removes those folders. One try runs at a time. Nothing is
-# published and the database is not touched.
+# read; clean removes those folders. mac only builds the Mac part of a desktop
+# release and leaves the files, the Mac's log and MAC_BUILD.json in such a
+# folder; it compares nothing. One try runs at a time. Nothing is published and
+# the database is not touched.
 set -euo pipefail
 umask 022
 
@@ -46,6 +49,7 @@ usage() {
   echo "Usage: $0 list" >&2
   echo "       $0 download <bundle id>" >&2
   echo "       $0 verify <bundle id> <version> < build.sh" >&2
+  echo "       $0 mac <app> <version> <Xcode build> < build.sh" >&2
   echo "       $0 clean" >&2
   exit 2
 }
@@ -85,15 +89,8 @@ download() {
     python3 "$HERE/store-watch/ios_store_watch.py" download "$1" --state "$STORE"
 }
 
-verify() {
-  check_bundle_id "$1"
-  check_version "$2"
-  local ipa="$STORE/$1/$2/$1-$2.ipa"
-  [[ -f "$ipa" ]] || die "no store copy of $1 $2; \"$0 list\" shows the ones there are"
-  [[ ! -t 0 ]] || die "the build script goes on stdin: $0 verify $1 $2 < build.sh"
-  lock
-
-  local out
+# Makes the output folder of a try, $out, and puts the build script from stdin in it.
+take_script() {
   out="$(mktemp -d /tmp/ios-try.XXXXXX)"
   chmod 755 "$out"
   trap 'rm -rf "$out"' EXIT
@@ -103,8 +100,18 @@ verify() {
   (( size > 0 )) || die "the build script on stdin is empty"
   (( size <= MAX_SCRIPT_BYTES )) || die "the build script is longer than $MAX_SCRIPT_BYTES bytes"
   trap - EXIT
-
   echo "Output folder: $out"
+}
+
+verify() {
+  check_bundle_id "$1"
+  check_version "$2"
+  local ipa="$STORE/$1/$2/$1-$2.ipa"
+  [[ -f "$ipa" ]] || die "no store copy of $1 $2; \"$0 list\" shows the ones there are"
+  [[ ! -t 0 ]] || die "the build script goes on stdin: $0 verify $1 $2 < build.sh"
+  lock
+  take_script
+
   local status
   set +e
   node "$HERE/verify.mjs" --app-id "$1" --version "$2" --recipe "$out/build.sh" --binary "$ipa" --out "$out" 2>&1 \
@@ -118,6 +125,25 @@ verify() {
   else
     echo "No result: the run stopped before a comparison (see above)."
   fi
+  return "$status"
+}
+
+# The Mac part of a desktop release (README.md, "Building the Mac part of a
+# desktop release").
+mac() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ && "$1" != *..* ]] || die "not an app name: $1"
+  check_version "$2"
+  [[ "$3" =~ ^[0-9A-Za-z]{3,12}$ ]] || die "not an Xcode build: $3"
+  [[ ! -t 0 ]] || die "the build script goes on stdin: $0 mac $1 $2 $3 < build.sh"
+  lock
+  take_script
+
+  local status
+  set +e
+  node "$HERE/mac.mjs" --name "$1" --version "$2" --xcode "$3" --recipe "$out/build.sh" --out "$out" 2>&1 \
+    | tee "$out/output.log"
+  status=${PIPESTATUS[0]}
+  set -e
   return "$status"
 }
 
@@ -137,6 +163,7 @@ case "${1:-}" in
   list) [[ $# -eq 1 ]] || usage; list ;;
   download) [[ $# -eq 2 ]] || usage; download "$2" ;;
   verify) [[ $# -eq 3 ]] || usage; verify "$2" "$3" ;;
+  mac) [[ $# -eq 4 ]] || usage; mac "$2" "$3" "$4" ;;
   clean) [[ $# -eq 1 ]] || usage; clean ;;
   *) usage ;;
 esac

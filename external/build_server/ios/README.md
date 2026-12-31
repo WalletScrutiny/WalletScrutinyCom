@@ -11,6 +11,8 @@ The comparison needs no decryption: the store copy's code is encrypted, but its 
 
 `FEATURE_IOS` in `config.mjs` turns all of it on or off; it is on. `IOS_PUBLISH_VERIFICATIONS` decides whether results are published on Nostr; it is on too.
 
+The same Macs also build the parts of a desktop release that need one. That is separate from the iOS verifications, and only a person starts it: see "Building the Mac part of a desktop release".
+
 ## Where to start
 
 - **You develop a wallet or write its build script:** "A wallet's build script", "Trying a script on your own Mac" and "Getting it published". What makes an app reproducible in the first place is on [walletscrutiny.com/build-scripts](https://walletscrutiny.com/build-scripts/#iphone).
@@ -121,6 +123,7 @@ A verification is filed under the SHA-256 of the store copy's main executable (`
 
 1. **ipatool** on the build server, logged in as the service user with an Apple account that "bought" each app (free apps too; `--purchase` does that on first download). See `store-watch/README.md`. Put the keychain passphrase in a file only the service user can read.
 2. **The workflow.** Copy `workflow/build.yml` to `.github/workflows/build.yml` on the `main` branch of `WalletScrutiny/ios-builds`, again whenever it changes here. ABS never pushes to that repository. The workflow only takes the runner labels it lists; a store copy that needs another image means adding the label there and setting `IOS_RUNNER`.
+   For the Mac parts of desktop releases, copy `workflow/mac.yml` to `.github/workflows/mac.yml` in the same way. The iOS builds work without it, and it needs no other token.
 3. **A GitHub token** for ABS: fine-grained, access to that one repository, permission "Actions: Read and write" and nothing else. Put it in a file only the service user can read. Both secret files hold one line: the secret alone, or a shell line like `export NAME='secret'`.
 4. **Where the files are.** By default `~/ios-store-copies`, `~/.ios-builds-token` and `~/.ipatool-passphrase` of the service user. `IOS_STORE_STATE`, `IOS_BUILDS_TOKEN_FILE` and `IPATOOL_PASSPHRASE_FILE` in the service's environment move them; the unit file loads both secrets from the credential store like the others, so create both credentials before installing it: the service does not start without them.
 5. Check that `FEATURE_IOS` in `config.mjs` is `true` and restart the service. On a new install, turn `IOS_PUBLISH_VERIFICATIONS` off until a few results were checked; the committed config has it on.
@@ -154,7 +157,7 @@ It prints what ABS would record and writes `COMPARISON_RESULTS.yaml` to `--out`.
 
 ## Trying a script without the service account
 
-A verifier checks that a build script reproduces the store copy before publishing it, since the verification puts the script on Blossom and ABS uses it for every later version. A verifier with a shell on the build server, but not the service account's, does it through `try-script.sh`. It is the only thing a sudo rule lets them run as the service account, and it takes only a bundle id, a version and the script on stdin. A free path would let them pass a file only the service account can read, such as its GitHub token, as the script, and the script goes into the inputs of a public workflow.
+A verifier checks that a build script reproduces the store copy before publishing it, since the verification puts the script on Blossom and ABS uses it for every later version. A verifier with a shell on the build server, but not the service account's, does it through `try-script.sh`. It is the only thing a sudo rule lets them run as the service account, and it takes only checked arguments (a bundle id, a version) and the script on stdin. A free path would let them pass a file only the service account can read, such as its GitHub token, as the script, and the script goes into the inputs of a public workflow.
 
 ### Once, by an admin
 
@@ -213,6 +216,31 @@ TRY="sudo -u build-server /opt/build-server/walletScrutinyCom/external/build_ser
 
 Nothing in these steps is published, and ABS's database is not touched. Each try uses the same Mac minutes as an ABS build.
 
+## Building the Mac part of a desktop release
+
+Some desktop releases hold a macOS program that only a Mac can build. Its build script then has two parts in one file:
+
+- On a Mac it builds only that program. `workflow/mac.yml` calls it with `--version <version> --output <folder>`; it leaves its files directly in that folder, with plain names, and exits non-zero when it cannot. It gives no result.
+- In a container it does the rest as always: it takes the files from the Mac, builds everything else, compares with the official release and writes `COMPARISON_RESULTS.yaml`.
+
+ABS never starts the Mac part, so it builds no new macOS release by itself. A verifier who may use `try-script.sh` does it, on the build server:
+
+1. **Run the script on a Mac.** The arguments are the app's name, the version and the build number of the Xcode the release needs:
+   ```bash
+   $TRY mac gocoin 1.12.3 17F42 < gocoin_build.sh
+   ```
+   With exit code 0, the `/tmp/ios-try.*` folder named on the first line holds:
+   - `files/`: what the Mac built. Each file has the SHA-256 that the Mac's log gives for it.
+   - `mac-job.log`: the whole log of the Mac job.
+   - `MAC_BUILD.json`: the run's address, the workflow's commit, the runner, the Xcode build and the SHA-256 of the script, the log and every file.
+2. **Copy the folder to a place of your own** before anyone runs `$TRY clean`. GitHub deletes its copy of the files after 14 days and the log after 90, so keep the log and the files with the result.
+3. **Run the same script in a container**, with that folder. How it takes the folder is in the script's own help.
+4. **Publish by hand**, with platform `macos` and never `desktop`: ABS takes up the scripts of `desktop` verifications for every new version, and has no Mac to run them on.
+
+The notes of the result say which part was built on a GitHub-hosted Mac, outside our container, and link the run. That part rests on GitHub's machine and its Xcode; nobody can rebuild it in a container.
+
+The runner is written in `workflow/mac.yml` and is not an input. GitHub offers the same image on paid runners, and nobody who can start a run may choose one.
+
 ## Day to day
 
 - Every result is posted in the channel of the regression alerts, first line `📱 [ios]` (`IOS_BUZZ_RESULTS`). A build without a result names the step it stopped at and the Mac run; the reason is in the ABS log and the recording.
@@ -268,7 +296,7 @@ Not checked against a real App Store copy yet: which keys Apple's signing adds o
 - **Not covered by a match:** the rest of the signature (entitlements are compared on their own, see "Entitlements"), and whatever an IPA holds outside the app.
 - **The passphrase** is passed to ipatool on its command line (it has no other way), so other users of the build server can see it while a download runs. It only unlocks ipatool's session file in the service user's home.
 - **Other apps' build scripts can read the new secrets.** Every app outside `BUILD_USER_APP_IDS` builds as the service user, so its script can read the GitHub token, the passphrase and ipatool's Apple session, like ABS's other files. Use an Apple account made for this and nothing else.
-- **The workflow runs whatever script it is given.** The job has no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflow lists, in the organization's name, and can cancel or re-run its runs; the token reaches nothing outside that repository's Actions.
+- **The workflows run whatever script they are given.** The jobs have no secret and a token without permissions, and scripts come only from approved verifiers. Whoever holds ABS's token can run code on the runners the workflows list, in the organization's name, and can cancel or re-run its runs; the token reaches nothing outside that repository's Actions.
 - **Text in a Buzz message** comes from ABS's own words, the validated version fields of the store copy and a GitHub run address of the builds repository. File names stay in the recording.
 
 ## Files
@@ -279,12 +307,14 @@ Not checked against a real App Store copy yet: which keys Apple's signing adds o
 | `ios.mjs` | The iOS part of a cycle: which apps, store watch, queueing, what happens with a result |
 | `store-watch.mjs`, `store-watch/` | Runs the store watch and reads the store copies it leaves |
 | `verify.mjs` | The driver a job runs: Mac build, download, comparison, result |
-| `try-script.sh` | Lets a verifier try a script through sudo, with checked arguments |
+| `mac.mjs` | Builds the Mac part of a desktop release and fetches its files; ABS never runs it |
+| `try-script.sh` | Lets a verifier try a script, or build a Mac part, through sudo, with checked arguments |
 | `github-actions.mjs` | The GitHub API calls: start a run, follow it, fetch its log and artifact |
 | `catalog-reader/xcrun` | Reads asset catalogs for the comparer, in place of Xcode's `assetutil` |
 | `comparer.mjs` | Fetches the pinned comparer, runs it and reads its report |
 | `entitlements.py`, `entitlements.mjs` | Read the entitlements of both apps and compare them |
 | `workflow/build.yml` | The workflow of the builds repository |
+| `workflow/mac.yml` | Its second workflow, for the Mac parts of desktop releases |
 | `examples/` | An example build script |
 | `test/` | Tests; `npm test` runs them with the others |
 
@@ -294,4 +324,4 @@ The rest of ABS knows about iOS in three places: `index.mjs` calls `runIosCycle`
 
 `npm test` covers everything here against stand-ins: a local server in place of GitHub's API, synthetic apps built by `test/fixtures/make_ipas.py` (an "encrypted" executable with a signature that carries pre-encryption hashes), a stand-in for ipatool. `IOS_NETWORK_TESTS=1 npm test` also downloads the pinned comparer and runs the driver with it on those apps.
 
-Not covered by any test, because it needs the real thing: a run of the workflow on GitHub, a real build on a Mac, and a real App Store copy.
+Not covered by any test, because it needs the real thing: a run of the workflows on GitHub, a real build on a Mac, and a real App Store copy.
