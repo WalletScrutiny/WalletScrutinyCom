@@ -1,6 +1,6 @@
 ---
 title: 'Bitriel: digital wallet'
-date: 2026-10-30
+date: 2026-12-31
 authors:
 - danny
 website: https://bitriel.com/
@@ -16,8 +16,8 @@ android:
   updated: 2024-04-29
   version: 1.0.0
   reviews: 4
-  meta: ok
-  verdict: sourceavailable
+  meta: obsolete
+  verdict: nosource
   developerName: KOOMPI
   repository: https://github.com/bitriel/bitriel-wallet
 iphone:
@@ -28,11 +28,18 @@ iphone:
   updated: 2024-04-28
   version: 1.0.0
   reviews: 0
-  meta: ok
-  verdict: sourceavailable
+  meta: obsolete
+  verdict: nosource
   developerName: KOOMPI CO., LTD.
 
 ---
+
+**Update 2026-12-31:** The verdict changes from source available to {% include verdictBadge.html verdict="nosource" type='short' %} for Android and iPhone. Both stores still offer version 1.0.0 from April 2024, and we found no public source code for it:
+
+- The old repository, [bitriel/bitriel-wallet](https://github.com/bitriel/bitriel-wallet), ends in December 2023 with version 9.0.3. It holds a Flutter app, but the Android app 1.0.0 is built with React Native.
+- The new repository, [bitriel/bitriel-monorepo](https://github.com/bitriel/bitriel-monorepo), starts in June 2025 with version 1.0.3.
+
+The app was not updated for more than 720 days, so we also mark it as obsolete. This is about the app in the stores: the [v2 branch](https://github.com/bitriel/bitriel-monorepo/tree/v2) of the new repository has newer changes, the latest from December 2025.
 
 **Update 2026-10-30:** The app is back on Google Play as "Bitriel: digital wallet" by KOOMPI, so it is no longer defunct. The repository we reviewed, [bitriel/bitriel-wallet](https://github.com/bitriel/bitriel-wallet), was archived in December 2023. Newer code for the same app ID lives in [bitriel/bitriel-monorepo](https://github.com/bitriel/bitriel-monorepo), which has no license file. The iPhone app, Bitriel by KOOMPI, is the same wallet and the monorepo holds its mobile app code, so we added it to this listing with the same verdict.
 
