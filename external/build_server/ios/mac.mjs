@@ -156,12 +156,16 @@ export async function buildOnMac(options, {
   }
   // The log is part of the evidence, so it is kept whole, and a build whose
   // log cannot be fetched is of no use. A job no Mac took has none.
-  let log = '';
+  // Kept and hashed as GitHub's bytes, so that anyone can compare the kept
+  // log with the one GitHub serves.
+  const logParts = [];
   for (const job of jobs.filter(found => found.steps?.length)) {
-    log += await github.jobLog(job.id);
+    logParts.push(await github.jobLogBytes(job.id));
   }
-  fs.writeFileSync(path.join(outDir, LOG_FILE), log);
-  say(`Log of the Mac job: ${LOG_FILE}, ${Buffer.byteLength(log)} bytes`);
+  const logBytes = Buffer.concat(logParts);
+  const log = logBytes.toString('utf8');
+  fs.writeFileSync(path.join(outDir, LOG_FILE), logBytes);
+  say(`Log of the Mac job: ${LOG_FILE}, ${logBytes.length} bytes`);
 
   const outcome = classifyRun(run, jobs, { log });
   if (outcome.state !== 'built') {
@@ -208,7 +212,7 @@ export async function buildOnMac(options, {
     xcode_build: xcodeBuild,
     script_version: scriptVersion,
     script_sha256: recipeSha256,
-    log_sha256: sha256Hex(log),
+    log_sha256: sha256Hex(logBytes),
     files
   };
   fs.writeFileSync(path.join(outDir, RECORD_FILE), `${JSON.stringify(record, null, 2)}\n`);

@@ -27,17 +27,18 @@ function setup({ files = { 'client-amd64': 'intel', 'client-arm64': 'apple' }, l
   fs.writeFileSync(recipePath, RECIPE);
   const tokenFile = path.join(work, 'token');
   fs.writeFileSync(tokenFile, 'not-a-real-token\n');
-  const log = stamped([
+  // As GitHub serves it: with a byte order mark, and with whatever bytes the build printed.
+  const log = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(stamped([
     'building', `WS_BUILD_SCRIPT_EXIT=${exit}`,
     ...Object.entries(logged).map(([name, data]) => `WS_FILE_SHA256=${sha256(data)} ${name}`)
-  ]);
+  ])), Buffer.from([0x62, 0x69, 0x6e, 0xff, 0xfe, 0x0a])]);
   const dispatched = [];
   const run = { id: 77, status: 'completed', conclusion, html_url: RUN_URL, head_sha: 'c'.repeat(40) };
   const github = {
     dispatch: async (workflow, ref, inputs) => { dispatched.push({ workflow, ref, inputs }); return 77; },
     getRun: async () => run,
     listJobs: async () => [{ id: 5, name: 'build', conclusion: jobConclusion, runner_name: steps?.length === 0 ? '' : 'GitHub Actions 1', steps: steps ?? ['Build script', 'Xcode', 'Build', 'Package'].map((name, index) => ({ number: index + 1, name, conclusion: name === failedStep ? 'failure' : 'success' })) }],
-    jobLog: async () => {
+    jobLogBytes: async () => {
       if (noLog) {
         throw new Error('no log');
       }
@@ -92,7 +93,7 @@ describe('buildOnMac', { skip: !hasPython && 'needs python3' }, () => {
     assert.equal(fs.readFileSync(path.join(outDir, 'files', 'client-arm64'), 'utf8'), 'apple');
     // Whoever started the try is another user than the one that owns the files.
     assert.equal(fs.statSync(path.join(outDir, 'files', 'client-arm64')).mode & 0o777, 0o644);
-    assert.equal(fs.readFileSync(path.join(outDir, 'mac-job.log'), 'utf8'), log);
+    assert.deepEqual(fs.readFileSync(path.join(outDir, 'mac-job.log')), log);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outDir, 'MAC_BUILD.json'), 'utf8')), record);
     assert.deepEqual(record, {
       name: 'demo', version: '1.2.3', run_url: RUN_URL, workflow_commit: 'c'.repeat(40), runner: 'macos-26-intel', xcode_build: '17F42',
