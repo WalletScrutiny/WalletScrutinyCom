@@ -1208,6 +1208,13 @@ html {
   padding: 15px;
 }
 
+// the accent link colour is too faint on the red background; verdict badges
+// (.stamp.in-article) keep their own colour
+.alertBox a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .infoBox {
   border-radius: 10px;
   background: var(--blue-notify-background);
