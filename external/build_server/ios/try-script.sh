@@ -131,8 +131,10 @@ verify() {
 # The Mac part of a desktop release (README.md, "Building the Mac part of a
 # desktop release").
 mac() {
-  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ && "$1" != *..* ]] || die "not an app name: $1"
+  # The lengths are the ones mac.mjs takes; here nothing is made yet.
+  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]{0,59}$ && "$1" != *..* ]] || die "not an app name: $1"
   check_version "$2"
+  (( ${#2} <= 40 )) || die "not a version: $2"
   [[ "$3" =~ ^[0-9A-Za-z]{3,12}$ ]] || die "not an Xcode build: $3"
   [[ ! -t 0 ]] || die "the build script goes on stdin: $0 mac $1 $2 $3 < build.sh"
   lock

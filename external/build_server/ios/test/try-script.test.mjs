@@ -93,6 +93,8 @@ describe('try-script.sh', () => {
       ['verify', 'com.example.wallet', '1.2.3', '--recipe'],
       ['mac', '../gocoin', '1.12.3', '17F42'],
       ['mac', '--out', '1.12.3', '17F42'],
+      ['mac', 'g'.repeat(61), '1.12.3', '17F42'],
+      ['mac', 'gocoin', '1'.repeat(41), '17F42'],
       ['mac', 'gocoin', '/1.12.3', '17F42'],
       ['mac', 'gocoin', '1.12.3', '26.5'],
       ['mac', 'gocoin', '1.12.3'],

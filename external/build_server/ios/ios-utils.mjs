@@ -78,6 +78,26 @@ export function decodeRecipe(encoded) {
   return zlib.gunzipSync(Buffer.from(encoded, 'base64'));
 }
 
+/** The names of all entries of a zip, folders included. */
+export function zipEntryNames(zipPath) {
+  return new Promise((resolve, reject) => {
+    openZip(zipPath, { lazyEntries: true }, (openError, zipFile) => {
+      if (openError) {
+        reject(new Error(`cannot read ${path.basename(zipPath)}: ${openError.message}`));
+        return;
+      }
+      const names = [];
+      zipFile.on('error', reject);
+      zipFile.on('entry', entry => {
+        names.push(entry.fileName);
+        zipFile.readEntry();
+      });
+      zipFile.on('end', () => resolve(names));
+      zipFile.readEntry();
+    });
+  });
+}
+
 /**
  * Write the one entry called entryName of a zip to destinationPath. Nothing
  * else of the archive is written, and no name from it is used as a path.

@@ -35,12 +35,17 @@ import {
   MAC_BUILDS_WORKFLOW
 } from './config.mjs';
 import { createGithubActions } from './github-actions.mjs';
-import { encodeRecipe, extractZipEntry, readSecretFile, sha256Hex, sha256OfFile } from './ios-utils.mjs';
-import { classifyRun, recipeVersion, runAddress, startBuild, waitForRun } from './verify.mjs';
+import { encodeRecipe, extractZipEntry, plainText, readSecretFile, sha256Hex, sha256OfFile, zipEntryNames } from './ios-utils.mjs';
+import { classifyRun, recipeVersion, runAddress, sleepMs, startBuild, waitForRun } from './verify.mjs';
 
 export const RECORD_FILE = 'MAC_BUILD.json';
 export const LOG_FILE = 'mac-job.log';
 export const FILES_DIR = 'files';
+// Filled first, so that files/ only ever holds checked files.
+const UNCHECKED_DIR = `${FILES_DIR}.unchecked`;
+
+const LOG_TRIES = 6;
+const LOG_RETRY_MS = 10 * 1000;
 
 // The line the workflow prints for each file it uploads, after GitHub's
 // timestamp. Its names are plain, so none can leave the output folder.
@@ -100,6 +105,21 @@ export function filesInLog(log) {
   return files;
 }
 
+/** The log of a job. GitHub can answer 404 for a while after the job has ended. */
+async function fetchJobLog({ github, jobId, sleep, say }) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await github.jobLogBytes(jobId);
+    } catch (error) {
+      if (error?.status !== 404 || tries >= LOG_TRIES) {
+        throw error;
+      }
+    }
+    say('  GitHub does not have the log yet; trying again...');
+    await sleep(LOG_RETRY_MS);
+  }
+}
+
 /**
  * Build on the Mac and leave the files, the log and the record in outDir.
  * Resolves to the record; throws when there are no files, for whatever reason.
@@ -107,7 +127,7 @@ export function filesInLog(log) {
 export async function buildOnMac(options, {
   say = line => process.stdout.write(`${line}\n`),
   fetchImpl = globalThis.fetch,
-  sleep = undefined,
+  sleep = sleepMs,
   githubFactory = createGithubActions
 } = {}) {
   const {
@@ -124,6 +144,11 @@ export async function buildOnMac(options, {
     pollMs = IOS_BUILD_POLL_SECONDS * 1000,
     startTimeoutMs = IOS_RUN_START_TIMEOUT_SECONDS * 1000
   } = options;
+  // Before the run: its files could not be told from the ones of another run.
+  const used = [FILES_DIR, UNCHECKED_DIR, RECORD_FILE].filter(entry => fs.existsSync(path.join(outDir, entry)));
+  if (used.length) {
+    throw new Error(`the output folder already holds ${used.join(' and ')} of another run; use a new folder`);
+  }
   const recipe = fs.readFileSync(recipePath);
   const recipeSha256 = sha256Hex(recipe);
   const scriptVersion = recipeVersion(recipe.toString('utf8'));
@@ -158,9 +183,10 @@ export async function buildOnMac(options, {
   // log cannot be fetched is of no use. A job no Mac took has none.
   // Kept and hashed as GitHub's bytes, so that anyone can compare the kept
   // log with the one GitHub serves.
+  const ranJobs = jobs.filter(found => found.steps?.length);
   const logParts = [];
-  for (const job of jobs.filter(found => found.steps?.length)) {
-    logParts.push(await github.jobLogBytes(job.id));
+  for (const job of ranJobs) {
+    logParts.push(await fetchJobLog({ github, jobId: job.id, sleep, say }));
   }
   const logBytes = Buffer.concat(logParts);
   const log = logBytes.toString('utf8');
@@ -170,6 +196,11 @@ export async function buildOnMac(options, {
   const outcome = classifyRun(run, jobs, { log });
   if (outcome.state !== 'built') {
     throw new Error(outcome.reason);
+  }
+  // What GitHub reports, not what we expect: it goes into the record.
+  const runner = ranJobs.flatMap(job => job.labels ?? []).join(', ');
+  if (runner !== MAC_BUILDS_RUNNER) {
+    throw new Error(`the job ran on ${plainText(runner) || 'a runner GitHub does not name'}, not on ${MAC_BUILDS_RUNNER}`);
   }
 
   const files = filesInLog(log);
@@ -181,8 +212,7 @@ export async function buildOnMac(options, {
     throw new Error(`the files are ${artifact.size_in_bytes} bytes, more than the ${IOS_ARTIFACT_MAX_BYTES} allowed`);
   }
   const zipPath = path.join(outDir, 'mac-artifact.zip');
-  // Filled under another name, so that files/ only ever holds checked files.
-  const unchecked = path.join(outDir, `${FILES_DIR}.unchecked`);
+  const unchecked = path.join(outDir, UNCHECKED_DIR);
   fs.mkdirSync(unchecked);
   await github.downloadArtifact(artifact.id, zipPath);
   try {
@@ -196,6 +226,11 @@ export async function buildOnMac(options, {
       fs.chmodSync(target, 0o644);
       file.size = fs.statSync(target).size;
     }
+    // The Package step names every file it uploads, so there should be none.
+    const unnamed = (await zipEntryNames(zipPath)).filter(entry => !files.some(file => file.name === entry));
+    if (unnamed.length) {
+      say(`WARNING: not fetched, because the Mac's log does not name them: ${unnamed.map(entry => plainText(entry)).join(', ')}`);
+    }
     fs.renameSync(unchecked, path.join(outDir, FILES_DIR));
   } finally {
     fs.rmSync(zipPath, { force: true });
@@ -208,7 +243,7 @@ export async function buildOnMac(options, {
     run_url: runAddress(run, repo),
     // The commit of the builds repository, which says which mac.yml ran.
     workflow_commit: run.head_sha ?? null,
-    runner: MAC_BUILDS_RUNNER,
+    runner,
     xcode_build: xcodeBuild,
     script_version: scriptVersion,
     script_sha256: recipeSha256,

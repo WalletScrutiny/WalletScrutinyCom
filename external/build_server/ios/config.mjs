@@ -51,7 +51,7 @@ export const IOS_ARTIFACT_FILE = 'unsigned.ipa';
 // The parts of a desktop release that need a Mac are built in the same
 // repository by a workflow of their own (mac.mjs). Only a person starts it,
 // through try-script.sh. The runner is written in the workflow itself and is
-// not an input; it is named here for the record of a run.
+// not an input; it is named here to check what GitHub reports for a run.
 export const MAC_BUILDS_WORKFLOW = 'mac.yml';
 export const MAC_BUILDS_RUNNER = 'macos-26-intel';
 export const MAC_ARTIFACT_NAME = 'mac-files';
