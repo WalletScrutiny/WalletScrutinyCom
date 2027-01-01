@@ -64,7 +64,7 @@
 #   --yaml         COMPARISON_RESULTS.yaml to append a `build_lock:` block to (optional)
 set -u
 
-export WS_BUILDLOCK_VERSION="0.5.2"
+export WS_BUILDLOCK_VERSION="0.5.3"
 
 OUT="" SRC="" YAML="" APP_ID="" APP_VERSION="" PLATFORM="" COMMIT_FLAG=""
 GRADLE_HOMES=() PUB_CACHES=() CARGO_HOMES=()
@@ -169,13 +169,17 @@ function row(name, version, resolved, integrity,   k) {
 # the value of a `"key": "value",`, `key: value` or (Yarn 1) `key "value"` line
 function value(line) { sub(/^[ \t]*"?[A-Za-z]+"?:?[ \t]+/, "", line); sub(/,$/, "", line); gsub(/^"|"$/, "", line); return line }
 '
-# npm: node_modules/.package-lock.json, the "packages" map, 2-space indent.
+# npm: node_modules/.package-lock.json, the "packages" map. npm writes it with
+# the indentation and line ends of package.json: the first indented line gives
+# the unit, and every line is read as if indented by two spaces. A file that
+# names packages and gives no entry (all on one line) ends in the warning.
 # A key is the install path; a "name" field means an alias. Links are workspaces.
 # npm leaves "resolved" out for copies shipped inside another package, and at
 # times for registry packages too: such an entry waits for the end, and gets a
 # row only when no entry from the registry has its name and version.
 AWK_NPM='
 function flush() {
+  if (path ~ /(^|\/)node_modules\//) entries++
   if (path ~ /(^|\/)node_modules\// && !link) {
     n = name; if (n == "") { n = path; sub(/^.*node_modules\//, "", n) }
     if (resolved == "") { waiting++; wname[waiting] = n; wversion[waiting] = version; wintegrity[waiting] = integrity }
@@ -183,6 +187,9 @@ function flush() {
   }
   path = ""; name = ""; version = ""; resolved = ""; integrity = ""; link = 0
 }
+/"([^"]*\/)?node_modules\// { named = 1 }
+{ sub(/\r$/, "") }
+match($0, /^[ \t]+/) { if (!unit) unit = RLENGTH; $0 = substr("        ", 1, 2 * RLENGTH / unit) substr($0, RLENGTH + 1) }
 /^  "packages": \{/ { inpk = 1; next }
 inpk && /^  \}/ { flush(); inpk = 0; next }
 inpk && /^    "[^"]*": \{/ { flush(); path = $0; sub(/^    "/, "", path); sub(/": \{.*$/, "", path); next }
@@ -192,7 +199,10 @@ inpk && /^      "resolved": / { resolved = value($0) }
 inpk && /^      "integrity": / { integrity = value($0) }
 inpk && /^      "name": / { name = value($0) }
 inpk && /^      "link": true/ { link = 1 }
-END { for (i = 1; i <= waiting; i++) if (!((wname[i] "@" wversion[i]) in registry)) row(wname[i], wversion[i], "", wintegrity[i]) }
+END {
+  for (i = 1; i <= waiting; i++) if (!((wname[i] "@" wversion[i]) in registry)) row(wname[i], wversion[i], "", wintegrity[i])
+  if (named && !entries) exit 1
+}
 '
 # yarn.lock, Yarn 1 or berry: an entry starts with an unindented "spec, spec:"
 # line. Berry names the package in resolution:, which also tells workspaces apart.
