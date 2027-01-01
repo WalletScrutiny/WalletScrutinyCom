@@ -5,8 +5,8 @@ authors:
 - danny
 released: 2016-04-06
 discontinued: 
-updated: 2025-11-15
-version: 1.11.0
+updated: 2026-12-25
+version: 1.12.1
 binaries: 
 provider: Piotr Narewski
 providerWebsite: 
@@ -15,10 +15,18 @@ repository: https://github.com/piotrnar/gocoin
 bugbounty: 
 meta: ok
 verdict: sourceavailable
-date: 2026-10-30
+date: 2026-12-29
 twitter: 
 social: 
-builds: 
+builds:
+- arch: x86_64-linux-gnu
+  types:
+    tar.gz:
+    - gocoin-*-linux-amd64.tar.gz
+- arch: win64
+  types:
+    zip:
+    - gocoin-*-win.zip
 features:
 - foss
 

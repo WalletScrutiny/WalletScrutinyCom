@@ -124,7 +124,7 @@ test('schema 2: the flags and the checkout commit go into the file, and the uplo
   const lock = JSON.parse(text);
   assert.deepEqual(Object.keys(lock), ['schema', 'tool', 'version', 'appId', 'appVersion', 'platform', 'commit', 'generatedAt', 'lockfiles', 'jsLockfiles', 'artifacts']);
   assert.equal(lock.schema, 2);
-  assert.equal(lock.version, '0.5.1');
+  assert.equal(lock.version, '0.5.3');
   assert.deepEqual([lock.appId, lock.appVersion, lock.platform, lock.commit], ['com.example.wallet', '1.2.3', 'android', head]);
   const sha = crypto.createHash('sha256').update(text).digest('hex');
   assert.ok(r.stdout.includes(`=== Upload this file with the verification ===
@@ -401,6 +401,77 @@ test('pnpm: a fork from GitHub with the name and version of a registry package k
   const { npm } = jsCheckout({ 'pnpm-lock.yaml': text.replace('\nsnapshots:', `\n${entries.split('\n\n')[1]}\n\nsnapshots:`) });
   const rows = npm.filter(a => /^(bitcoin-ops|verus-zkedid-utils)$/.test(a.name)).map(a => `${a.name}@${a.version} ${a.resolved}`).sort();
   assert.deepEqual(rows, ['bitcoin-ops@1.4.1 ', ...forks.map(([name, url, version]) => `${name}@${version} ${url}`)].sort());
+});
+
+// Issue 1073: one row per source of a name and version.
+const sources = (rows, name = 'dep') => rows.filter(a => a.name === name).map(a => `${a.version} ${a.resolved}`);
+const [commitA, commitB] = ['1'.repeat(40), '2'.repeat(40)];
+
+test('Yarn 1: two commits with the same package name and version are two rows', () => {
+  const git = (commit) => `git+https://example.org/x/dep.git#${commit}`;
+  const { npm } = jsCheckout({ 'yarn.lock': [commitA, commitB].map(c => `"dep@${git(c)}":\n  version "1.0.8"\n  resolved "${git(c)}"\n`).join('\n') });
+  assert.deepEqual(sources(npm), [`1.0.8 ${git(commitA)}`, `1.0.8 ${git(commitB)}`]);
+});
+
+test('Yarn 1: a .tgz from elsewhere has its own row, the two addresses of the npm registry share one', () => {
+  const entry = (spec, resolved) => `"${spec}":\n  version "1.0.8"\n  resolved "${resolved}"\n`;
+  const registry = `https://registry.yarnpkg.com/@s/dep/-/dep-1.0.8.tgz#${commitA}`;
+  const { npm } = jsCheckout({ 'yarn.lock': [
+    entry('@s/dep@^1.0.0', registry),
+    entry('@s/dep@1.0.8', 'https://registry.npmjs.org/@s%2fdep/-/dep-1.0.8.tgz'),
+    entry('@s/dep@https://example.org/dep-1.0.8.tgz', `https://example.org/dep-1.0.8.tgz#${commitB}`),
+  ].join('\n') });
+  assert.deepEqual(sources(npm, '@s/dep'), [`1.0.8 ${registry}`, `1.0.8 https://example.org/dep-1.0.8.tgz#${commitB}`]);
+});
+
+test('Yarn 2+: a fork beside the registry package has its own row, from .yarn-state.yml and from yarn.lock', () => {
+  const locators = ['dep@npm:1.0.8', `dep@https://example.org/x/dep.git#commit=${commitA}`];
+  const yarnLock = '__metadata:\n  version: 8\n\n' + locators.map((l, i) => `"${l}":\n  version: 1.0.8\n  resolution: "${l}"\n  checksum: 10c0/${i}\n`).join('\n');
+  // a virtual copy of the registry package is the same source
+  const state = '__metadata:\n  version: 1\n\n' + [...locators, `dep@virtual:${'a'.repeat(128)}#npm:1.0.8`].map(l => `"${l}":\n  locations:\n    - "x"\n`).join('\n');
+  const installed = jsCheckout({ 'yarn.lock': yarnLock }, { 'node_modules/.yarn-state.yml': state }).npm;
+  for (const npm of [installed, jsCheckout({ 'yarn.lock': yarnLock }).npm]) {
+    assert.deepEqual(sources(npm), locators.map(l => `1.0.8 ${l}`));
+    assert.deepEqual(npm.map(a => a.integrity), ['10c0/0', '10c0/1']);
+  }
+});
+
+test('npm: a fork has its own row beside the registry package, an entry without a source has none', () => {
+  const registry = { version: '1.0.8', resolved: 'https://registry.npmjs.org/dep/-/dep-1.0.8.tgz', integrity: 'sha512-x' };
+  const fork = `git+ssh://git@example.org/x/dep.git#${commitA}`;
+  const tree = JSON.stringify({ name: 'w', lockfileVersion: 3, packages: {
+    'node_modules/a/node_modules/dep': { version: '1.0.8', resolved: fork },
+    'node_modules/b/node_modules/dep': { version: '1.0.8', inBundle: true },
+    'node_modules/c/node_modules/dep': registry,
+    'node_modules/dep': registry,
+    'node_modules/d/node_modules/other': { version: '2.0.0', inBundle: true },
+    'node_modules/other': { version: '2.0.0', resolved: fork },
+  } }, null, 2);
+  const { npm } = jsCheckout({}, { 'node_modules/.package-lock.json': tree });
+  assert.deepEqual(sources(npm), [`1.0.8 ${fork}`, `1.0.8 ${registry.resolved}`]);
+  // no registry package of this name and version is listed: the entry without a source stays
+  assert.deepEqual(sources(npm, 'other'), [`2.0.0 ${fork}`, '2.0.0 ']);
+});
+
+test('npm: the same rows whatever the indentation and line ends of .package-lock.json, and a warning when none can be read', () => {
+  // npm writes the file the way package.json is written: tabs in our nostr-opinion plugin
+  const committed = JSON.parse(fixture('npm/installed.package-lock.json'));
+  const installed = (text) => jsCheckout({}, { 'node_modules/.package-lock.json': text });
+  const expected = installed(JSON.stringify(committed, null, 2)).npm;
+  assert.ok(expected.length > 0);
+  for (const indent of ['\t', 1, 3, 4, 8]) assert.deepEqual(installed(JSON.stringify(committed, null, indent)).npm, expected, `indentation ${JSON.stringify(indent)}`);
+  assert.deepEqual(installed(JSON.stringify(committed, null, 4).replace(/\n/g, '\r\n')).npm, expected);
+  // all on one line: no rows, and the run says so
+  const warning = '[WARN] ws-buildlock: could not read node_modules/.package-lock.json';
+  const oneLine = installed(JSON.stringify(committed));
+  assert.deepEqual(oneLine.npm, []);
+  assert.ok(oneLine.stdout.includes(warning));
+  // nothing installed, or only links to the checkout's own workspaces: nothing to warn about
+  for (const packages of [{}, { 'node_modules/gui': { resolved: 'gui', link: true } }]) {
+    const none = installed(JSON.stringify({ name: 'w', lockfileVersion: 3, packages }, null, '\t'));
+    assert.deepEqual(none.npm, []);
+    assert.ok(!none.stdout.includes(warning));
+  }
 });
 
 test('lockfiles inside pnpm\'s store are those of fetched packages, not the build\'s', () => {

@@ -1846,39 +1846,18 @@ function getWeightForAppFromAssetInformation(appId, info = window.allAssetInform
 /**
  * Build and sign a NIP-57 zap request.
  */
-async function buildZapRequestEvent(lnurlSpec, recipientPubkey, amountMsat, relays, comment, extraTags) {
+async function buildZapRequestEvent(zapTarget, amountMsat, relays, comment) {
   const nip57Module = await getNip57();
 
   const zapRequest = nip57Module.makeZapRequest({
-    pubkey: recipientPubkey,
+    pubkey: zapTarget.pubkey,
     amount: amountMsat,
-    comment: comment || '',
-    relays: (relays || []).slice(0, 4),
+    comment,
+    relays,
   });
 
-  zapRequest.tags.push(['lnurl', lnurlSpec.callback]);
-  if (extraTags) {
-    zapRequest.tags = zapRequest.tags.concat(extraTags);
-  }
-
-  const eTaggedEvents = new Set();
-  const aTaggedEvents = new Set();
-  for (const tag of zapRequest.tags) {
-    if (tag[0] === 'e') {
-      eTaggedEvents.add(tag[1]);
-    } else if (tag[0] === 'a') {
-      aTaggedEvents.add(tag[1]);
-    }
-  }
-  if (eTaggedEvents.size > 1) {
-    throw new Error('Only one e-tag is allowed');
-  }
-  if (aTaggedEvents.size > 1) {
-    throw new Error('Only one a-tag is allowed');
-  }
-
-  zapRequest.tags = zapRequest.tags.filter((tag) => tag[0] !== 'p');
-  zapRequest.tags.push(['p', recipientPubkey]);
+  // Like Primal: no `lnurl` and no `a` tag, zaps to WalletOfSatoshi failed with them.
+  zapRequest.tags.push(['e', zapTarget.id]);
   return signEvent(zapRequest);
 }
 
@@ -1905,30 +1884,18 @@ const createZap = async function ({ event, amount, comment = '' }) {
   }
 
   const relays = getRelayUrls().slice(0, 4);
-  const extraTags = [
-    ['p', zapTarget.pubkey],
-    ['e', zapTarget.id],
-  ];
-
+  // The signature covers every field: the signed event must be sent as it is.
   const zapRequestEvent = await buildZapRequestEvent(
-    lnurlSpec,
-    zapTarget.pubkey,
+    zapTarget,
     amount * 1000,
     relays,
     comment,
-    extraTags,
   ).catch((err) => {
     console.log('Error: An error occurred in generating zap request!', err);
     return null;
   });
   if (!zapRequestEvent) throw new Error('Failed to generate zap request');
-  zapRequestEvent.content = comment;
   console.debug('createZap - zapRequestEvent', zapRequestEvent);
-
-  zapRequestEvent.tags = zapRequestEvent.tags.filter(tag => tag[0] !== 'lnurl');
-  zapRequestEvent.tags = zapRequestEvent.tags.filter(tag => tag[0] !== 'a');
-  zapRequestEvent.tags = zapRequestEvent.tags.filter(tag => tag[0] !== 'e');
-  zapRequestEvent.tags.push(['e', zapTarget.id]);
 
   const invoice = await fetchLnInvoice(zapRequestEvent, amount * 1000, lnurlSpec).catch((err) => {
     console.log('Error: An error occurred in getting LnInvoice!', err);

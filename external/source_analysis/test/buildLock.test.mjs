@@ -436,6 +436,53 @@ test('compareNpm: an alias in the release\'s lockfile and the real name in the b
   assert.deepEqual(diff.resolvedNotBuilt, ['ms@2.1.3']);
 });
 
+test('compareNpm: a fork with the name and version of a registry package the lockfile lists is a difference', () => {
+  // issue 1074: the release commits the registry's dep 1.0.8, the build installs that and a fork
+  const registry = 'https://registry.npmjs.org/dep/-/dep-1.0.8.tgz';
+  const commit = 'a'.repeat(40);
+  const fork = `git+ssh://git@github.com/x/dep.git#${commit}`;
+  const names = (rows, built) => {
+    const { added, resolvedNotBuilt } = compareNpm(npmPackages(built.map(resolved => npmArtifact('dep', '1.0.8', 'node_modules/.package-lock.json', { resolved }))),
+      [{ ecosystem: 'npm', lockfiles: ['package-lock.json'], resolutionNotes: [], entries: rows.map(resolved => npmRow('dep', '1.0.8', { resolved })) }]);
+    return { added: added.map(e => e.resolved), resolvedNotBuilt };
+  };
+  assert.deepEqual(names([registry], [registry, fork]), { added: [fork], resolvedNotBuilt: [] });
+  // the fork in its place, and the other way round
+  assert.deepEqual(names([registry], [fork]), { added: [fork], resolvedNotBuilt: ['dep@1.0.8'] });
+  assert.deepEqual(names([fork], [registry]), { added: [registry], resolvedNotBuilt: [] });
+  // another commit of the fork
+  const other = fork.replace(commit, 'b'.repeat(40));
+  assert.deepEqual(names([registry, fork], [registry, other]).added, [other]);
+  const plain = `https://git.example.org/x/dep#${commit}`;
+  assert.equal(names([plain], [plain.replace(commit, 'b'.repeat(40))]).added.length, 1);
+  // one source however the lockfile writes it: the registry by either address or none, a fork by its commit, a tarball with Yarn 1's #<sha1>
+  const archive = 'https://example.org/dep-1.0.8.tar.gz';
+  assert.deepEqual(names([registry, fork, archive], [
+    'https://registry.yarnpkg.com/dep/-/dep-1.0.8.tgz#' + 'c'.repeat(40), '', 'dep@npm:1.0.8',
+    `https://codeload.github.com/x/dep/tar.gz/${commit}`, `https://codeload.github.com/x/dep/tar.gz/${commit}#${'c'.repeat(40)}`,
+    `dep@https://github.com/x/dep.git#commit=${commit}`, `https://github.com/x/dep.git#${commit}`,
+    `${archive}#${'c'.repeat(40)}`,
+  ]), { added: [], resolvedNotBuilt: [] });
+});
+
+test('npmPackages: an alias and a GitLab archive are kept beside the registry package of that name and version, each looked up as what it is', () => {
+  // issue 1074: Yarn 1 keeps the alias "dep@npm:@fork/dep@1.0.8" under the name dep
+  const real = 'https://registry.yarnpkg.com/dep/-/dep-1.0.8.tgz#' + 'a'.repeat(40);
+  const alias = 'https://registry.yarnpkg.com/@fork/dep/-/dep-1.0.8.tgz#' + 'b'.repeat(40);
+  const gitlab = 'https://gitlab.com/x/dep/-/archive/v1.0.8/dep-v1.0.8.tar.gz';
+  const sources = [alias, gitlab, real];
+  for (const order of [sources, [...sources].reverse()]) {
+    const packages = npmPackages(order.map(resolved => npmArtifact('dep', '1.0.8', 'yarn.lock', { resolved })));
+    assert.deepEqual([...packages.keys()].sort(), ['dep@1.0.8', 'dep@1.0.8@@fork/dep', `dep@1.0.8@${gitlab}`]);
+    const { queries, skipped } = buildQueries([{ ecosystem: 'npm', entries: compareNpm(packages, []).added }]);
+    assert.deepEqual(queries.map(q => `${q.name}@${q.version}`).sort(), ['@fork/dep@1.0.8', 'dep@1.0.8']);
+    assert.deepEqual(skipped, { 'git-or-path': 1 });
+  }
+  // a registry on GitLab is a registry
+  const own = npmPackages([npmArtifact('@x/dep', '1.0.8', 'yarn.lock', { resolved: 'https://gitlab.com/api/v4/projects/1/packages/npm/@x/dep/-/@x/dep-1.0.8.tgz' })]);
+  assert.deepEqual([...own.keys()], ['@x/dep@1.0.8']);
+});
+
 test('compareNpm: a yarn berry patch only the build lists is looked up as the registry package it patches', () => {
   // Yarn 4.12.0 patches resolve and typescript on every install (optional!builtin<compat/...>)
   const patched = 'resolve@patch:resolve@npm%3A1.22.8#optional!builtin<compat/resolve>::version=1.22.8&hash=c3c19d';

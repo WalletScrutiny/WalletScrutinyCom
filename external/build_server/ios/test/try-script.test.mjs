@@ -66,6 +66,22 @@ describe('try-script.sh', () => {
     }
   });
 
+  test('mac hands the script from stdin to the Mac driver, without a store copy', () => {
+    const { home, run } = setup();
+    const ran = run(['mac', 'gocoin', '1.12.3', '17F42'], 'SCRIPT_VERSION="v0.4.0"\n');
+    assert.equal(ran.status, 0, ran.stderr);
+    const out = ran.stdout.match(/^Output folder: (\/tmp\/ios-try\.\w+)$/m)[1];
+    try {
+      assert.equal(fs.readFileSync(path.join(out, 'build.sh'), 'utf8'), 'SCRIPT_VERSION="v0.4.0"\n');
+      assert.equal(fs.readFileSync(path.join(out, 'output.log'), 'utf8'), 'driver ran\n');
+      const [driver, ...args] = fs.readFileSync(path.join(home, 'args'), 'utf8').trim().split('\n');
+      assert.equal(path.basename(driver), 'mac.mjs');
+      assert.deepEqual(args, ['--name', 'gocoin', '--version', '1.12.3', '--xcode', '17F42', '--recipe', path.join(out, 'build.sh'), '--out', out]);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  });
+
   test('refuses arguments that could reach other files, before running anything', () => {
     const { home, run } = setup();
     for (const args of [
@@ -75,6 +91,12 @@ describe('try-script.sh', () => {
       ['verify', 'com.example.wallet', '/1.2.3'],
       ['verify', 'com.example.wallet', '1.2.4'],
       ['verify', 'com.example.wallet', '1.2.3', '--recipe'],
+      ['mac', '../gocoin', '1.12.3', '17F42'],
+      ['mac', '--out', '1.12.3', '17F42'],
+      ['mac', 'gocoin', '/1.12.3', '17F42'],
+      ['mac', 'gocoin', '1.12.3', '26.5'],
+      ['mac', 'gocoin', '1.12.3'],
+      ['mac', 'gocoin', '1.12.3', '17F42', '--recipe'],
       ['download', 'com..example'],
       ['download', '-com.example'],
       ['download', 'com.example.wallet'],
@@ -146,6 +168,8 @@ describe('try-script.sh', () => {
     const ran = run(['verify', 'com.example.wallet', '1.2.3'], '');
     assert.equal(ran.status, 2);
     assert.match(ran.stderr, /empty/);
+    assert.equal(fs.existsSync(path.join(home, 'args')), false);
+    assert.match(run(['mac', 'gocoin', '1.12.3', '17F42'], '').stderr, /empty/);
     assert.equal(fs.existsSync(path.join(home, 'args')), false);
   });
 });

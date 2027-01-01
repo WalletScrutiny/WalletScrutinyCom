@@ -10,8 +10,8 @@ authors:
 - keraliss
 released: 2022-03-10
 discontinued: 2026-03-26
-updated: 2025-12-12
-version: 2.3.11
+updated: 2026-12-01
+version: 2.4.0
 binaries: https://github.com/Foundation-Devices/passport2/releases
 dimensions:
 - 39
@@ -39,9 +39,11 @@ builds:
 - arch: arm
   types:
     mono:
-    - '*-passport.bin'
+    - 'v?.?.?-founders-passport.bin'
+    - 'v?.?.??-founders-passport.bin'
     color:
-    - '*-passport.bin'
+    - 'v?.?.?-passport.bin'
+    - 'v?.?.??-passport.bin'
 features:
 - airGapped
 - camera

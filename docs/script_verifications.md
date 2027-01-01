@@ -8,7 +8,7 @@ If you plan on creating a script to reproduce a Bitcoin wallet, we recommend tha
 
 # Rules
 
-1. Scripts must use `podman`, `docker`, or `nix` (with flakes enabled) to run the build process, so it is self-contained, repeatable, and reproducible. Thus, having podman, docker, or nix installed must be the only requirement. "sudo" is not allowed.
+1. Scripts must use `podman`, `docker`, or `nix` (with flakes enabled) to run the build process, so it is self-contained, repeatable, and reproducible. Thus, having podman, docker, or nix installed must be the only requirement. "sudo" is not allowed. The one exception is a program for macOS that only a Mac can build: see "Building the Mac part of a desktop release" in `external/build_server/ios/README.md`. Everything else in that release is still built in the container.
 2. The script name must end with `build.sh`.
 3. Build scripts must never need a smartphone connected to the computer.
 4. At the end of the script execution, a file called `COMPARISON_RESULTS.yaml` must be generated with the result of the verification. See the `Results File` section below for details.
@@ -46,8 +46,8 @@ A script that uses it follows these rules:
    library cannot be fetched, or its hash or version is wrong, the script stops with
    exit code 2 and writes no `COMPARISON_RESULTS.yaml`.
 4. A merged version never changes. A fix is a new version file.
-5. Only the script itself counts toward the 48,235-byte limit, and that includes the
-   loader block (2 to 3 KB). The library does not count.
+5. The 48,235-byte limit applies to the script and to each library file separately. The
+   loader block (2 to 3 KB) counts toward the script, the library file does not.
 6. When Gradle fails, `ws_gradle_failure_kind` reads the Gradle log and decides. Only a
    compiler or resource error gives `ftbfs`. Network, disk, memory, SDK-install and
    unknown failures give no verdict: the script calls `ws_no_verdict`, which exits
@@ -55,6 +55,9 @@ A script that uses it follows these rules:
    that call `gradle` itself, not the project's `./gradlew`.
 7. Scripts move to the library one at a time, at their next update. Scripts over the
    size limit go first.
+8. A report about a run names both hashes: the script's and the library's, each with its
+   version. The recording must show both too. The script prints its own hash, and the
+   loader prints the library's in the line `Library: ws-rb-core X.Y.Z sha256: ...`.
 
 The loader runs on the host and needs `curl` and `sha256sum` there.
 
@@ -81,6 +84,16 @@ notes: |
 verdict: reproducible
 hashes:
   - 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+```
+
+- `library`: (optional, for scripts that use the shared library) the version and the SHA-256 hash of the library file the script loaded. The build server ignores this field for now, and `ws_write_yaml` in `ws-rb-core` 1.0.0 and 1.1.0 does not write it yet.
+
+```yaml
+script_version: v0.8.0
+verdict: reproducible
+library:
+  version: ws-rb-core-X.Y.Z
+  sha256: 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
 ```
 
 The build server publishes `notes` as plain text under the collapsed "Other information" section of the verification, one line per line of `notes`. Paths inside its build directory are shown relative to it, since nobody else can open them.

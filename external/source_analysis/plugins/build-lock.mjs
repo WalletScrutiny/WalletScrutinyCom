@@ -149,7 +149,9 @@ export function gradleModules(artifacts) {
  * files of the checkout it was read from (`from`). A package from git or a
  * URL is not the registry package of the same name and version (a fork may
  * claim both): it is kept beside it, under name@version@source, and stays
- * one the vulnerability check cannot look up.
+ * one the vulnerability check cannot look up. A registry package installed
+ * under another one's name (a Yarn 1 alias) is kept apart too, under
+ * name@version@real name, and looked up as the package it is.
  */
 export function npmPackages(artifacts) {
   const packages = new Map();
@@ -157,8 +159,8 @@ export function npmPackages(artifacts) {
     if (a.ecosystem !== 'npm' || typeof a.name !== 'string' || !a.name || !a.version) continue;
     const resolved = typeof a.resolved === 'string' ? a.resolved : '';
     const version = String(a.version);
-    const elsewhere = uncheckableReason({ ecosystem: 'npm', name: a.name, version, resolved: patchBase(resolved, version) }) === 'git-or-path';
-    const key = elsewhere ? `${a.name}@${version}@${resolved}` : `${a.name}@${version}`;
+    const real = registryName({ name: a.name, version, resolved });
+    const key = `${a.name}@${version}${real === a.name ? '' : `@${real ?? resolved}`}`;
     if (!packages.has(key)) {
       packages.set(key, { name: a.name, version, resolved, integrity: typeof a.integrity === 'string' ? a.integrity : '', from: [] });
     }
@@ -189,21 +191,42 @@ function patchBase(resolved, version) {
   return base && base.ref === `npm:${version}` ? inner : resolved;
 }
 
+// The registry package an npm row is, by its real name (queryName, as the
+// vulnerability check asks OSV); null for one from git or a URL.
+function registryName({ name, version, resolved }) {
+  const e = { ecosystem: 'npm', name, version, resolved: patchBase(resolved, version) };
+  return uncheckableReason(e) === 'git-or-path' ? null : queryName(e);
+}
+
+// Where a package from git or a URL comes from, the same for the ways two
+// lockfiles write it: its commit, else its address, without the `#<sha1>` of
+// the file that Yarn 1 adds to a tarball's. A patched one is told apart by the whole string.
+function npmSource(resolved) {
+  if (berryResolution(resolved)?.ref.startsWith('patch:')) return resolved;
+  const address = /^https?:.*[./]t(ar\.)?gz.*#/.test(resolved) ? resolved.replace(/#[0-9a-f]{40}$/, '') : resolved;
+  return address.match(/[#=/:]([0-9a-f]{40})(?![0-9a-f])/)?.[1] ?? address;
+}
+
 /**
  * The npm rows one platform's build adds, and both differences with the npm
  * rows the checkout gave (pinning, before the build): packages the build
- * lists that no row has at that version (rows of `lockfile`, so test 10
- * checks them), and packages a row has at an exact version that the build
- * does not list. `fromLockfile` names the build's lists read from a
- * lockfile (LOCKFILE_LIST), which the page says may hold more.
+ * lists that no row has at that version and from that source (rows of
+ * `lockfile`, so test 10 checks them), and packages a row has at an exact
+ * version that the build does not list. `fromLockfile` names the build's
+ * lists read from a lockfile (LOCKFILE_LIST), which the page says may hold
+ * more.
  */
 export function compareNpm(packages, pinning, { lockfile = BUILD_LOCK_LOCKFILE, inPlatform = () => true } = {}) {
   const rows = (pinning || []).filter(a => a.ecosystem === 'npm').flatMap(a => a.entries || [])
     .filter(e => e.ecosystem === 'npm' && inPlatform(e));
   // The same package on both sides, whatever name it is installed under: the
   // lockfile row of a yarn berry alias keeps the alias, the build's list names
-  // the package installed (queryName, as the vulnerability check asks OSV).
-  const id = (e) => `${queryName({ ...e, ecosystem: 'npm' })}@${e.version}`;
+  // the package installed. A fork from git is not the registry package whose
+  // name and version it claims, nor another fork.
+  const id = (e) => {
+    const real = registryName(e);
+    return real === null ? `${e.name}@${e.version}@${npmSource(e.resolved)}` : `${real}@${e.version}`;
+  };
   const listed = new Set(rows.map(id));
   const built = new Set([...packages.values()].map(id));
   const added = [];

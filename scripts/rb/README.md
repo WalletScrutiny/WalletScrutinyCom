@@ -194,6 +194,14 @@ check (Leo, 2026-10-26), and for a project without lockfiles it is the only one.
   | Yarn 1 | `yarn.lock` as the build left it |
   | bun | `bun.lock` as the build left it |
 
+  A package that comes from two sources under one name and version, such as a
+  fork beside the registry's package, has one row per source (from 0.5.2,
+  issue 1073; in older files only pnpm and bun packages have both). npm
+  names no source for some packages, such as those shipped inside another one:
+  they have a row with an empty `resolved`, unless the registry's package of
+  that name and version is listed too. "The registry" here means only
+  `registry.npmjs.org` and `registry.yarnpkg.com`: with a company registry or
+  a mirror, such a package has two rows, one of them with an empty `resolved`.
   Yarn 1 and bun keep no record of what they installed, so their rows come
   from the lockfile. Such a list can name more than was installed: packages
   for other platforms and developer tools. The same goes for Yarn 2+ in
@@ -319,7 +327,7 @@ build it belongs to; `lockfiles` and `artifacts` are the list itself.
 {
   "schema": 2,
   "tool": "ws-buildlock",
-  "version": "0.5.1",
+  "version": "0.5.3",
   "appId": "com.example.wallet",
   "appVersion": "1.2.3",
   "platform": "android",
@@ -388,7 +396,8 @@ files.nostr.info under its sha256.
   shown, not matched: the event has no commit.
 - The `npm` entries do the same with the release's own JavaScript lockfiles
   (test 7, read before the build): packages the build lists that no lockfile
-  row has at that version become rows for the known-vulnerability check, and
+  row has at that version and from that source (the registry, or the same git
+  commit or URL) become rows for the known-vulnerability check, and
   the page names both differences. When a list was read from `yarn.lock`,
   `bun.lock` or `pnpm-lock.yaml`, the page says it may name more than was
   installed, and when `jsLockfiles` says the build changed a lockfile

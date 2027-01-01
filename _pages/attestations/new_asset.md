@@ -179,9 +179,11 @@ permalink: /new_asset/
           <div class="file-item-name"><span class="file-item-size">${sizeLabel}</span></div>
           <input type="text" class="form-control file-item-name-input" maxlength="255" autocomplete="off"
                  placeholder="File name (optional), e.g. base.apk" aria-label="File name" data-index="${index}">
-          <div class="file-item-hash">${file.sha256}</div>
+          <div class="file-item-hash"></div>
         </div>
         <button type="button" class="remove-file" title="Remove this file" data-index="${index}">×</button>`;
+
+      fileItem.querySelector('.file-item-hash').textContent = file.sha256;
 
       const nameInput = fileItem.querySelector('.file-item-name-input');
       nameInput.value = file.fileName || '';
@@ -236,7 +238,7 @@ permalink: /new_asset/
     }
 
     sessionStorage.removeItem(PENDING_ASSET_FILES_KEY);
-    const pendingFiles = JSON.parse(raw);
+    const pendingFiles = JSON.parse(raw).filter(pending => isSha256Hex(pending.sha256));
     for (const pending of pendingFiles) {
       addAssetFileEntry({
         sha256: pending.sha256,

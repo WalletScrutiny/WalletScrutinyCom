@@ -1,6 +1,6 @@
 ---
 title: Dok Wallet
-date: 2026-10-30
+date: 2026-12-31
 authors:
 - danny
 website: https://dokwallet.com/
@@ -40,6 +40,25 @@ iphone:
   developerName: Moreover4u2 Ltd
 
 ---
+
+<div class="alertBox"><div>⚠️ <b>Warning (2026-12-31):</b> Older versions of this app could send Bitcoin private keys to the developer's server. The developer says that the server did not store them. We can't check that. If you sent Bitcoin with an older version, update the app first, then move your coins to a new wallet with a new recovery phrase. Don't import the old recovery phrase into another wallet: the keys stay the same. On Android, version 3.46 has the fix. On iPhone, the developer says that 2.63 is the first version with the fix. The web wallet was affected too and now has the fix. Details are under Private keys below.</div></div>
+
+## Private keys
+
+We read the public code that Dok Wallet and KIML Wallet share. The dates below are dates of the code, not of app releases.
+
+- **What was sent.** To send Bitcoin, calculate the fee or show the coin selection, the app asked the developer's server about the user's addresses. [These requests](https://github.com/KM-opensource-crypto-wallet/blockchains/blob/39548b91711f77d81048e455ab6106319928bf2b/service/dokApi.js#L335-L361) could contain the private keys of those addresses. The recovery phrase was not sent.
+- **From 2025-04-25,** the first public code: only for wallets with a single stored Bitcoin address, for example one imported from a private key.
+- **From [2026-03-25](https://github.com/KM-opensource-crypto-wallet/mobile_app/commit/9dfda52b44d4520d4573cb3a860d531f64dcda83):** also for wallets with many addresses, made from a recovery phrase.
+- **From [2026-08-22](https://github.com/KM-opensource-crypto-wallet/blockchains/commit/bf1a452892dacdaa218e6fe7ea406529700209ee):** only when the app could not get the data from Electrum servers.
+- **On [2026-12-13](https://github.com/KM-opensource-crypto-wallet/blockchains/commit/e1d266018eb2d3aad02e3f8db7774ec1390f6dfc)** the developer removed the keys from these requests. The [changelog](https://github.com/KM-opensource-crypto-wallet/mobile_app/blob/9523d449e9bc652e377d91d2f4cf6d55f69a3ceb/CHANGELOG.md#L29) mentions it.
+- **More than single addresses.** Wallets made from a recovery phrase before 2026-03-25 had also sent their [extended public key](https://github.com/KM-opensource-crypto-wallet/blockchains/blob/39548b91711f77d81048e455ab6106319928bf2b/cryptoChain/chains/BitcoinChain.js#L118-L121) to the same server. With that key and the private key of one address, all Bitcoin private keys of the same address type can be calculated.
+- **Web wallet.** It uses the same code. The developer fixed it on [2026-12-15](https://github.com/KM-opensource-crypto-wallet/web_wallet/commit/c6cde6eedb65610356eb2f2981927e3e8046d237).
+- **Logs.** Until [2026-09-09](https://github.com/KM-opensource-crypto-wallet/mobile_app/commit/3c8166b7374d0b8a294caad47beb5d8af98b0503) the app sent its logs to Bugfender, a log service. If one of these requests failed, the log entry could contain the keys. The web wallet did the same from 2026-07-07 to 2026-09-09.
+- **What the developer says.** They confirmed our description and called it their mistake. They say that the server did not store or log the keys, and did not pass them on to Blockchair, a block explorer service. They found no keys in the logs they checked, but Bugfender kept logs for only one day, and they have closed their Bugfender apps. They know of no lost funds and plan no separate notice to users.
+- **What we checked.** We read the public code and found the fix in the Android file of version 3.46. The [code of the current versions](https://github.com/KM-opensource-crypto-wallet/mobile_app/releases), built on 2026-12-29, has the fix on Android and iPhone. The code that the web wallet served on 2026-12-31 has the fix. We did not check the iPhone app itself or record network traffic, and we can't check the server or the logs.
+
+KIML Wallet uses the same code: {% include walletLink.html wallet='mobile/com.kimlwallet' verdict='true' %}
 
 **Update 2026-10-30:** Dok Wallet now calls itself open source on its [website](https://dokwallet.com/) and has published the code of both apps under the GPL-3.0 in [KM-opensource-crypto-wallet/mobile_app](https://github.com/KM-opensource-crypto-wallet/mobile_app), which builds the app ID `com.dok.wallet`. The repository was created in April 2025. The verdict changes from {% include verdictBadge.html verdict="nosource" type='short' %} to {% include verdictBadge.html verdict="sourceavailable" type='short' %}. As this wallet turns out to be source-available, we can look into reproducibility next.
 

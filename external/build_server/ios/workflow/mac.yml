@@ -1,0 +1,151 @@
+# The second workflow of the builds repository (IOS_BUILDS_REPO in
+# ../config.mjs), for the parts of a desktop release that need a Mac. Copy it
+# there as .github/workflows/mac.yml. The iOS builds do not use it, and
+# build.yml knows nothing about it.
+#
+# It runs one build script on a GitHub-hosted Mac and keeps the files the
+# script leaves. Nothing is compared here: that happens later, in a container.
+# As in build.yml, the script arrives as an input and the job has no secret and
+# a token without any permission.
+#
+# Only a person starts it (../try-script.sh mac); the build server never does.
+name: Mac build
+run-name: "${{ inputs.name }} ${{ inputs.version }} [${{ inputs.request_id }}]"
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the app, like gocoin
+        required: true
+        type: string
+      version:
+        description: Version to build
+        required: true
+        type: string
+      xcode_build:
+        description: Build of the Xcode the release needs, like 17F42
+        required: true
+        type: string
+      recipe:
+        description: The build script, gzip then base64
+        required: true
+        type: string
+      recipe_sha256:
+        description: SHA-256 of the build script
+        required: true
+        type: string
+      request_id:
+        description: Set by the driver to find this run
+        required: false
+        type: string
+        default: manual
+
+permissions: {}
+
+jobs:
+  build:
+    # Fixed, not an input: GitHub has the same image on paid runners too, and
+    # nobody who can start a run may choose one. The name is MAC_BUILDS_RUNNER
+    # of ../config.mjs.
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    # Inputs reach the shell only as environment variables, never as text
+    # pasted into a script.
+    env:
+      APP_NAME: ${{ inputs.name }}
+      APP_VERSION: ${{ inputs.version }}
+      XCODE_BUILD: ${{ inputs.xcode_build }}
+      RECIPE_SHA256: ${{ inputs.recipe_sha256 }}
+
+    steps:
+      - name: Build script
+        env:
+          RECIPE: ${{ inputs.recipe }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ws"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          mkdir -p "$WORK/source" "$WORK/output"
+          printf '%s' "$RECIPE" | base64 --decode | gunzip > "$WORK/recipe_build.sh"
+          echo "$RECIPE_SHA256  $WORK/recipe_build.sh" | shasum -a 256 -c -
+          chmod +x "$WORK/recipe_build.sh"
+          echo "::group::recipe_build.sh"
+          cat "$WORK/recipe_build.sh"
+          echo "::endgroup::"
+
+      - name: Xcode
+        run: |
+          set -euo pipefail
+          found=""
+          for app in /Applications/Xcode*.app; do
+            [ -L "$app" ] && continue
+            build="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version | awk '/Build version/ { print $3 }')"
+            echo "$app: $build"
+            if [ "$build" = "$XCODE_BUILD" ]; then
+              found="$app"
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::Xcode build $XCODE_BUILD is not installed on this runner"
+            exit 1
+          fi
+          sudo xcode-select -s "$found"
+          echo "DEVELOPER_DIR=$found/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      # The driver reads a failure of this step, and only of this step, as a
+      # failure of the build script (IOS_BUILD_STEP_NAME): keep the name. It
+      # also wants the WS_BUILD_SCRIPT_EXIT line, which says the script itself
+      # ended: a runner that dies in this step prints none.
+      - name: Build
+        run: |
+          set -uo pipefail
+          cd "$WORK/source"
+          status=0
+          "$WORK/recipe_build.sh" --version "$APP_VERSION" --output "$WORK/output" || status=$?
+          echo "WS_BUILD_SCRIPT_EXIT=$status"
+          exit "$status"
+
+      # Every file gets a WS_FILE_SHA256 line. GitHub deletes the files after
+      # 14 days; whoever keeps the log can still show which files this run made.
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir "$WORK/files"
+          cd "$WORK/output"
+          shopt -s nullglob dotglob
+          files=(*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::the build script left no file in the output folder"
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            if [ -L "$file" ] || [ ! -f "$file" ] || ! [[ "$file" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+              echo "::error::the output folder may only hold plain files with plain names"
+              exit 1
+            fi
+          done
+          {
+            echo "| | |"
+            echo "|---|---|"
+            echo "| App | \`$APP_NAME\` $APP_VERSION |"
+            echo "| Build script SHA-256 | \`$RECIPE_SHA256\` |"
+            echo "| Xcode | $(xcodebuild -version | tr '\n' ' ') |"
+            echo "| macOS | $(sw_vers -productVersion) ($(sw_vers -buildVersion)) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for file in "${files[@]}"; do
+            cp -- "$file" "$WORK/files/"
+            sha256="$(shasum -a 256 "$WORK/files/$file" | cut -d ' ' -f 1)"
+            echo "WS_FILE_SHA256=$sha256 $file"
+            echo "| \`$file\` SHA-256 | \`$sha256\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      # The name is MAC_ARTIFACT_NAME of ../config.mjs.
+      - name: Upload the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-files
+          path: ${{ runner.temp }}/ws/files
+          if-no-files-found: error
+          retention-days: 14
