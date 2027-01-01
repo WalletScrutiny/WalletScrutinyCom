@@ -116,7 +116,9 @@ export function uncheckableReason(entry) {
   if (/^(git\+|git:|github:|file:|link:|portal:|workspace:|patch:|exec:)/.test(resolved)) return 'git-or-path';
   // a hosted Dart package names its registry, not a file: pub.dev, by its current and its old address
   const onPubDev = entry.ecosystem === 'pub' && /^https:\/\/pub\.(dev|dartlang\.org)\/?$/.test(resolved);
-  // an npm registry tarball is `<registry>/<name>/-/<name>-<version>.tgz`; any other URL is a tarball from elsewhere
+  // an npm registry tarball is `<registry>/<name>/-/<name>-<version>.tgz`; any other URL is a tarball from elsewhere,
+  // GitLab's `<project>/-/archive/<ref>/<name>.tar.gz` too
+  if (/^https?:.*\/-\/archive\//.test(resolved)) return 'git-or-path';
   if (!onPubDev && /^https?:/.test(resolved) && !/\/-\/|registry/.test(resolved)) return 'git-or-path';
   if (!/^\d[0-9A-Za-z.+_-]*$/.test(entry.version || '')) return 'no-exact-version';
   return null;

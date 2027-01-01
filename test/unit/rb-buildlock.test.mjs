@@ -124,7 +124,7 @@ test('schema 2: the flags and the checkout commit go into the file, and the uplo
   const lock = JSON.parse(text);
   assert.deepEqual(Object.keys(lock), ['schema', 'tool', 'version', 'appId', 'appVersion', 'platform', 'commit', 'generatedAt', 'lockfiles', 'jsLockfiles', 'artifacts']);
   assert.equal(lock.schema, 2);
-  assert.equal(lock.version, '0.5.2');
+  assert.equal(lock.version, '0.5.3');
   assert.deepEqual([lock.appId, lock.appVersion, lock.platform, lock.commit], ['com.example.wallet', '1.2.3', 'android', head]);
   const sha = crypto.createHash('sha256').update(text).digest('hex');
   assert.ok(r.stdout.includes(`=== Upload this file with the verification ===
@@ -451,6 +451,27 @@ test('npm: a fork has its own row beside the registry package, an entry without 
   assert.deepEqual(sources(npm), [`1.0.8 ${fork}`, `1.0.8 ${registry.resolved}`]);
   // no registry package of this name and version is listed: the entry without a source stays
   assert.deepEqual(sources(npm, 'other'), [`2.0.0 ${fork}`, '2.0.0 ']);
+});
+
+test('npm: the same rows whatever the indentation and line ends of .package-lock.json, and a warning when none can be read', () => {
+  // npm writes the file the way package.json is written: tabs in our nostr-opinion plugin
+  const committed = JSON.parse(fixture('npm/installed.package-lock.json'));
+  const installed = (text) => jsCheckout({}, { 'node_modules/.package-lock.json': text });
+  const expected = installed(JSON.stringify(committed, null, 2)).npm;
+  assert.ok(expected.length > 0);
+  for (const indent of ['\t', 1, 3, 4, 8]) assert.deepEqual(installed(JSON.stringify(committed, null, indent)).npm, expected, `indentation ${JSON.stringify(indent)}`);
+  assert.deepEqual(installed(JSON.stringify(committed, null, 4).replace(/\n/g, '\r\n')).npm, expected);
+  // all on one line: no rows, and the run says so
+  const warning = '[WARN] ws-buildlock: could not read node_modules/.package-lock.json';
+  const oneLine = installed(JSON.stringify(committed));
+  assert.deepEqual(oneLine.npm, []);
+  assert.ok(oneLine.stdout.includes(warning));
+  // nothing installed, or only links to the checkout's own workspaces: nothing to warn about
+  for (const packages of [{}, { 'node_modules/gui': { resolved: 'gui', link: true } }]) {
+    const none = installed(JSON.stringify({ name: 'w', lockfileVersion: 3, packages }, null, '\t'));
+    assert.deepEqual(none.npm, []);
+    assert.ok(!none.stdout.includes(warning));
+  }
 });
 
 test('lockfiles inside pnpm\'s store are those of fetched packages, not the build\'s', () => {
