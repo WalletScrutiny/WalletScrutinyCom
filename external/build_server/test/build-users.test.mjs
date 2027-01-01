@@ -367,6 +367,37 @@ describe('prepareBuildDirForAbs', () => {
     assert.equal(sub.gid, process.getgid());
     assert.equal(sub.mode & 0o2000, 0);
   });
+
+  // The builds folder's default ACL on the build server, with its real entries.
+  // Under it a new file is 664 and a new folder 775, whatever the umask.
+  test('removes the inherited ACL, so new files follow the umask', t => {
+    if (spawnSync('setfacl', ['--version']).status !== 0) return t.skip('no setfacl');
+    const buildsDir = makeTempDir('abs-acl');
+    fs.chmodSync(buildsDir, 0o2750);
+    execFileSync('setfacl', ['-d', '-m', `u::rwx,u:${process.getuid()}:rwx,g::r-x,m::rwx,o::r-x`, buildsDir]);
+    const modesIn = dir => {
+      fs.writeFileSync(path.join(dir, 'file'), '');
+      fs.mkdirSync(path.join(dir, 'folder'));
+      return ['file', 'folder'].map(name => (fs.statSync(path.join(dir, name)).mode & 0o7777).toString(8));
+    };
+    const umask = process.umask(0o022);
+    try {
+      const inherited = path.join(buildsDir, 'inherited');
+      fs.mkdirSync(inherited);
+      assert.deepEqual(modesIn(inherited), ['664', '2775']);
+
+      const buildDir = path.join(buildsDir, 'build');
+      fs.mkdirSync(buildDir);
+      prepareBuildDirForAbs(buildDir);
+      assert.equal(fs.statSync(buildDir).mode & 0o7777, 0o755);
+      assert.doesNotMatch(execFileSync('getfacl', ['-p', '-n', buildDir], { encoding: 'utf8' }), /user:\d+:|mask:|default:/);
+      assert.deepEqual(modesIn(buildDir), ['644', '755']);
+    } finally {
+      process.umask(umask);
+    }
+    // The builds folder itself keeps its ACL.
+    assert.match(execFileSync('getfacl', ['-p', buildsDir], { encoding: 'utf8' }), /default:mask::rwx/);
+  });
 });
 
 describe('build user reset', () => {
