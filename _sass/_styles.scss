@@ -1164,7 +1164,7 @@ table tr td label {
 }
 
 // links to mobile wallets can have badges for two platforms: each platform can
-// go to its own line, and on a phone also the name and each badge
+// go to its own line, and in a narrow window also the name and each badge
 .wallet-link__platforms {
   white-space: normal;
 
@@ -1173,7 +1173,13 @@ table tr td label {
   }
 }
 
-@media (max-width: 600px) {
+// from an attribute, like the badge texts, so that the hidden description of a
+// page, its text without HTML, has neither
+.wallet-link__platform::after {
+  content: attr(data-text);
+}
+
+@media (max-width: 700px) {
   .wallet-link--mobile {
     white-space: normal;
 

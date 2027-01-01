@@ -19,3 +19,20 @@ test('no page of the site has a verdict badge without text', async () => {
   expect(badges).toBeGreaterThan(0);
   expect(broken).toEqual([]);
 });
+
+test('no link to a wallet breaks its paragraph or adds text of its own', async () => {
+  const pages = (await readdir('_site', { recursive: true })).filter((name) => name.endsWith('.html'));
+  let links = 0;
+  const broken = [];
+  for (const page of pages) {
+    const html = await readFile(join('_site', page), 'utf8');
+    links += html.split('class="wallet-link').length - 1;
+    // A colon after the link must not become a definition list (#1077).
+    const list = /<dt>(?:(?!<\/dt>).)*class="wallet-link/s.test(html);
+    // Platform names are attributes: text would be in the page's description.
+    const name = /wallet-link__platform"[^>]*>[^<]/.test(html);
+    if (list || name) broken.push(page);
+  }
+  expect(links).toBeGreaterThan(0);
+  expect(broken).toEqual([]);
+});
