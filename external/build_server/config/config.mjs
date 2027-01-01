@@ -55,13 +55,14 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // Wallet Android app for its v0.2.0 script (Danny, 2026-12-26), Icebox for
   // its v0.3.0 script (Danny, 2026-12-28), Coconut Wallet for its v0.2.2
   // script (Danny, 2026-12-28), Gocoin for its v0.2.0 script (Danny,
-  // 2026-12-29), and BTCPay Server for its v0.1.0 script (Danny, 2026-12-30).
+  // 2026-12-29), BTCPay Server for its v0.1.0 script (Danny, 2026-12-30), and
+  // Passport Core for its v0.1.0 script (Danny, 2027-01-01).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
     'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
     'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
-    'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver'],
+    'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver', 'passportb2'],
 };
 
 /**
@@ -88,8 +89,10 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // cannot build 2.7.5, as its Dart is too old, and would call it ftbfs (Danny,
 // 2026-12-28). The older Coconut Wallet script (v0.1.20) guessed a package
 // version by hand and gave wrong ftbfs results for 0.18.0 and 0.19.0 (Danny,
-// 2026-12-28).
-export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet'];
+// 2026-12-28). The older Passport Core script (v3.0.0) skips the 2048-byte header
+// with the signatures, so it would call a file with a changed header
+// reproducible, and it writes ftbfs for any failed download (Danny, 2027-01-01).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
