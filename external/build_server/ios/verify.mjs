@@ -63,7 +63,7 @@ const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 const VERDICT_RANK = { reproducible: 0, inconclusive: 1, not_reproducible: 2 };
 
 /** The address of a run as GitHub gave it, when it is one; a note may carry nothing else. */
-const runAddress = (run, repo) => (RUN_URL.test(run?.html_url ?? '') ? run.html_url : `${repo} run ${Number(run?.id)}`);
+export const runAddress = (run, repo) => (RUN_URL.test(run?.html_url ?? '') ? run.html_url : `${repo} run ${Number(run?.id)}`);
 
 export function parseDriverArgs(argv) {
   const names = {

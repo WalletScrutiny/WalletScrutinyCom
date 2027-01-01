@@ -154,6 +154,11 @@ export function createGithubActions({ token, repo, apiUrl, fetchImpl = globalThi
       return (await fetchTarget(`/actions/jobs/${jobId}/logs`, timeoutMs)).text();
     },
 
+    /** The log of a job as GitHub serves it, byte for byte (jobLog decodes it and drops its byte order mark). */
+    async jobLogBytes(jobId, { timeoutMs = 5 * 60 * 1000 } = {}) {
+      return Buffer.from(await (await fetchTarget(`/actions/jobs/${jobId}/logs`, timeoutMs)).arrayBuffer());
+    },
+
     /** Save the zip GitHub makes of an artifact to destinationPath. */
     async downloadArtifact(artifactId, destinationPath, { timeoutMs = 30 * 60 * 1000 } = {}) {
       const response = await fetchTarget(`/actions/artifacts/${artifactId}/zip`, timeoutMs);
