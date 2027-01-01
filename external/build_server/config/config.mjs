@@ -57,7 +57,7 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // script (Danny, 2026-12-28), Gocoin for its v0.2.0 script (Danny,
   // 2026-12-29), BTCPay Server for its v0.1.0 script (Danny, 2026-12-30),
   // Passport Core for its v0.1.0 script (Danny, 2027-01-01), and the LNbits
-  // hardware wallet for its v0.1.1 script.
+  // hardware wallet for its v0.1.1 script (Danny, 2027-01-01).
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
@@ -94,7 +94,7 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // with the signatures, so it would call a file with a changed header
 // reproducible, and it writes ftbfs for any failed download (Danny, 2027-01-01).
 // The older LNbits hardware wallet script compares the file of any board with a
-// T-Display build.
+// T-Display build (Danny, 2027-01-01).
 export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'arcbtc.lnbits.hww'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
