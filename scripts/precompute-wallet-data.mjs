@@ -13,6 +13,7 @@ import { createRequire } from 'module';
 import {
   listingMetaForMobile,
   combineMobileMeta,
+  mobileLinkBadges,
   platformMeta as getPlatformBlockMeta,
   platformVerdict,
 } from './mobileWalletStore.mjs';
@@ -159,7 +160,7 @@ function resolveMobileWalletLinkDisplay(wallet, linkPlatform) {
   };
 }
 
-function buildWalletLinkEntry(wallet, linkPlatform, icon_platform, icon_name, link_title, url) {
+function buildWalletLinkEntry(wallet, linkPlatform, icon_platform, icon_name, link_title, url, linkBadges) {
   const walletFeatures = (Array.isArray(wallet.features) ? wallet.features : [])
     .filter(f => typeof f === 'string');
   const alertFeatures = walletFeatures
@@ -175,8 +176,7 @@ function buildWalletLinkEntry(wallet, linkPlatform, icon_platform, icon_name, li
     title: link_title || wallet.altTitle || wallet.title || '',
     icon_platform,
     icon_name: icon_name || '',
-    verdict: wallet.verdict || '',
-    meta: wallet.meta || '',
+    ...linkBadges,
     alertFeatures,
   };
 }
@@ -198,10 +198,11 @@ function buildWalletLinksIndex(allWallets) {
     const url = `/mobile/${slug}/`;
     const android = wallet.android || {};
     const iphone = wallet.iphone || {};
+    const linkBadges = mobileLinkBadges(wallet);
 
     for (const linkPlatform of ['android', 'iphone', 'mobile']) {
       const { icon_platform, icon_name, link_title } = resolveMobileWalletLinkDisplay(wallet, linkPlatform);
-      const entry = buildWalletLinkEntry(wallet, linkPlatform, icon_platform, icon_name, link_title, url);
+      const entry = buildWalletLinkEntry(wallet, linkPlatform, icon_platform, icon_name, link_title, url, linkBadges);
       if (linkPlatform === 'android' && android.appId) {
         setEntry(`android/${android.appId}`, entry);
       }
@@ -225,7 +226,8 @@ function buildWalletLinksIndex(allWallets) {
         platform,
         iconName(appId),
         wallet.altTitle || wallet.title,
-        url
+        url,
+        { badges: [wallet.verdict, wallet.meta].filter(key => key && key !== 'ok'), platformBadges: [] }
       );
       setEntry(`${platform}/${appId}`, entry);
     }
