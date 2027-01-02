@@ -608,6 +608,27 @@ function matchPattern(fileName, pattern) {
   return regex.test(fileName);
 }
 
+/**
+ * Whether two build script events hold the same script: the same event, or an
+ * upload of the same content for another verification.
+ */
+function isSameScript(a, b) {
+  return a.id === b.id || (Boolean(a.content) && a.content === b.content);
+}
+
+/**
+ * Whether a script is only a fallback for a build: another script than the
+ * first of `candidates`, which are the scripts for that build in the order they
+ * are tried. ABS reaches a fallback only when the scripts before it gave no
+ * result, so its ftbfs is not published (see addJobToQueue).
+ * @param {Array<{buildShFileEvent: object}>} candidates
+ * @param {{buildShFileEvent: object}} candidate
+ * @returns {boolean}
+ */
+export function isFallbackScript(candidates, candidate) {
+  return !isSameScript(candidate.buildShFileEvent, candidates[0].buildShFileEvent);
+}
+
 export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, platform, limit = MAX_SCRIPTS_TO_TRY, newestOnlyAppIds = NEWEST_SCRIPT_ONLY_APP_IDS) {
   const scriptsToReproduce = verificationsWithBuildShFiles
     .filter(verification => (
@@ -622,10 +643,9 @@ export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, plat
   // still the newest script: it counts as its newest upload, so it is tried once.
   const newestOnly = newestOnlyAppIds.includes(appId);
   const newestScript = scriptsToReproduce[0]?.buildShFileEvent;
-  const isNewestScript = ({ id, content }) => id === newestScript.id || (Boolean(content) && content === newestScript.content);
   const limitedScriptsToReproduce = (newestOnly
     ? scriptsToReproduce
-      .filter(({ buildShFileEvent }) => isNewestScript(buildShFileEvent))
+      .filter(({ buildShFileEvent }) => isSameScript(buildShFileEvent, newestScript))
       .map(candidate => ({ ...candidate, buildShFileEvent: newestScript }))
     : scriptsToReproduce)
     .slice(0, newestOnly && Number.isFinite(limit) ? 1 : limit);

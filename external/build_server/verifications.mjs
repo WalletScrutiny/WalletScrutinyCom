@@ -19,6 +19,7 @@ import {
   getCombinationsFromAppInfo,
   getFileAttachmentIDsForVerificationEvent,
   getScriptsToReproduce,
+  isFallbackScript,
   MAX_SCRIPTS_TO_TRY,
   findArchAndTypeForFile,
   toLegacyPlatform,
@@ -623,6 +624,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
         // Asked when this script is given up without a verdict: with another
         // script left to try, the build is not given up yet.
         hasNextScript: () => getNextVerificationCandidate(nextIndex, { architecture, type }) !== null,
+        fallbackScript: isFallbackScript(verificationCandidates, candidate),
         onCompilationProblem: () => {
           if (nextIndex >= verificationCandidates.length) {
             appLog.info(`   no more scripts to try for appId=${appId}, version=${version}, and platform=${platform}`);
@@ -763,6 +765,9 @@ export async function addJobToQueue({
   onCompilationProblem,
   // True while another script is left for the same build (asset jobs).
   hasNextScript = () => false,
+  // True for a script that is tried only because the newest one for this build
+  // gave no result: its ftbfs is not published (asset jobs).
+  fallbackScript = false,
   // iOS only (ios/ios.mjs). prepareLaunch names what runs in place of the
   // saved script; publishResult takes the place of
   // createVerificationAfterCompilation, with the same arguments.
@@ -940,6 +945,16 @@ export async function addJobToQueue({
       await markVerificationAttemptAsError(failureReason(returnParamsFromCompilationJob), { castFileName: returnParamsFromCompilationJob?.castFileName ?? returnParamsFromCompilationJob?.timedOutCastFileName });
       return;
     }
+    // An older script often writes ftbfs for any error, also for one that has
+    // nothing to do with the app's source (Tangem 6.13.1: the source was not
+    // published yet). When the newest script gave no result, that says too
+    // little to publish. Its other verdicts are published as usual.
+    if (fallbackScript && readComparisonResults(returnParamsFromCompilationJob.buildDirForThisVerification, architecture, appId, newWalletVersion, type)?.verdict === 'ftbfs') {
+      appLog.warn(`[FALLBACK_FTBFS] appId=${appId} version=${newWalletVersion} platform=${platform} rowId=${dbVerificationRowId}: an older script wrote ftbfs after the newest one gave no result; not published`);
+      verificationsLog.info(`--- ${appId} ${newWalletVersion} | ftbfs of an older script, after the newest one gave no result; not published`);
+      await markVerificationAttemptAsError(FALLBACK_FTBFS_REASON, { castFileName: returnParamsFromCompilationJob.castFileName });
+      return;
+    }
     appLog.info('Script execution job completed. Creating verification...', returnParamsFromCompilationJob);
     const publishedVersion = returnParamsFromCompilationJob.newWalletVersion ?? newWalletVersion;
     if (dbVerificationRowId !== null && publishedVersion !== newWalletVersion) {
@@ -982,6 +997,10 @@ export async function addJobToQueue({
     appLog.error(`[QUEUE_INFO] Queued compilation job failed before returning a result: rowId=${dbVerificationRowId}`, error);
   });
 }
+
+// Why the ftbfs of a fallback script was not published, as fixed text for the
+// [no usable result] alert.
+export const FALLBACK_FTBFS_REASON = 'wrote ftbfs, but it is an older script and the newest one gave no result, so ABS did not publish it';
 
 /**
  * How a job that left no publishable result ended, as fixed text for the

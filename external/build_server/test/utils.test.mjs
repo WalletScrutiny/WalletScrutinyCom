@@ -22,6 +22,7 @@ import {
   getCombinationsFromAppInfo,
   findArchAndTypeForFile,
   getScriptsToReproduce,
+  isFallbackScript,
   filterVerificationsWithBuildScripts,
   sanitizeFilesystemSegment,
   findFileRecursively,
@@ -780,6 +781,38 @@ describe('findArchAndTypeForFile', () => {
 });
 
 // ---- getScriptsToReproduce / getNewerScriptToReproduce ----------------
+
+describe('isFallbackScript', () => {
+  const candidate = (id, name, signer, content = id) => ({
+    verification: makeVerification({ appId: 'a', platform: 'android', version: id, created_at: 1, id: signer }),
+    buildShFileEvent: makeEvent({ id, content, tags: [['name', name]] })
+  });
+  const fallbacks = candidates => candidates.filter(c => isFallbackScript(candidates, c)).map(c => c.buildShFileEvent.id);
+
+  test('is true for every script but the first', () => {
+    assert.deepEqual(fallbacks([candidate('v3', 'a-v3'), candidate('v2', 'a-v2'), candidate('v1', 'a-v1')]), ['v2', 'v1']);
+  });
+
+  test('is false for the newest script uploaded again or attached twice', () => {
+    assert.deepEqual(fallbacks([candidate('v3', 'a-v3', 's', 'new'), candidate('v3-again', 'a-v3', 's', 'new'), candidate('v2', 'a-v2', 's', 'old')]), ['v2']);
+    assert.deepEqual(fallbacks([candidate('v3', 'a-v3', 's', ''), candidate('v3', 'a-v3', 's', ''), candidate('v2', 'a-v2', 's', '')]), ['v2']);
+  });
+
+  // Green and Unstoppable: the F-Droid files have their own script.
+  test('the newest script that fits the signer of the file is not a fallback', async () => {
+    const green = [
+      candidate('fdroid-new', 'greenfdroid-v0.3.0_build', 'fdroid'),
+      candidate('play-new', 'greenandroid-v0.5.1_build', 'play'),
+      candidate('fdroid-old', 'greenfdroid-v0.2.7_build', 'fdroid'),
+      candidate('play-old', 'greenandroid-v0.4.4_build', 'play'),
+    ];
+    for (const signer of ['fdroid', 'play']) {
+      const selected = await selectCandidatesBySigner(green, signer, async v => v.id, 3);
+      assert.deepEqual(selected.map(c => c.buildShFileEvent.id), [`${signer}-new`, `${signer}-old`]);
+      assert.deepEqual(fallbacks(selected), [`${signer}-old`]);
+    }
+  });
+});
 
 describe('getScriptsToReproduce', () => {
   function makeCandidate({ appId, platform, version, created_at, id }) {
