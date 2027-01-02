@@ -42,8 +42,9 @@ test('no verdict: no badge', () => {
 });
 
 // verdictBadge.html takes the text from _data/verdicts/<key>.yml, so a key
-// without that file or without `short` would be an empty badge.
-test('every mobile page has a badge, and every badge has a text', () => {
+// without that file or without `short` would be an empty badge. A page without
+// any verdict may exist: it has no badge (#1075).
+test('every badge of a mobile page has a text', () => {
   const texts = new Map();
   const hasText = (key) => {
     if (!texts.has(key)) {
@@ -57,7 +58,7 @@ test('every mobile page has a badge, and every badge has a text', () => {
     const frontMatter = readFileSync(`_mobile/${file}`, 'utf8').match(/^---\n([\s\S]*?)\n---/)[1];
     const { badges, platformBadges } = mobileLinkBadges(yaml.load(frontMatter));
     const keys = [...badges, ...platformBadges.flatMap((entry) => entry.badges)];
-    if (keys.length === 0 || !keys.every(hasText)) broken.push(`${file}: ${keys.join(', ') || 'no badge'}`);
+    if (!keys.every(hasText)) broken.push(`${file}: ${keys.join(', ')}`);
   }
   assert.deepEqual(broken, []);
 });

@@ -79,7 +79,7 @@ you didn't order.
 
 ## Other Features:
 
-- {% include walletLink.html wallet='android/io.bluewallet.bluewallet' verdict='true' %}, Sparrow, {% include walletLink.html wallet='android/io.nunchuk.android' verdict='true' %}support
+- {% include walletLink.html wallet='android/io.bluewallet.bluewallet' verdict='true' %}, Sparrow, {% include walletLink.html wallet='android/io.nunchuk.android' verdict='true' %} support
 - Taproot support through Sparrow
 - XPUB QR code Display
 - Bitcoin Testnet support
