@@ -53,8 +53,13 @@ export function prepareBuildDirForUser(buildDir, user, { gidOf = groupIdOf } = {
  * build creates would inherit that group. Rootless podman has no mapping for
  * it, so a chown inside a container fails with "Operation not permitted" (the
  * last step of Trezor's build-docker.sh, after a good build).
+ * Any ACL is removed: a default ACL overrides the umask, so every file a build
+ * creates would be group-writable (664 and 775 instead of 644 and 755), and a
+ * package that stores permissions would differ from the official one.
  */
 export function prepareBuildDirForAbs(buildDir) {
+  // ACL first, as in prepareBuildDirForUser.
+  removeAcl(buildDir);
   fs.chownSync(buildDir, process.getuid(), process.getgid());
   fs.chmodSync(buildDir, fs.statSync(buildDir).mode & 0o5777);
 }
