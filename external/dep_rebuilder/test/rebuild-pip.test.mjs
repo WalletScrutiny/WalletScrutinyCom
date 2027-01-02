@@ -379,6 +379,24 @@ test('zipFiles reads a plain archive, however its entries are stored', () => {
   assert.equal(files.get('empty').length, 0);
 });
 
+test('zipFiles takes the one comment pack200 --repack leaves, at the end of a jar', () => {
+  const ok = [{ name: 'a.class', body: 'A' }, { name: 'b.class', body: 'B' }], packed = zip(ok, { comment: 'PACK200' });
+  assert.deepEqual([...zipFiles(packed, { jar: true })].map(([n, b]) => [n, b.toString()]), [['a.class', 'A'], ['b.class', 'B']]);
+  const refuses = (buf, why, opts = { jar: true }) => assert.throws(() => zipFiles(buf, opts), (e) => /^Not a plain zip archive: /.test(e.message) && why.test(e.message), `${why}`);
+  refuses(packed, /no end record/, {}); // a wheel has none
+  for (const comment of ['PACK201', 'pack200', 'PACK20', 'PACK2000', 'xPACK200', 'PACK200PACK200', 'hello']) refuses(zip(ok, { comment }), /no end record/);
+  const says = (n) => { const b = Buffer.from(packed); b.writeUInt16LE(n, b.length - 9); return b; }; // the end record says another length
+  refuses(says(0), /a comment/);
+  refuses(says(8), /a comment/);
+  refuses(packed.subarray(0, -7), /a comment/);
+  refuses(Buffer.concat([zip(ok), Buffer.from('PACK200')]), /a comment/);
+  refuses(Buffer.concat([packed, Buffer.from('x')]), /no end record/);
+  // everything else is asked of it as of any other archive
+  refuses(zip(ok, { comment: 'PACK200', tail: Buffer.from('junk') }), /more in it than its entries|fewer entries/);
+  refuses(zip([{ name: 'a.class', body: 'A' }, { name: 'a.class', body: 'B' }], { comment: 'PACK200' }), /two entries of one path/);
+  refuses(Buffer.concat([Buffer.from('#!/bin/sh\n'), packed]), /directory that does not end|follow one another/);
+});
+
 test('zipFiles refuses an archive two readers could read differently', () => {
   const ok = [{ name: 'a.py', body: 'A' }, { name: 'b.py', body: 'B' }];
   const refuses = (buf, why) => assert.throws(() => zipFiles(buf), (e) => /^Not a plain zip archive: /.test(e.message) && why.test(e.message), `${why}`);

@@ -12,7 +12,7 @@ import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { rebuildGradle, rebuildGradleWithRecipe, RECIPE_SANDBOX, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
+import { rebuildGradle, rebuildGradleWithRecipe, RECIPE_SANDBOX, gradleSourceOf, findArtifact, artifactFiles, compareArtifacts, withoutSignature, gradleReproducedNote, manifestSections, sameManifest, publishedHints,
   fitJdk, jdkAskedFor, gradleFailureLine, gradleTag, isGradleName, isGradleVersion, GRADLE_SCRIPT, PROXY_SCRIPT, ALLOWED_HOSTS, GRADLE_IMAGE, gradleImageExists,
   CACHED_HOSTS, GONE_HOSTS, centralBlockedUntil, noteCentralBlock, pruneMavenCache } from '../rebuild-gradle.mjs';
 import { crc32 } from '../rebuild-pip.mjs';
@@ -26,7 +26,7 @@ const cli = fileURLToPath(new URL('./fake-gradle-cli.mjs', import.meta.url));
 const sha1 = (b) => createHash('sha1').update(b).digest('hex');
 
 // A plain zip: one deflated entry per file, in order, with a time per entry (what a jar packed again changes).
-function zip(files, { time = 0 } = {}) {
+function zip(files, { time = 0, comment = '' } = {}) {
   const local = [], central = [];
   let at = 0;
   for (const [n, b] of Object.entries(files)) {
@@ -42,17 +42,26 @@ function zip(files, { time = 0 } = {}) {
     at += 30 + name.length + packed.length;
   }
   const cd = Buffer.concat(central), end = Buffer.alloc(22), n = Object.keys(files).length;
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
-  return Buffer.concat([...local, cd, end]);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16); end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...local, cd, end, Buffer.from(comment)]);
 }
 const CLASS = (body) => Buffer.concat([Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52]), Buffer.from(body)]); // Java 8
 const MF = 'Manifest-Version: 1.0\r\nAutomatic-Module-Name: x.lib\r\n\r\n';
 const JAR = { 'META-INF/MANIFEST.MF': MF, 'x/Lib.class': CLASS('lib'), 'x/Util.class': CLASS('util'), 'x/res.txt': 'hello\n' };
+// The files as jarsigner leaves them: a hash of each in the manifest, and the two signature files. `sections`: what
+// stands in the manifest instead for a file (null: nothing); `alg`: the hash.
+const hashOf = (body, alg = 'SHA-256') => createHash(alg.replace('-', '').toLowerCase()).update(body).digest('base64');
+function signed(files, { sections = {}, alg = 'SHA-256', key = 'BC2048KE', block = 'RSA' } = {}) {
+  const { 'META-INF/MANIFEST.MF': mf, ...others } = files;
+  const said = { ...Object.fromEntries(Object.entries(others).map(([f, b]) => [f, `${alg}-Digest: ${hashOf(b, alg)}\r\n`])), ...sections };
+  const manifest = mf + Object.entries(said).filter(([, s]) => s !== null).map(([f, s]) => `Name: ${f}\r\n${s}\r\n`).join('');
+  return { 'META-INF/MANIFEST.MF': manifest, [`META-INF/${key}.SF`]: 'Signature-Version: 1.0\r\n\r\n', [`META-INF/${key}.${block}`]: 'signature', ...others };
+}
 
-async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null, recipe = null, cacheDir = null, pomStatus = 200 } = {}) {
+async function build(fake = {}, { files = JAR, ext = 'jar', name = 'org.x:lib', version = '1.0', builds = {}, source, sum = null, pom = null, recipe = null, cacheDir = null, pomStatus = 200, comment = '' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'depreb-gradle-'));
   cacheDir ??= path.join(root, 'maven-cache');
-  const published = ext === 'aar' ? zip({ 'AndroidManifest.xml': '<manifest/>', 'classes.jar': zip(files), 'R.txt': '' }) : zip(files);
+  const published = ext === 'aar' ? zip({ 'AndroidManifest.xml': '<manifest/>', 'classes.jar': zip(files), 'R.txt': '' }) : zip(files, { comment });
   const made = { published, ...Object.fromEntries(Object.entries(builds).map(([k, b]) => [k, b])) };
   for (const [k, b] of Object.entries(made)) fs.writeFileSync(path.join(root, k), b);
   Object.assign(process.env, { FAKE_GRADLE: JSON.stringify(fake), FAKE_EXT: ext, FAKE_CALLS: path.join(root, 'calls'), ...Object.fromEntries(Object.keys(made).map(k => [`FAKE_${k.toUpperCase()}`, path.join(root, k)])) });
@@ -117,6 +126,26 @@ test('a manifest attribute that is not about the build, or a class, differs', as
   const db = openDb(':memory:');
   saveRebuild(db, { ...r, ecosystem: 'gradle', name: 'org.x:lib', version: '1.0' });
   assert.equal(feedRows(db)[0].verdict, 'unknown-command', 'our build command is a guess');
+});
+
+test('a signed and repacked jar (Bouncy Castle\'s): the signature is set aside when every hash in the manifest is right, a changed file still differs', async () => {
+  const builds = {
+    same: zip(JAR, { comment: 'PACK200' }),
+    meta: zip({ ...JAR, 'META-INF/MANIFEST.MF': MF.replace(/\r\n$/, 'Created-By: 21.0.4 (Ubuntu)\r\n\r\n') }),
+    cls: zip({ ...JAR, 'x/Util.class': CLASS('changed') }),
+  };
+  const files = signed(JAR), made = (out) => ({ build: { '11/publishToMavenLocal': { out: [out] } } });
+  let { r } = await build(made('same'), { files, comment: 'PACK200', builds });
+  assert.deepEqual([r.result, r.note], ['reproduced', 'All 6 files of the jar identical apart from the signature']);
+  const db = openDb(':memory:');
+  saveRebuild(db, { ...r, ecosystem: 'gradle', name: 'org.x:lib', version: '1.0' });
+  assert.deepEqual(feedRows(db).map(f => [f.verdict, f.note]), [['reproduced', r.note]]);
+  ({ r } = await build(made('meta'), { files, comment: 'PACK200', builds }));
+  assert.equal(r.note, 'All 6 files of the jar identical apart from the signature and build metadata (manifest attributes about the build)');
+  ({ r } = await build(made('cls'), { files, comment: 'PACK200', builds }));
+  assert.deepEqual([r.result, r.phase, r.note], ['failed', 'compare', 'Rebuilt tarball differs: 1 of 6 files differ (x/Util.class)']);
+  ({ r } = await build(made('same'), { files, comment: 'PACK201', builds }));
+  assert.match(r.note, /could not be read: Not a plain zip archive/, 'any other comment is refused as before');
 });
 
 test('of all the build made, the closest jar is judged, by its files and not by its name', async () => {
@@ -310,6 +339,49 @@ test('findArtifact: Maven Central, then Google, then JitPack; the packaging name
   assert.equal((await findArtifact('com.github.u:r', '1.0', fetchImpl)).sha1, null, 'JitPack\'s checksum can be of an earlier build');
   hosts['https://repo1.maven.org/maven2/a/d/1.0/d-1.0.pom'] = '<project><parent><packaging>pom</packaging></parent><packaging>bundle</packaging></project>';
   assert.equal((await findArtifact('a:d', '1.0', fetchImpl)).ext, 'jar', 'an OSGi bundle is a jar; the parent\'s packaging is not this one\'s');
+});
+
+test('a signature is set aside only when each file has a hash in the manifest and every hash is right', () => {
+  const note = (want, got = JAR) => gradleReproducedNote(compareArtifacts(artifactFiles(zip(want)), artifactFiles(zip(got)), zip(want), zip(got)), 'jar');
+  const ok = 'All 6 files of the jar identical apart from the signature';
+  for (const alg of ['SHA1', 'SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) assert.equal(note(signed(JAR, { alg })), ok, alg);
+  for (const block of ['DSA', 'EC']) assert.equal(note(signed(JAR, { block })), ok, block);
+  const two = { ...signed(JAR), 'META-INF/BC1024KE.SF': 'x', 'META-INF/BC1024KE.DSA': 'x' };
+  assert.match(note(two), /^All 8 files .* apart from the signature$/, 'two signers');
+  const right = `SHA-256-Digest: ${hashOf(JAR['x/Lib.class'])}\r\n`;
+  // what stands next to a hash, and a section without one, stay and are compared
+  const sealed = { ...JAR, 'META-INF/MANIFEST.MF': `${MF}Name: x/Lib.class\r\nSealed: true\r\n\r\n` };
+  assert.equal(note(signed(JAR, { sections: { 'x/Lib.class': `${right}Sealed: true\r\n` } }), sealed), ok);
+  assert.equal(note(signed(JAR, { sections: { 'x/Lib.class': `${right}Sealed: true\r\n` } })), null);
+  assert.equal(note(signed(JAR, { sections: { 'x/': 'Sealed: true\r\n' } })), null);
+
+  const wrong = `SHA-256-Digest: ${hashOf('other')}\r\n`;
+  const refused = {
+    'a wrong hash': signed(JAR, { sections: { 'x/Lib.class': wrong } }),
+    'a right hash and a wrong one': signed(JAR, { sections: { 'x/Lib.class': `${right}SHA-512-Digest: ${hashOf('other', 'SHA-512')}\r\n` } }),
+    'a file without a hash': signed(JAR, { sections: { 'x/Lib.class': null } }),
+    'a hash of a file that is not there': signed(JAR, { sections: { 'x/Gone.class': right } }),
+    'a kind of hash we do not know': signed(JAR, { sections: { 'x/Lib.class': `${right}MD5-Digest: eA==\r\n` } }),
+    'two hashes of one file': (() => { const f = signed(JAR); return { ...f, 'META-INF/MANIFEST.MF': `${f['META-INF/MANIFEST.MF']}Name: x/Lib.class\r\n${right}\r\n` }; })(),
+    'a hash list without the signature over it': (({ 'META-INF/BC2048KE.RSA': _, ...f }) => f)(signed(JAR)),
+    'a signature of another name': (({ 'META-INF/BC2048KE.RSA': b, ...f }) => ({ ...f, 'META-INF/OTHER.RSA': b }))(signed(JAR)),
+    'hashes without signature files': (({ 'META-INF/BC2048KE.RSA': _, 'META-INF/BC2048KE.SF': __, ...f }) => f)(signed(JAR)),
+    'no manifest': (({ 'META-INF/MANIFEST.MF': _, ...f }) => f)(signed(JAR)),
+  };
+  for (const [what, want] of Object.entries(refused)) {
+    assert.equal(withoutSignature(artifactFiles(zip(want))), null, what);
+    assert.equal(note(want), null, what);
+  }
+  // the files are compared whatever the hashes say: one changed after the signing, and one signed as it is that our build makes otherwise
+  assert.equal(note({ ...signed(JAR), 'x/Lib.class': CLASS('swapped') }), null);
+  assert.equal(note({ ...signed(JAR), 'x/Lib.class': CLASS('swapped') }, { ...JAR, 'x/Lib.class': CLASS('swapped') }), null, 'a wrong hash counts as different even when our build makes that very file');
+  assert.equal(note(signed({ ...JAR, 'x/Lib.class': CLASS('swapped') })), null);
+  assert.equal(note(signed({ ...JAR, 'x/Extra.class': CLASS('extra') })), null, 'a signed file that our build does not make');
+  assert.equal(note(signed(JAR), { ...JAR, 'META-INF/MANIFEST.MF': MF.replace('x.lib', 'x.other') }), null, 'the rest of the manifest is compared');
+  // only what the publisher added is set aside
+  assert.equal(note(JAR, signed(JAR)), null, 'ours signed, the published one not');
+  const both = signed(JAR);
+  assert.equal(gradleReproducedNote(compareArtifacts(artifactFiles(zip(both)), artifactFiles(zip(both)), zip(both), zip(both)), 'jar'), 'Byte-identical jar');
 });
 
 test('compareArtifacts, manifests as data, and the hints of the published file', () => {
