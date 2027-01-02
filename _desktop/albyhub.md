@@ -27,7 +27,7 @@ features:
 
 ---
 
-<div class="alertBox"><div>⚠️ <b>Warning (2027-01-02): security incident at Alby.</b> Alby reports: "Attackers have gained access to some of our systems. Hosted Alby Hub instances are affected. We have shut down Alby services." Alby is still investigating. As of 2027-01-02, its report does not say whether money was taken, or whether Hubs that people run themselves are affected. Read <a href="https://alby.instatus.com/cmydvj1ps051a1rntr53c4q8j">Alby's report</a> and check <a href="https://alby.instatus.com/">Alby's status page</a> before you use your Hub.</div></div>
+<div class="alertBox"><div>⚠️ <b>Warning (2027-01-02): security incident at Alby.</b> Alby reports: "Attackers have gained access to some of our systems. Hosted Alby Hub instances are affected. We have shut down Alby services." Alby is still investigating. As of 2027-01-02, its report does not say whether money was taken, or whether Hubs that people run themselves are affected.<br><br><b>User reports, not confirmed by Alby:</b> users say that coins were stolen from Hubs hosted by Alby, and at least one user reports a loss on a Hub they run themselves (<a href="https://stacker.news/items/1640493">Stacker News</a>).<br><br>Read <a href="https://alby.instatus.com/cmydvj1ps051a1rntr53c4q8j">Alby's report</a> and check <a href="https://alby.instatus.com/">Alby's status page</a> before you use your Hub.</div></div>
 
 ## App Description
 
@@ -37,16 +37,22 @@ Alby Hub is a Bitcoin and Lightning wallet with its own Lightning node inside. O
 
 There are two ways to use it:
 
-- **You run it yourself.** You install it on your own computer, home server or rented server. This page is about the desktop program for Linux, macOS and Windows.
+- **You run it yourself.** You install it on your own computer, home server or rented server. This page covers all of these: the desktop program for Linux, macOS and Windows, the server files for Linux and macOS, and the [Docker image](https://github.com/getAlby/hub/pkgs/container/hub).
 - **Alby hosts it for you.** You pay Alby, and your Hub runs on Alby's servers ("Alby Cloud"). You open it in your browser.
 
 Both use the Alby Hub software. What changes is whose computer it runs on, and that decides who can reach your keys. If you rent a server, the company you rent it from can reach them too.
+
+## Versions 1.7.0 to 1.18.5 have a critical flaw
+
+If you run one of these versions, update now. In September 2026, Alby announced "a critical vulnerability in Alby Hub v1.7.0–v1.18.5" for Hubs that can be reached from the internet. An attacker could "gain unauthorized access and send funds". Versions 1.19.0 and newer are not affected ([Alby's post](https://x.com/getAlby/status/2097574956049498150)).
+
+If your Hub ran one of these versions and could be reached from the internet, Alby also says to change your unlock password and delete the app connections after the update.
 
 ## Who holds the keys?
 
 ### The version you run yourself: you do
 
-During setup the program creates a 12-word recovery phrase on your computer ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/screens/setup/node/LDKForm.tsx#L14-L20)) and saves it there, encrypted with your unlock password ([source code](https://github.com/getAlby/hub/blob/v1.24.11/api/api.go#L1780-L1786)). Alby says the phrase is "only decrypted in-memory in order to run the lightning node" ([README](https://github.com/getAlby/hub/blob/v1.24.11/README.md#encryption)), and: "Only you have access to these keys. We cannot help you to recover it." ([Alby's guide](https://guides.getalby.com/user-guide/alby-hub/faq/how-can-i-backup-my-keys)). The code we read agrees with this.
+During setup, Alby Hub creates a 12-word recovery phrase on your side: in the desktop program, or in your browser if you use the server files or the Docker image ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/screens/setup/node/LDKForm.tsx#L14-L20)). It is saved on the computer or server your Hub runs on, encrypted with your unlock password ([source code](https://github.com/getAlby/hub/blob/v1.24.11/api/api.go#L1780-L1786)). Alby says the phrase is "only decrypted in-memory in order to run the lightning node" ([README](https://github.com/getAlby/hub/blob/v1.24.11/README.md#encryption)), and: "Only you have access to these keys. We cannot help you to recover it." ([Alby's guide](https://guides.getalby.com/user-guide/alby-hub/faq/how-can-i-backup-my-keys)). The code we read agrees with this.
 
 You can also link your Hub to an Alby account. That is optional. It does not give Alby your recovery phrase, but it does let the Alby account ask your Hub to make payments, up to a budget you choose ([source code](https://github.com/getAlby/hub/blob/v1.24.11/alby/alby_oauth_service.go#L578-L623)). The first budget choice on the screen is 250,000 sats per week ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/components/connections/AlbyConnectionCard.tsx#L63-L65)).
 
@@ -63,21 +69,21 @@ We can't see how Alby runs its servers, so this is our conclusion from the code,
 | | You run it yourself | Alby hosts it |
 |---|---|---|
 | Where the program runs | On a computer you control | On Alby's servers |
-| Where your password is typed in and used | On your computer | Sent to Alby's server |
-| Who could take the keys | Someone who breaks into your computer | Alby, or someone who breaks into its servers |
+| Where your password is typed in and used | On your own computer or server | Sent to Alby's server |
+| Who could take the keys | Someone who breaks into your computer or server | Alby, or someone who breaks into its servers |
 | Who chooses the program version | You | Alby |
 
 ## Analysis
 
-The verdict on this page is for the desktop program you run yourself.
+The verdict on this page is for the Alby Hub you run yourself: the desktop program, the server files and the Docker image.
 
 - It sends and receives bitcoin, so it is a wallet.
 - The user holds the recovery phrase in the default setup, so it is not custodial.
-- The code is on [GitHub](https://github.com/getAlby/hub) under the Apache 2.0 license, and release 1.24.11 comes with a signed list of checksums for its files.
+- The code is on [GitHub](https://github.com/getAlby/hub) under the Apache 2.0 license, and release 1.24.11 comes with a signed list of checksums for the desktop and server files. The Docker image is not on that list; its [build file](https://github.com/getAlby/hub/blob/v1.24.11/Dockerfile) is public too.
 
-That makes the desktop program {% include verdictBadge.html verdict="sourceavailable" type='short' %}. We have not tried to build it yet.
+That makes the Alby Hub you run yourself {% include verdictBadge.html verdict="sourceavailable" type='short' %}. We have not tried to build any of these files yet.
 
-A reproducible build would show that the desktop file matches the public code. It would say nothing about the program Alby runs on its servers.
+A reproducible build would show that the file or image you run matches the public code. It would say nothing about the program Alby runs on its servers.
 
 ### Other setups inside the program
 
