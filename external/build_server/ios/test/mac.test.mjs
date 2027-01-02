@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { MAC_ARTIFACT_NAME } from '../config.mjs';
+import { GithubError } from '../github-actions.mjs';
 import { decodeRecipe } from '../ios-utils.mjs';
 import { buildOnMac, filesInLog, parseMacArgs } from '../mac.mjs';
 import { hasPython, makeZip, removeTempDirs, sha256, tempDir } from './helpers.mjs';
@@ -19,7 +20,7 @@ const stamped = lines => lines.map(line => `2026-01-01T00:00:00.0000000Z ${line}
 
 // A stand-in for GitHub: one run that ended as `conclusion`, whose artifact
 // holds `files` and whose log names `logged` (the same files unless given).
-function setup({ files = { 'client-amd64': 'intel', 'client-arm64': 'apple' }, logged = files, exit = 0, conclusion = 'success', failedStep = null, jobConclusion = conclusion, steps = undefined, artifact = {}, noLog = false } = {}) {
+function setup({ files = { 'client-amd64': 'intel', 'client-arm64': 'apple' }, logged = files, exit = 0, conclusion = 'success', failedStep = null, jobConclusion = conclusion, steps = undefined, artifact = {}, noLog = false, lateLog = 0, labels = ['macos-26-intel'] } = {}) {
   const work = tempDir('mac');
   const outDir = path.join(work, 'out');
   fs.mkdirSync(outDir);
@@ -33,14 +34,19 @@ function setup({ files = { 'client-amd64': 'intel', 'client-arm64': 'apple' }, l
     ...Object.entries(logged).map(([name, data]) => `WS_FILE_SHA256=${sha256(data)} ${name}`)
   ])), Buffer.from([0x62, 0x69, 0x6e, 0xff, 0xfe, 0x0a])]);
   const dispatched = [];
+  let logTries = 0;
   const run = { id: 77, status: 'completed', conclusion, html_url: RUN_URL, head_sha: 'c'.repeat(40) };
   const github = {
     dispatch: async (workflow, ref, inputs) => { dispatched.push({ workflow, ref, inputs }); return 77; },
     getRun: async () => run,
-    listJobs: async () => [{ id: 5, name: 'build', conclusion: jobConclusion, runner_name: steps?.length === 0 ? '' : 'GitHub Actions 1', steps: steps ?? ['Build script', 'Xcode', 'Build', 'Package'].map((name, index) => ({ number: index + 1, name, conclusion: name === failedStep ? 'failure' : 'success' })) }],
+    listJobs: async () => [{ id: 5, name: 'build', conclusion: jobConclusion, labels, runner_name: steps?.length === 0 ? '' : 'GitHub Actions 1', steps: steps ?? ['Build script', 'Xcode', 'Build', 'Package'].map((name, index) => ({ number: index + 1, name, conclusion: name === failedStep ? 'failure' : 'success' })) }],
     jobLogBytes: async () => {
       if (noLog) {
         throw new Error('no log');
+      }
+      logTries += 1;
+      if (logTries <= lateLog) {
+        throw new GithubError('GET /actions/jobs/5/logs: HTTP 404', { status: 404 });
       }
       return log;
     },
@@ -51,7 +57,7 @@ function setup({ files = { 'client-amd64': 'intel', 'client-arm64': 'apple' }, l
   const build = () => buildOnMac({ name: 'demo', version: '1.2.3', xcodeBuild: '17F42', recipePath, outDir, tokenFile, pollMs: 1 }, {
     say: line => said.push(line), sleep: async () => {}, githubFactory: () => github
   });
-  return { build, outDir, log, dispatched, said };
+  return { build, outDir, log, dispatched, said, logTries: () => logTries };
 }
 
 describe('parseMacArgs', () => {
@@ -114,12 +120,46 @@ describe('buildOnMac', { skip: !hasPython && 'needs python3' }, () => {
       [{ logged: {} }, /names no file/],
       [{ artifact: { expired: true } }, /no artifact named mac-files/],
       [{ artifact: { size_in_bytes: 2 ** 40 } }, /more than the/],
-      [{ noLog: true }, /no log/]
+      [{ noLog: true }, /no log/],
+      [{ lateLog: 100 }, /HTTP 404/],
+      [{ labels: ['macos-26-large'] }, /ran on macos-26-large, not on macos-26-intel/],
+      [{ labels: null }, /ran on a runner GitHub does not name/]
     ]) {
       const { build, outDir } = setup(options);
       await assert.rejects(build(), reason);
       assert.deepEqual(fs.readdirSync(outDir).filter(name => name !== 'mac-job.log'), [], String(reason));
     }
+  });
+
+  test('waits for a log that GitHub serves late, but not forever', async () => {
+    const late = setup({ lateLog: 3 });
+    await late.build();
+    assert.equal(late.logTries(), 4);
+    assert.deepEqual(fs.readFileSync(path.join(late.outDir, 'mac-job.log')), late.log);
+    const never = setup({ lateLog: 100 });
+    await assert.rejects(never.build(), /HTTP 404/);
+    assert.equal(never.logTries(), 6);
+  });
+
+  test('refuses a folder with the files or the record of another run, before it starts one', async () => {
+    for (const entry of ['files', 'files.unchecked', 'MAC_BUILD.json']) {
+      const { build, outDir, dispatched } = setup();
+      fs.mkdirSync(path.join(outDir, entry));
+      await assert.rejects(build(), new RegExp(`already holds ${entry} of another run`));
+      assert.equal(dispatched.length, 0);
+      assert.deepEqual(fs.readdirSync(outDir), [entry]);
+    }
+  });
+
+  test('says which files the log does not name, and leaves them out', async () => {
+    const { build, outDir, said } = setup({ logged: { 'client-amd64': 'intel' } });
+    const record = await build();
+    assert.deepEqual(record.files.map(file => file.name), ['client-amd64']);
+    assert.deepEqual(fs.readdirSync(path.join(outDir, 'files')), ['client-amd64']);
+    assert.ok(said.some(line => /^WARNING: not fetched.*: client-arm64$/.test(line)), said.join('\n'));
+    const all = setup();
+    await all.build();
+    assert.ok(!all.said.some(line => line.startsWith('WARNING')));
   });
 
   test('says when GitHub had no Mac', async () => {

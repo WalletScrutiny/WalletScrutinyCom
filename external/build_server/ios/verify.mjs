@@ -58,7 +58,7 @@ const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actio
 // The build server has neither; this folder's xcrun reads them itself.
 const CATALOG_READER_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'catalog-reader');
 
-const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 // The worse of two outcomes wins: a difference over a part not compared.
 const VERDICT_RANK = { reproducible: 0, inconclusive: 1, not_reproducible: 2 };
 
