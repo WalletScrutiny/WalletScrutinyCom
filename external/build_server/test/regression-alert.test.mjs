@@ -30,6 +30,7 @@ import {
   alertNoVerdict,
   noVerdictAlertText,
   ensureNoVerdictAlertsTable,
+  ensureRegressionAlertsTable,
   recordFailedBuild,
   deliverFailedBuildAlerts,
   alertFailedBuild,
@@ -106,12 +107,34 @@ describe('isRegression', () => {
 });
 
 describe('recordRegression', () => {
-  test('one row per app and version, whatever the architecture', () => {
+  test('one row per file of a version', () => {
     const db = new Database(':memory:');
-    assert.equal(recordRegression(db, row({ platform: 'linux' })), true);
-    assert.equal(recordRegression(db, row({ platform: 'windows', verdict: 'not_reproducible' })), false);
-    assert.equal(recordRegression(db, row({ version: '2.0.1' })), true);
-    assert.equal(pendingCount(db), 2);
+    assert.equal(recordRegression(db, row({ fileKey: 'deb' })), true);
+    assert.equal(recordRegression(db, row({ fileKey: 'deb', verdict: 'not_reproducible' })), false);
+    assert.equal(recordRegression(db, row({ fileKey: 'msi', platform: 'windows' })), true);
+    assert.equal(recordRegression(db, row({ fileKey: 'deb', version: '2.0.1' })), true);
+    assert.equal(pendingCount(db), 3);
+  });
+
+  test('a table from before #1082 keeps its rows, sent and pending', () => {
+    const db = new Database(':memory:');
+    db.exec(`
+      CREATE TABLE regression_alerts (
+        appId TEXT NOT NULL, version TEXT NOT NULL, platform TEXT NOT NULL, verdict TEXT NOT NULL,
+        baseVersion TEXT NOT NULL, baseVerificationId TEXT NOT NULL, verificationEventId TEXT, buildScriptEventId TEXT,
+        createdAt TEXT DEFAULT (datetime('now')), notifiedAt TEXT, PRIMARY KEY (appId, version)
+      );
+      INSERT INTO regression_alerts VALUES ('a', '1', 'linux', 'ftbfs', '0.9', 'base', 'new', 'script', '2026-12-01 00:00:00', '2026-12-01 00:01:00');
+      INSERT INTO regression_alerts VALUES ('b', '2', 'linux', 'ftbfs', '1.9', 'base', 'new', 'script', '2026-12-02 00:00:00', NULL);
+    `);
+    ensureRegressionAlertsTable(db);
+    ensureRegressionAlertsTable(db);
+    assert.deepEqual(db.prepare('SELECT appId, fileKey, baseVerificationId, scriptVerificationId, createdAt, notifiedAt FROM regression_alerts ORDER BY appId').all(), [
+      { appId: 'a', fileKey: '', baseVerificationId: 'base', scriptVerificationId: 'base', createdAt: '2026-12-01 00:00:00', notifiedAt: '2026-12-01 00:01:00' },
+      { appId: 'b', fileKey: '', baseVerificationId: 'base', scriptVerificationId: 'base', createdAt: '2026-12-02 00:00:00', notifiedAt: null }
+    ]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'regression_alerts_per_version'").get().n, 0);
+    assert.equal(recordRegression(db, row({ appId: 'a', version: '1', fileKey: 'deb' })), true);
   });
 });
 
@@ -130,6 +153,26 @@ describe('deliverRegressionAlerts', () => {
     assert.equal(await deliverRegressionAlerts(db, { send: async () => assert.fail('nothing pending') }), 0);
   });
 
+  test('files of one app share a message that names each of them', async () => {
+    const db = new Database(':memory:');
+    const hash = 'ab'.repeat(32);
+    recordRegression(db, row({ fileKey: 'f1', fileName: 'App-2.0.0.deb', fileKind: 'x86_64-linux / deb', baseIsSameKind: 1, scriptVerificationId: 'other-id' }));
+    recordRegression(db, row({ fileKey: hash, fileName: 'see @Leo at https://example.com' }));
+    const sent = [];
+    assert.equal(await deliverRegressionAlerts(db, { send: async text => sent.push(text), mentionName: 'Carol' }), 2);
+    assert.deepEqual(sent[0].split('\n'), [
+      '🚨 [regression] @Carol ABS regression alert: an app regressed (2 files).',
+      '',
+      '- com.example 2.0.0 (linux, x86_64-linux / deb): ftbfs, base 1.0.0',
+      '  file App-2.0.0.deb',
+      '  verification new-id, compared with base-id, script from other-id',
+      '- com.example 2.0.0 (linux): ftbfs, base 1.0.0',
+      `  file with SHA-256 ${hash}`,
+      '  verification new-id, compared with base-id (can be another file of the app), script from unknown'
+    ]);
+    assert.equal(pendingCount(db), 0);
+  });
+
   test('a failed send leaves the rows pending', async () => {
     const db = new Database(':memory:');
     recordRegression(db, row());
@@ -139,7 +182,7 @@ describe('deliverRegressionAlerts', () => {
 });
 
 describe('alertIfRegression', () => {
-  const input = { baseVerification: base(), appId: 'com.example', version: '2.0.0', platform: 'linux', verdict: 'ftbfs', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
+  const input = { scriptVerification: base(), appId: 'com.example', version: '2.0.0', platform: 'linux', verdict: 'ftbfs', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
 
   test('does nothing while the flag is off', async () => {
     const db = new Database(':memory:');
@@ -154,32 +197,33 @@ describe('alertIfRegression', () => {
     assert.equal(pendingCount(db), 1);
   });
 
-  test('sends a new regression once', async () => {
+  test('sends a new regression of a file once', async () => {
     const db = new Database(':memory:');
     let calls = 0;
     const deliver = async () => { calls++; return 1; };
-    await alertIfRegression(db, input, { enabled: true, appIds: [], deliver });
-    await alertIfRegression(db, { ...input, platform: 'windows' }, { enabled: true, appIds: [], deliver });
+    await alertIfRegression(db, { ...input, hashes: ['f1'] }, { enabled: true, appIds: [], deliver });
+    await alertIfRegression(db, { ...input, hashes: ['f1'], verdict: 'not_reproducible' }, { enabled: true, appIds: [], deliver });
     assert.equal(calls, 1);
   });
 
-  test('a desktop app with several file types alerts once per version', async () => {
-    // ABS builds every file type of a desktop release from one base
-    // verification, and publishes one verdict per type.
+  test('a desktop app with several file types alerts once per file', async () => {
+    // ABS publishes one verdict per file type of a desktop release.
     const db = new Database(':memory:');
     let calls = 0;
     const deliver = async () => { calls++; return 1; };
-    const desktop = { baseVerification: base('reproducible', 'v2.4.0'), appId: 'bitcoin.safe', version: 'v2.4.1', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
-    await alertIfRegression(db, { ...desktop, platform: 'linux', verdict: 'reproducible' }, { enabled: true, deliver });
+    const desktop = { scriptVerification: base('reproducible', 'v2.4.0'), appId: 'bitcoin.safe', version: 'v2.4.1', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
+    await alertIfRegression(db, { ...desktop, platform: 'linux', hashes: ['deb'], verdict: 'reproducible' }, { enabled: true, deliver });
     assert.equal(calls, 0);
-    await alertIfRegression(db, { ...desktop, platform: 'linux', verdict: 'ftbfs' }, { enabled: true, deliver });
-    await alertIfRegression(db, { ...desktop, platform: 'windows', verdict: 'not_reproducible' }, { enabled: true, deliver });
-    await alertIfRegression(db, { ...desktop, platform: 'windows', verdict: 'ftbfs' }, { enabled: true, deliver });
-    assert.equal(calls, 1);
-    assert.deepEqual(db.prepare('SELECT appId, version, platform, verdict, baseVersion FROM regression_alerts').all(),
-      [{ appId: 'bitcoin.safe', version: 'v2.4.1', platform: 'linux', verdict: 'ftbfs', baseVersion: '2.4.0' }]);
-    await alertIfRegression(db, { ...desktop, version: 'v2.4.2', platform: 'windows', verdict: 'ftbfs' }, { enabled: true, deliver });
+    await alertIfRegression(db, { ...desktop, platform: 'linux', hashes: ['appimage'], verdict: 'ftbfs' }, { enabled: true, deliver });
+    await alertIfRegression(db, { ...desktop, platform: 'windows', hashes: ['setup'], verdict: 'not_reproducible' }, { enabled: true, deliver });
+    await alertIfRegression(db, { ...desktop, platform: 'windows', hashes: ['setup'], verdict: 'ftbfs' }, { enabled: true, deliver });
     assert.equal(calls, 2);
+    assert.deepEqual(db.prepare('SELECT version, platform, fileKey, verdict, baseVersion FROM regression_alerts ORDER BY fileKey').all(), [
+      { version: 'v2.4.1', platform: 'linux', fileKey: 'appimage', verdict: 'ftbfs', baseVersion: '2.4.0' },
+      { version: 'v2.4.1', platform: 'windows', fileKey: 'setup', verdict: 'not_reproducible', baseVersion: '2.4.0' }
+    ]);
+    await alertIfRegression(db, { ...desktop, version: 'v2.4.2', platform: 'windows', hashes: ['setup2'], verdict: 'ftbfs' }, { enabled: true, deliver });
+    assert.equal(calls, 3);
   });
 
   test('the configured list alerts every app', async () => {
@@ -193,7 +237,7 @@ describe('alertIfRegression', () => {
     const db = new Database(':memory:');
     let calls = 0;
     const deliver = async () => { calls++; return 1; };
-    const sbp = { baseVerification: base('not_reproducible', '2.7.2'), appId: 'ch.swissbitcoinpay.checkout', platform: 'android', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
+    const sbp = { scriptVerification: base('not_reproducible', '2.7.2'), appId: 'ch.swissbitcoinpay.checkout', platform: 'android', verificationEventId: 'new-id', buildScriptEventId: 'script-id' };
     await alertIfRegression(db, { ...sbp, version: '2.7.6', verdict: 'not_reproducible' }, { enabled: true, deliver });
     assert.equal(calls, 0);
     await alertIfRegression(db, { ...sbp, version: '3.0.1', verdict: 'ftbfs' }, { enabled: true, deliver });

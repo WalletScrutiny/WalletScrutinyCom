@@ -5,10 +5,13 @@
 // ftbfs or not_reproducible, or it was not_reproducible and the new build
 // comes out ftbfs, the script most likely needs an update. not_reproducible
 // after not_reproducible is not alerted: the differences are usually upstream,
-// and a script fix cannot remove them. Each such
-// regression is recorded once per (app, version) in `regression_alerts`, then
-// one Buzz message lists every regression not delivered yet and tags Carol, so
-// a failed delivery is picked up by the next one.
+// and a script fix cannot remove them. An app can have several files (boards,
+// editions, file types), so each file is compared with the last result of the
+// same kind, and with the verification whose script ran only when that is not
+// clear (file-kind.mjs, #1082). Each such regression is recorded once per
+// (app, version, file) in `regression_alerts`, then one Buzz message lists
+// every regression not delivered yet and tags Carol, so a failed delivery is
+// picked up by the next one.
 //
 // Skipped-signer alerts work the same way. An Android APK whose signer differs
 // from every APK its scripts were verified on gets no script at all (see
@@ -75,6 +78,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { compareVersions, getFirstTagValue, loadSecret } from './utils.mjs';
+import { lastResultOfKind } from './file-kind.mjs';
 import { appLog } from './logger.mjs';
 import { initDb } from './ddbbUtils.mjs';
 import {
@@ -118,45 +122,74 @@ export function isRegression(baseVerification, newVersion, verdict) {
 }
 
 export function ensureRegressionAlertsTable(db) {
-  db.exec(`
+  const create = () => db.exec(`
     CREATE TABLE IF NOT EXISTS regression_alerts (
       appId TEXT NOT NULL,
       version TEXT NOT NULL,
       platform TEXT NOT NULL,
       verdict TEXT NOT NULL,
+      fileKey TEXT NOT NULL,
+      fileName TEXT,
+      fileKind TEXT,
       baseVersion TEXT NOT NULL,
       baseVerificationId TEXT NOT NULL,
+      baseIsSameKind INTEGER NOT NULL,
       verificationEventId TEXT,
+      scriptVerificationId TEXT,
       buildScriptEventId TEXT,
       createdAt TEXT DEFAULT (datetime('now')),
       notifiedAt TEXT,
-      PRIMARY KEY (appId, version)
+      PRIMARY KEY (appId, version, fileKey)
     );
   `);
+  create();
+  // Tables made before #1082 have one row per version and no file. SQLite
+  // cannot change a primary key, so the table is made again with its rows.
+  const columns = db.prepare('PRAGMA table_info(regression_alerts)').all().map(c => c.name);
+  if (columns.includes('fileKey')) return;
+  db.transaction(() => {
+    db.exec('ALTER TABLE regression_alerts RENAME TO regression_alerts_per_version');
+    create();
+    db.exec(`
+      INSERT INTO regression_alerts
+        (appId, version, platform, verdict, fileKey, baseVersion, baseVerificationId, baseIsSameKind, verificationEventId, scriptVerificationId, buildScriptEventId, createdAt, notifiedAt)
+      SELECT appId, version, platform, verdict, '', baseVersion, baseVerificationId, 0, verificationEventId, baseVerificationId, buildScriptEventId, createdAt, notifiedAt
+      FROM regression_alerts_per_version
+    `);
+    db.exec('DROP TABLE regression_alerts_per_version');
+  })();
 }
 
 /**
- * Record one regression. Later architectures or repeat registrations of the
- * same app and version are ignored. Returns true when the row is new.
+ * Record one regression. Repeat results of the same file (`fileKey`) of a
+ * version are ignored. Returns true when the row is new.
  */
 export function recordRegression(db, row) {
   ensureRegressionAlertsTable(db);
   const result = db.prepare(`
     INSERT OR IGNORE INTO regression_alerts
-      (appId, version, platform, verdict, baseVersion, baseVerificationId, verificationEventId, buildScriptEventId)
-    VALUES (@appId, @version, @platform, @verdict, @baseVersion, @baseVerificationId, @verificationEventId, @buildScriptEventId)
-  `).run({ verificationEventId: null, buildScriptEventId: null, ...row });
+      (appId, version, platform, verdict, fileKey, fileName, fileKind, baseVersion, baseVerificationId, baseIsSameKind, verificationEventId, scriptVerificationId, buildScriptEventId)
+    VALUES (@appId, @version, @platform, @verdict, @fileKey, @fileName, @fileKind, @baseVersion, @baseVerificationId, @baseIsSameKind, @verificationEventId, @scriptVerificationId, @buildScriptEventId)
+  `).run({ fileKey: '', fileName: null, fileKind: null, baseIsSameKind: 0, verificationEventId: null, scriptVerificationId: null, buildScriptEventId: null, ...row });
   return result.changes > 0;
 }
 
+// The file name comes from the asset registration, which any key can publish:
+// one with anything but plain characters is replaced by the file's hash.
+function shownFile({ fileName, fileKey }) {
+  return plainName(fileName) || (HEX_HASH.test(fileKey) ? `with SHA-256 ${fileKey}` : 'unknown');
+}
+
 export function regressionAlertText(rows, mentionName) {
+  const apps = new Set(rows.map(r => r.appId)).size;
   const lines = [
-    `🚨 [regression] @${mentionName} ABS regression alert: ${rows.length === 1 ? 'an app regressed' : `${rows.length} apps regressed`}.`,
+    `🚨 [regression] @${mentionName} ABS regression alert: ${apps === 1 ? 'an app regressed' : `${apps} apps regressed`}${rows.length > apps ? ` (${rows.length} files)` : ''}.`,
     ''
   ];
   for (const r of rows) {
-    lines.push(`- ${r.appId} ${r.version} (${r.platform}): ${r.verdict}, base ${r.baseVersion}`);
-    lines.push(`  verification ${r.verificationEventId ?? 'unknown'}, script from ${r.baseVerificationId}`);
+    lines.push(`- ${r.appId} ${r.version} (${[r.platform, r.fileKind].filter(Boolean).join(', ')}): ${r.verdict}, base ${r.baseVersion}`);
+    lines.push(`  file ${shownFile(r)}`);
+    lines.push(`  verification ${r.verificationEventId ?? 'unknown'}, compared with ${r.baseVerificationId}${r.baseIsSameKind ? '' : ' (can be another file of the app)'}, script from ${r.scriptVerificationId ?? 'unknown'}`);
   }
   return lines.join('\n');
 }
@@ -600,8 +633,8 @@ export async function deliverRegressionAlerts(db, { send, mentionName = REGRESSI
   const pending = db.prepare(`SELECT * FROM regression_alerts WHERE notifiedAt IS NULL ORDER BY createdAt, appId`).all();
   if (!pending.length) return 0;
   await send(regressionAlertText(pending, mentionName));
-  const mark = db.prepare(`UPDATE regression_alerts SET notifiedAt = datetime('now') WHERE appId = ? AND version = ?`);
-  for (const r of pending) mark.run(r.appId, r.version);
+  const mark = db.prepare(`UPDATE regression_alerts SET notifiedAt = datetime('now') WHERE appId = ? AND version = ? AND fileKey = ?`);
+  for (const r of pending) mark.run(r.appId, r.version, r.fileKey);
   return pending.length;
 }
 
@@ -732,21 +765,29 @@ export async function alertBuildUserCleared(user, { enabled = FEATURE_REGRESSION
 }
 
 /**
- * Hook for a freshly published ABS verdict. Never throws.
+ * Hook for a freshly published ABS verdict. `scriptVerification` is the one
+ * whose script ran, `file` what alertFileFor says about the file. Never throws.
  */
-export async function alertIfRegression(db, { baseVerification, appId, version, platform, verdict, verificationEventId, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, appIds = REGRESSION_ALERT_APP_IDS, deliver = deliverWithConfiguredKey } = {}) {
+export async function alertIfRegression(db, { scriptVerification, file = null, hashes = [], appId, version, platform, verdict, verificationEventId, buildScriptEventId }, { enabled = FEATURE_REGRESSION_ALERTS, appIds = REGRESSION_ALERT_APP_IDS, deliver = deliverWithConfiguredKey } = {}) {
   if (!enabled) return;
   if (appIds.length && !appIds.includes(appId)) return;
   try {
+    const sameKind = lastResultOfKind(file ?? undefined, version);
+    const baseVerification = sameKind ?? scriptVerification;
     if (!isRegression(baseVerification, version, verdict)) return;
     const fresh = recordRegression(db, {
       appId,
       version,
       platform,
       verdict,
+      fileKey: file?.fileKey || [...hashes].sort()[0] || '',
+      fileName: file?.fileName ?? null,
+      fileKind: file?.fileKind ?? null,
       baseVersion: stripV(getFirstTagValue(baseVerification, 'version')),
       baseVerificationId: baseVerification.id,
+      baseIsSameKind: sameKind ? 1 : 0,
       verificationEventId,
+      scriptVerificationId: scriptVerification.id,
       buildScriptEventId
     });
     if (!fresh) return;
