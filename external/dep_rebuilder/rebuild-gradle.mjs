@@ -150,14 +150,45 @@ export function manifestSections(buf) {
 }
 const MANIFEST = /(^|!\/)META-INF\/MANIFEST\.MF$/;
 const MAVEN_RECORD = /(^|!\/)META-INF\/maven\/[^/]+\/[^/]+\/pom\.(xml|properties)$/;
-/** Whether two manifests say the same once the attributes about the build are left out. */
-export function sameManifest(a, b) {
+/** Whether two manifests say the same once the attributes about the build (or those of `leftOut`) are left out. */
+export function sameManifest(a, b, leftOut = BUILD_ATTRIBUTES) {
   const [x, y] = [a ? manifestSections(a) : [], b ? manifestSections(b) : []];
   if (!x || !y) return false;
   // (every section after the first is about one entry, which it names: Java reads no manifest without that)
   if ([x, y].some(s => s.slice(1).some(m => !m.has('name')))) return false;
-  const code = (s) => s.map(m => [...m].filter(([k]) => !BUILD_ATTRIBUTES.includes(k)).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)));
+  const code = (s) => s.map(m => [...m].filter(([k]) => !leftOut.includes(k)).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)));
   return JSON.stringify(code(x)) === JSON.stringify(code(y));
+}
+
+// What jarsigner adds to a jar: a list of hashes (.SF) and the signature over it, both named after the key.
+const SIGNATURE_FILE = /^META-INF\/([A-Z0-9_-]{1,8})\.(SF|RSA|DSA|EC)$/;
+const DIGESTS = { 'sha1-digest': 'sha1', 'sha-1-digest': 'sha1', 'sha-256-digest': 'sha256', 'sha-384-digest': 'sha384', 'sha-512-digest': 'sha512' };
+/**
+ * A signed jar without its signature: { files: the signature files, rest: Map path → content of the others, the
+ * manifest without the hashes of the files }. Null when the jar is not signed, or not every hash holds: each file but
+ * the manifest and the signature files has to have one, each of a kind we know and right, and none may be of a file that
+ * is not there. Only then do the hashes say nothing that the files do not. Who signed, and whether the signature is valid,
+ * is not looked at: the files are compared with the build's either way.
+ */
+export function withoutSignature(files) {
+  const signature = [...files.keys()].filter(f => SIGNATURE_FILE.test(f));
+  const keys = (sf) => [...new Set(signature.filter(f => f.endsWith('.SF') === sf).map(f => SIGNATURE_FILE.exec(f)[1]))].sort().join(' ');
+  const sections = files.has('META-INF/MANIFEST.MF') ? manifestSections(files.get('META-INF/MANIFEST.MF')) : null;
+  if (!signature.length || keys(true) !== keys(false) || !sections?.length) return null;
+  const hashed = new Set(), plain = [sections[0]];
+  for (const section of sections.slice(1)) {
+    const name = section.get('name'), digests = [...section.keys()].filter(k => k.endsWith('-digest'));
+    if (!digests.length) { plain.push(section); continue; }
+    const body = files.get(name);
+    if (!body || hashed.has(name) || digests.some(k => !Object.hasOwn(DIGESTS, k) || createHash(DIGESTS[k]).update(body).digest('base64') !== section.get(k))) return null;
+    hashed.add(name);
+    const more = new Map([...section].filter(([k]) => !digests.includes(k)));
+    if (more.size > 1) plain.push(more);
+  }
+  const rest = new Map([...files].filter(([f]) => !signature.includes(f)));
+  if ([...rest.keys()].some(f => f !== 'META-INF/MANIFEST.MF' && !hashed.has(f))) return null;
+  rest.set('META-INF/MANIFEST.MF', Buffer.from(plain.map(s => [...s].map(([k, v]) => `${k}: ${v}\n`).join('')).join('\n')));
+  return { files: signature, rest };
 }
 
 /**
@@ -165,8 +196,17 @@ export function sameManifest(a, b) {
  * only, and are the build's record of itself, not code or resources the app gets to read as such: a manifest that
  * says the same once the attributes about the build are left out, and Maven's copy of the POM and its properties
  * (META-INF/maven/<group>/<artifact>/pom.xml and pom.properties, nothing else there). Class files and every other file have to be identical, but for `lineEndings` in text files.
+ * `signature`: the published jar's signature files, when it is signed and ours is not and the signature can be set aside (withoutSignature).
  */
 export function compareArtifacts(want, got, wantBuf, gotBuf) {
+  const files = want.size;
+  const signed = [...got.keys()].some(f => SIGNATURE_FILE.test(f)) ? null : withoutSignature(want);
+  if (signed) {
+    want = signed.rest;
+    // (nothing but the hashes differed: no build metadata to speak of)
+    const ours = got.get('META-INF/MANIFEST.MF');
+    if (ours && sameManifest(want.get('META-INF/MANIFEST.MF'), ours, [])) want.set('META-INF/MANIFEST.MF', ours);
+  }
   const all = [...new Set([...want.keys(), ...got.keys()])].sort();
   const metadata = all.filter(f => (MAVEN_RECORD.test(f) && !(want.get(f) && got.get(f) && want.get(f).equals(got.get(f))))
     || (MANIFEST.test(f) && !(want.get(f) && got.get(f) && want.get(f).equals(got.get(f))) && sameManifest(want.get(f), got.get(f))));
@@ -175,12 +215,13 @@ export function compareArtifacts(want, got, wantBuf, gotBuf) {
   const lineEndings = both.filter(f => !f.endsWith('.class') && !want.get(f).includes(0) && !got.get(f).includes(0) && lf(want.get(f)) === lf(got.get(f))); // (text files: no NUL byte)
   return {
     identical: sha256(wantBuf) === sha256(gotBuf),
-    files: want.size,
+    files,
     missing: all.filter(f => want.has(f) && !got.has(f) && !metadata.includes(f)),
     extra: all.filter(f => !want.has(f) && got.has(f) && !metadata.includes(f)),
     changed: both.filter(f => !lineEndings.includes(f)),
     lineEndings,
     metadata,
+    signature: signed?.files ?? [],
   };
 }
 const differing = (c) => c.changed.length + c.missing.length + c.extra.length;
@@ -190,6 +231,7 @@ export function gradleReproducedNote(cmp, ext) {
   if (differing(cmp)) return null;
   if (cmp.identical) return `Byte-identical ${ext}`;
   const apart = [];
+  if (cmp.signature.length) apart.push('the signature');
   if (cmp.metadata.length) apart.push(`build metadata (${cmp.metadata.some(f => MANIFEST.test(f)) ? 'manifest attributes about the build' : ''}${cmp.metadata.some(f => MANIFEST.test(f)) && cmp.metadata.some(f => MAVEN_RECORD.test(f)) ? ', ' : ''}${cmp.metadata.some(f => MAVEN_RECORD.test(f)) ? 'META-INF/maven' : ''})`);
   if (cmp.lineEndings.length) apart.push(`line endings in ${cmp.lineEndings.length} ${cmp.lineEndings.length === 1 ? 'file' : 'files'}`);
   return `All ${cmp.files} files of the ${ext} identical${apart.length ? ` apart from ${apart.join(' and ')}` : ''}`;

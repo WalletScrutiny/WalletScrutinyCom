@@ -467,7 +467,8 @@ at the end), and pip reads the directory while other installers read from the
 front. `zipFiles` takes an archive only when both say the same: every file
 once, the entries one after the other from the first byte to the directory,
 no comment, no zip64 record (Python reads one that sits before the end record
-whatever the end record says), no link, no second name in an extra field. A
+whatever the end record says), no link, no second name in an extra field. (A
+jar may have one comment: see "Maven and Gradle".) A
 source archive is one gzip member of plain files under one top directory, as
 a crate, with headers that Python's `tarfile` (what pip unpacks it with) reads
 as `tgzFiles` does (`python: true`): every number field a plain octal number
@@ -679,6 +680,20 @@ endings in text files count as for the other ecosystems, never in class
 files. Anything else is "Rebuilt tarball differs: …" with the verdict
 `unknown-command`.
 
+A publisher may sign a jar, as Bouncy Castle does. `jarsigner` puts the
+signature in `META-INF/` (`.SF` with `.RSA`, `.DSA` or `.EC`) and a hash of
+each file in the manifest. Our build has neither. Both are set aside, and the
+note says so, when the published jar has them, ours does not, each file but
+the manifest and the signature files has a hash, and every hash is right. One
+wrong, missing or unknown hash and nothing is set aside: the jar differs.
+Every other file and the rest of the manifest are compared as ever. Whether
+the signature is valid, and who signed, is not checked.
+
+Bouncy Castle also packs its jars again with `pack200 --repack`, which leaves
+`PACK200` as the archive's comment. `zipFiles` takes exactly this comment,
+only in a jar or aar. The repack also changes the class files, and nothing
+here does that step yet: until then Bouncy Castle has no recipe.
+
 The image is built on the build server and not pulled. The deploy script
 builds it, as the service user, when it is missing (a few minutes, once per
 image tag); if that fails the deploy goes on and says so at its end. By hand,
@@ -841,7 +856,10 @@ what the artifact depends on, three to eight minutes each on the build server.
 Versions are still taken in the order of the commits that settle the most
 wallets. A failed clone or Gradle download gets one more try a day later.
 `versions` and the range check read a version by its first three numbers
-(`1.10.1`, `2.9.0-beta01`); a version written another way is not covered.
+(`1.10.1`, `2.9.0-beta01`), or its two when it has no third (`1.87` is read as
+`1.87.0`); a version written another way is not covered. `min` and `below`
+themselves are written with three. Tags that no rule makes from the version
+(Bouncy Castle's `r1rv87`) are listed in `refs`.
 
 **JetBrains Compose** (`recipes/jetbrains-compose-*.json`): three recipes for
 what Android apps list of Compose 1.9 to 1.12 (`components` from 1.10). `components` builds the resources

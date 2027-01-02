@@ -9,7 +9,7 @@ import zlib from 'zlib';
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { parseRecipe, covers, recipeFor, loadRecipes, planJobs, refOf, RECIPES_DIR, RECIPE_ECOSYSTEMS } from '../recipes.mjs';
+import { parseRecipe, covers, recipeFor, loadRecipes, planJobs, refOf, versionParts, RECIPES_DIR, RECIPE_ECOSYSTEMS } from '../recipes.mjs';
 import { rebuildWithRecipe, filesWithContent } from '../rebuild-recipe.mjs';
 import { openDb, saveCandidates, saveRebuild, saveRecipeSkip, pending, pendingForRecipe } from '../db.mjs';
 import { nextRecipeJob, runRecipeJob } from '../recipe-jobs.mjs';
@@ -568,6 +568,22 @@ test('the tag of a Gradle recipe: what refs says for that very version, else ref
   const plan = planJobs(r, [{ name: 'org.x.lib:lib', version: '2.9.6', wallets: 2 }, { name: 'org.x.ui:ui', version: '1.9.3', wallets: 1 }, { name: 'org.x.ui:ui', version: '4.0.0', wallets: 9 }], tags);
   assert.deepEqual(plan.jobs.map(j => [j.ref, j.packages.map(p => p.name).join()]), [['v1.9.3', 'org.x.lib:lib,org.x.ui:ui']]);
   assert.deepEqual(plan.untagged.map(p => p.version), ['4.0.0']);
+});
+
+test('a version of two numbers, as Bouncy Castle\'s, is covered, and built from the tag refs names for it', () => {
+  assert.deepEqual(['1.87', '1.78.1', '1.87@jar', '1.9-rc1', '1.2.3-rc.1', '1.2.3.4'].map(versionParts), [[1, 87, 0], [1, 78, 1], [1, 87, 0], [1, 9, 0], [1, 2, 3], [1, 2, 3]]);
+  assert.deepEqual(['latest', '1', '1.', '1.x', '1.87.', '1.87.x', 'v1.87', 'r1rv87'].map(versionParts), Array(8).fill(null));
+  // (their tags: no rule makes 1.78.1 and 1.87 of r1rv78v1 and r1rv87, so refs lists them. No recipe is in use for them yet:
+  // without the repack every class file differs, and a recipe's build that differs is published as not reproducible.)
+  const BC = { '1.63': 'r1rv63', '1.70': 'r1rv70', '1.77': 'r1rv77', '1.78.1': 'r1rv78v1', '1.79': 'r1rv79', '1.80': 'r1rv80', '1.82': 'r1rv82', '1.84': 'r1rv84', '1.86': 'r1rv86', '1.87': 'r1rv87' };
+  const r = parseRecipe(gradleDoc({ id: 'bouncycastle', repo: 'https://github.com/bcgit/bc-java', packages: ['org.bouncycastle:*'], ref: undefined, versions: { min: '1.63.0', below: '1.88.0' }, refs: Object.fromEntries(Object.entries(BC).map(([v, tag]) => [`org.bouncycastle:*@${v}`, tag])) }));
+  const tags = new Map([...Object.values(BC), 'r1rv78', 'r1rv88', '1.85'].map((t, i) => [t, String(i % 10).repeat(40)]));
+  for (const [v, tag] of Object.entries(BC)) assert.deepEqual([covers(r, 'org.bouncycastle:bcprov-jdk18on', v), refOf(r, tags, 'org.bouncycastle:bcprov-jdk18on', v)], [true, tag], v);
+  assert.ok(!covers(r, 'org.bouncycastle:bcprov-jdk15on', '1.62') && !covers(r, 'org.bouncycastle:bcprov-jdk18on', '1.88'));
+  const plan = planJobs(r, [{ name: 'org.bouncycastle:bcprov-jdk18on', version: '1.78.1', wallets: 3 }, { name: 'org.bouncycastle:bcprov-jdk18on', version: '1.87', wallets: 2 }, { name: 'org.bouncycastle:bcprov-jdk18on', version: '1.85', wallets: 1 }], tags);
+  assert.deepEqual(plan.jobs.map(j => [j.ref, j.packages.map(p => p.version).join()]), [['r1rv78v1', '1.78.1'], ['r1rv87', '1.87']]);
+  assert.deepEqual(plan.untagged.map(p => p.version), ['1.85'], 'a version refs does not name is not built from a tag that only looks like it');
+  assert.equal(recipeFor(loadRecipes(RECIPES_DIR), 'org.bouncycastle:bcprov-jdk18on', '1.87', 'gradle'), null);
 });
 
 test('the JetBrains Compose recipes: what Android apps list of 1.9 to 1.12, each from its repository and tag; desktop, hot reload and other versions are nobody\'s', () => {
