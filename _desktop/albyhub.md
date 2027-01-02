@@ -20,7 +20,6 @@ twitter: getAlby
 social: 
 builds: 
 features:
-- cashu
 - foss
 - ln
 - ownFullNode
@@ -49,7 +48,7 @@ Both use the Alby Hub software. What changes is whose computer it runs on, and t
 
 During setup the program creates a 12-word recovery phrase on your computer ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/screens/setup/node/LDKForm.tsx#L14-L20)) and saves it there, encrypted with your unlock password ([source code](https://github.com/getAlby/hub/blob/v1.24.11/api/api.go#L1780-L1786)). Alby says the phrase is "only decrypted in-memory in order to run the lightning node" ([README](https://github.com/getAlby/hub/blob/v1.24.11/README.md#encryption)), and: "Only you have access to these keys. We cannot help you to recover it." ([Alby's guide](https://guides.getalby.com/user-guide/alby-hub/faq/how-can-i-backup-my-keys)). The code we read agrees with this.
 
-You can also link your Hub to an Alby account. That is optional. It does not give Alby your recovery phrase, but it does let the Alby account ask your Hub to make payments, up to a budget you choose ([source code](https://github.com/getAlby/hub/blob/v1.24.11/alby/alby_oauth_service.go#L578-L623)).
+You can also link your Hub to an Alby account. That is optional. It does not give Alby your recovery phrase, but it does let the Alby account ask your Hub to make payments, up to a budget you choose ([source code](https://github.com/getAlby/hub/blob/v1.24.11/alby/alby_oauth_service.go#L578-L623)). The first budget choice on the screen is 250,000 sats per week ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/components/connections/AlbyConnectionCard.tsx#L63-L65)).
 
 ### The version Alby hosts: you have to trust Alby
 
@@ -85,9 +84,7 @@ A reproducible build would show that the desktop file matches the public code. I
 "Advanced Setup" offers other ways to hold the money. Two of them change who you trust, and the program says so on screen ([source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/screens/setup/SetupSecurity.tsx#L59-L120)):
 
 - **Cashu:** "Your funds are owned by the cashu mint - use at your own risk with only small amounts!" This is {% include verdictBadge.html verdict="ecash" type='short' %}.
-- **Bark (Ark):** "Bark is in beta - use at your own risk!" and "Unilateral exit is not implemented in Alby Hub yet". Without that exit, the program itself offers no way to get the money out if the Ark server stops working with you. Don't count this balance as self-custodial.
-
-{% include featureEvidence.html feature="cashu" quote="Your funds are owned by the cashu mint - use at your own risk with only small amounts!" source="[source code](https://github.com/getAlby/hub/blob/v1.24.11/frontend/src/screens/setup/SetupSecurity.tsx#L64-L67)" comment="Cashu is an optional setup, not the default." %}
+- **Bark (Ark):** "Bark is in beta - use at your own risk!" and "Unilateral exit is not implemented in Alby Hub yet". Without that exit, the program itself offers no way to get the money out if the Ark server stops working with you. Alby adds: "You will need to take your hub wallet data and execute the exit yourself." Don't count this balance as self-custodial.
 
 {% include featureEvidence.html feature="foss" quote="Apache License" source="[License file](https://github.com/getAlby/hub/blob/v1.24.11/LICENSE)" comment="Version 2.0, an OSI-approved license." %}
 
