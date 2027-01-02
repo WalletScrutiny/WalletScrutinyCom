@@ -29,6 +29,7 @@ signer:
 twitter: OneKeyHQ
 social:
 - https://www.reddit.com/r/OneKeyHQ
+editions: true
 builds:
 - arch: arm
   types:

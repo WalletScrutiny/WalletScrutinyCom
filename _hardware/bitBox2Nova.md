@@ -30,6 +30,7 @@ twitter: BitBoxSwiss
 social:
 - https://www.linkedin.com/company/bitbox-swiss/
 - https://www.reddit.com/r/BitBoxWallet
+editions: true
 builds:
 - arch: arm
   types:

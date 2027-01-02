@@ -32,6 +32,7 @@ twitter: trezor
 social:
 - https://www.facebook.com/trezor.io
 - https://www.reddit.com/r/TREZOR
+editions: true
 builds:
 - arch: arm
   types:

@@ -32,6 +32,7 @@ social:
 - https://discord.com/invite/gpfaESrxu2
 - https://t.me/KeystoneWallet
 - https://www.reddit.com/r/KeystoneWallet
+editions: true
 builds:
 - arch: arm
   types:

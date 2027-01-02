@@ -217,7 +217,7 @@ function getEmptyHeader (headers) {
 }
 
 /** Frontmatter keys listed in headers but omitted from output when empty. */
-const OMIT_IF_EMPTY = new Set(['bitcoinOrgId']);
+const OMIT_IF_EMPTY = new Set(['bitcoinOrgId', 'editions']);
 
 function omitEmptyOptionalHeaderFields (header) {
   const out = { ...header };
