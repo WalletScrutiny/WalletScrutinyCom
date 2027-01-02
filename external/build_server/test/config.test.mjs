@@ -88,7 +88,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.deepEqual(SCOPED_VERIFIER_APP_IDS[bitforbit], ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
       'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
       'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
-      'com.dok.wallet', 'com.shapeshift.droid_shapeshift',
+      'com.shapeshift.droid_shapeshift',
       'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
       'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
       'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver', 'passportb2', 'arcbtc.lnbits.hww']);
@@ -106,7 +106,6 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('nunchuk')), true);
     assert.equal(isTrustedVerifierEvent(event('freewallet')), true);
     assert.equal(isTrustedVerifierEvent(event('electrum')), true);
-    assert.equal(isTrustedVerifierEvent(event('com.dok.wallet')), true);
     assert.equal(isTrustedVerifierEvent(event('com.shapeshift.droid_shapeshift')), true);
     assert.equal(isTrustedVerifierEvent(event('cash.p.terminal')), true);
     assert.equal(isTrustedVerifierEvent(event('keycard-shell')), true);
