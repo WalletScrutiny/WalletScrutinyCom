@@ -618,10 +618,16 @@ export function getScriptsToReproduce(verificationsWithBuildShFiles, appId, plat
   // No older script as a fallback for these apps (see config.mjs). Without a
   // limit, for the APK signer match, every verification with the newest script
   // stays, as each can be on an APK with another signer (GitHub, Google Play).
+  // The same script uploaded again for another verification (Tangem v0.6.1) is
+  // still the newest script: it counts as its newest upload, so it is tried once.
   const newestOnly = newestOnlyAppIds.includes(appId);
-  const newestScriptId = scriptsToReproduce[0]?.buildShFileEvent.id;
-  const limitedScriptsToReproduce = scriptsToReproduce
-    .filter(({ buildShFileEvent }) => !newestOnly || buildShFileEvent.id === newestScriptId)
+  const newestScript = scriptsToReproduce[0]?.buildShFileEvent;
+  const isNewestScript = ({ id, content }) => id === newestScript.id || (Boolean(content) && content === newestScript.content);
+  const limitedScriptsToReproduce = (newestOnly
+    ? scriptsToReproduce
+      .filter(({ buildShFileEvent }) => isNewestScript(buildShFileEvent))
+      .map(candidate => ({ ...candidate, buildShFileEvent: newestScript }))
+    : scriptsToReproduce)
     .slice(0, newestOnly && Number.isFinite(limit) ? 1 : limit);
 
   appLog.info(
