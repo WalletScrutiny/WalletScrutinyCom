@@ -116,7 +116,7 @@ test('builds without a verdict are tried three times, then alerted with a redact
     assert.match(out.uploadAlerts[0], /^🚨 \[upload failed\] @Carol ABS could not upload the recording of a finished build to Blossom/);
     assert.match(out.uploadAlerts[0], /test\.noverdict\.\d+ 8\.0\.0 \(linux, x86_64, appimage\): wrote reproducible; 5 failed uploads in 7 h 0 min/);
     assert.deepEqual(out.uploadRelayDown, { rows: ['upload_pending'], pending: 1, sent: [] }, 'uploaded, but no relay took it: still kept, no published message');
-    assert.deepEqual(out.uploadUp, { rows: ['reproducible'], pending: 0, uploads: 2, events: ['8.0.0 reproducible'], sent: ['published 8.0.0 alerted=true'] });
+    assert.deepEqual(out.uploadUp, { rows: ['reproducible'], pending: 0, uploads: 2, events: ['8.0.0 reproducible'], alertFiles: [{ fileKey: 'ab'.repeat(32), fileKind: 'x86_64 / deb' }], sent: ['published 8.0.0 alerted=true'] });
     assert.deepEqual(out.changed, { rows: ['interrupted'], pending: 0, events: [] }, 'a changed result file is not published');
     assert.deepEqual(out.lost, {
       rows: ['error'],

@@ -593,7 +593,7 @@ export function findArchAndTypeForFile(appInfo, platform, appId, fileName) {
  * @param {string} pattern - The glob pattern
  * @returns {boolean} - True if the file name matches the pattern
  */
-function matchPattern(fileName, pattern) {
+export function matchPattern(fileName, pattern) {
   // Convert glob pattern to regex
   // Escape special regex characters except * and ?
   let regexPattern = pattern
