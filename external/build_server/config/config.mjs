@@ -92,7 +92,9 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // 2026-12-28). The older Passport Core script (v3.0.0) skips the 2048-byte header
 // with the signatures, so it would call a file with a changed header
 // reproducible, and it writes ftbfs for any failed download (Danny, 2027-01-01).
-export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2'];
+// The older P.CASH script (v0.9.2) gave a wrong ftbfs result for 2.6.271, as its
+// image lacks an Android SDK that it needs (Danny, 2027-01-02).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'cash.p.terminal'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
