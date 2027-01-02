@@ -101,6 +101,7 @@ const CRC_TABLE = (() => {
 })();
 export const crc32 = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 
+const PACK200 = Buffer.from('PACK200');
 /**
  * The files of a zip archive (a wheel) as Map path → content. Parsed here, so nothing of it
  * touches the host's file system. A zip says everything twice (a header before each file, and
@@ -113,15 +114,19 @@ export const crc32 = (buf) => { let c = 0xffffffff; for (let i = 0; i < buf.leng
  * encryption, a comment, a second name for an entry in its extra field. (One zip64 field is
  * read: the sizes some tools repeat in an entry's header, when they are the directory's.)
  * `jar`: a directory entry may carry any Unix mode (Maven's archiver writes 0o177777 on some); a class
- * loader goes by the name, and directories are not among the files returned.
+ * loader goes by the name, and directories are not among the files returned. And the archive may have the one comment
+ * `PACK200`, which `pack200 --repack` leaves (Bouncy Castle's jars): these 7 bytes at the very end, the end record right
+ * before them.
  */
 export function zipFiles(buf, { jar = false } = {}) {
   const bad = (what) => { throw new Error(`Not a plain zip archive: ${what}`); };
-  const end = buf.length - 22;
+  const repacked = buf.length - 22 - PACK200.length;
+  const comment = jar && repacked >= 0 && buf.readUInt32LE(repacked) === 0x06054b50 && buf.subarray(-PACK200.length).equals(PACK200) ? PACK200.length : 0;
+  const end = buf.length - 22 - comment;
   if (end < 0 || buf.readUInt32LE(end) !== 0x06054b50) bad('no end record at its very end');
   const total = buf.readUInt16LE(end + 10), cdSize = buf.readUInt32LE(end + 12), cdOffset = buf.readUInt32LE(end + 16);
   if (buf.readUInt16LE(end + 4) || buf.readUInt16LE(end + 6) || buf.readUInt16LE(end + 8) !== total) bad('an archive in several parts');
-  if (buf.readUInt16LE(end + 20)) bad('a comment');
+  if (buf.readUInt16LE(end + 20) !== comment) bad('a comment');
   if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) bad('a zip64 archive');
   // Python reads a zip64 record that sits before the end record whatever the end record says, and takes the directory it names.
   if (end >= 20 && buf.readUInt32LE(end - 20) === 0x07064b50) bad('a zip64 record');

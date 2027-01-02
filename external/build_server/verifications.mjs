@@ -42,6 +42,7 @@ import { buildUserCommand, buildUserGate, lockBuildDir, prepareBuildDirForAbs, p
 import { open as openZip } from 'yauzl';
 import { countErroredScripts, findErroredAttemptForBuildScript, getById as getVerificationRow, hasFinishedAttemptForAsset, initDb, findQueuedOrErroredSimilarAttempt, getRetryTries, insert as insertVerificationRow, update as updateVerificationRow } from './ddbbUtils.mjs';
 import { alertFailedBuild, alertIfRegression, alertManyWaiting, alertNoVerdict, alertOutage, alertPendingUploads, alertSkippedSigner, alertUploadPublished, ensurePendingUploadsTable, notePendingUploadAsset, recordPendingUpload, relayIncompleteWatch } from './regression-alert.mjs';
+import { alertFileFor, registeredFiles } from './file-kind.mjs';
 import { findOutageSigns, outageRetryWaitMs } from './outage-retry.mjs';
 import { FAILED_BUILD_TAIL_LINES, FAILED_BUILD_TAIL_MAX_CHARS, outputTail, redactedOutput } from './output-tail.mjs';
 import { saveFailedOutput } from './failed-output.mjs';
@@ -429,6 +430,14 @@ export function waitingFileSets(assets, { finished = hasFinishedAttemptForAsset 
   return waiting;
 }
 
+// A result with several files is in the map once per file.
+const uniqueResults = verifications => [...new Map([...verifications.values()].flat().map(verification => [verification.id, verification])).values()];
+
+/**
+ * Queue a build for every registered file without a verification. Returns what
+ * the registrations say about each file (registeredFiles), for the releases
+ * ABS looks for next; undefined when the relay's answer was incomplete.
+ */
 export async function verifyAssetsFromRegistry(verifications, appInfo) {
   appLog.debug(`# verifications: ${verifications.size}`);
   const verificationsWithBuildShFiles = await filterVerificationsWithBuildScripts(verifications);
@@ -450,6 +459,8 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
   appLog.debug(`# assetsWithoutVerification: ${assetsWithoutVerification.length}`);
   await alertManyWaiting(initDb(), waitingFileSets(assetsWithoutVerification));
   startApkSignerCycle();
+  const registered = registeredFiles(assets);
+  const allResults = uniqueResults(verifications);
 
   for (const asset of assetsWithoutVerification) {
     if (isShutdownRequested()) {
@@ -593,6 +604,8 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
     const downloadedFileName = sanitizedFileName
       ?? `${appId}_${sanitizeFilesystemSegment(version)}_${fileHash}_downloaded.apk`;
 
+    const alertFile = alertFileFor({ verifications: allResults, appInfo, appId, platform, entries: assetFileEntries, registered });
+
     const queueNextVerificationCandidate = async (startIndex = 0) => {
       const nextVerificationCandidate = getNextVerificationCandidate(startIndex, { architecture, type });
       if (!nextVerificationCandidate) {
@@ -621,6 +634,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
         asset,
         buildShFileEvent: candidate.buildShFileEvent,
         downloadedFileName,
+        alertFile,
         // Asked when this script is given up without a verdict: with another
         // script left to try, the build is not given up yet.
         hasNextScript: () => getNextVerificationCandidate(nextIndex, { architecture, type }) !== null,
@@ -638,9 +652,10 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
 
     await queueNextVerificationCandidate();
   }
+  return registered;
 }
 
-export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications) {
+export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications, { verifications = new Map(), registered = new Map() } = {}) {
   // Declared outside the try so the catch can log them.
   const appId = getFirstTagValue(verification, 'i');
   let architecture = null;
@@ -664,6 +679,7 @@ export async function processNewReleaseVerification(verification, newWalletVersi
     // Get file events
     const fileEvents = await getEventsFromEventIds(fileAttachmentIds);
 
+    const allResults = uniqueResults(verifications);
     let anyFileTried = false;
 
     for (const fileEvent of fileEvents) {
@@ -728,7 +744,8 @@ export async function processNewReleaseVerification(verification, newWalletVersi
           fileHash: null,
           jobType: 'newRelease',
           buildShFileEvent: fileEvent,
-          outputFileName
+          outputFileName,
+          alertFile: alertFileFor({ verifications: allResults, appInfo, appId, platform: buildPlatform, build: { architecture, type }, registered })
         });
       }
     }
@@ -763,6 +780,8 @@ export async function addJobToQueue({
   downloadedFileName,
   outputFileName,
   onCompilationProblem,
+  // What a regression alert compares this file with (alertFileFor).
+  alertFile = null,
   // True while another script is left for the same build (asset jobs).
   hasNextScript = () => false,
   // True for a script that is tried only because the newest one for this build
@@ -974,7 +993,9 @@ export async function addJobToQueue({
       type,
       fileEventIdsForSHFiles,
       assetHashes?.length ? assetHashes : [verificationHash ?? fileHash].filter(Boolean),
-      dbVerificationRowId
+      dbVerificationRowId,
+      // Not for an iOS job, which has a publisher of its own.
+      ...(alertFile ? [{ alertFile }] : [])
     );
     // Publishing marks the row as error itself when it has nothing to publish
     // (no binary hash, an unreadable cast) and says why in `notPublished`; no
@@ -1681,7 +1702,7 @@ export async function uploadCastWithRetry(castFile, { upload = uploadBlobToBloss
   throw Object.assign(lastError ?? new Error('upload not tried: shutting down'), { tries });
 }
 
-export async function createVerificationAfterCompilation(returnParamsFromCompilationJob, verification, newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes, dbVerificationRowId = null, { uploadWaitsMs = castUploadWaitsMs(), upload = uploadBlobToBlossomServer, keptVerdict = null, createEvent = createVerification } = {}) {
+export async function createVerificationAfterCompilation(returnParamsFromCompilationJob, verification, newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes, dbVerificationRowId = null, { uploadWaitsMs = castUploadWaitsMs(), upload = uploadBlobToBlossomServer, keptVerdict = null, alertFile = null, createEvent = createVerification } = {}) {
   const {castFileName, finalScriptExecutionCommand, buildDirForThisVerification} = returnParamsFromCompilationJob;
 
   requireNostrPool();
@@ -1760,7 +1781,7 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
       verdict,
       assetKey: row?.assetKey ?? '',
       buildScriptEventId: row?.buildScriptEventId || null,
-      publishArgs: JSON.stringify({ result: returnParamsFromCompilationJob, verification, version: newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes }),
+      publishArgs: JSON.stringify({ result: returnParamsFromCompilationJob, verification, version: newWalletVersion, appId, platform, architecture, type, fileEventIdsForSHFiles, hashes, alertFile }),
       tries: Math.max(1, error?.tries ?? 1)
     });
     updateVerificationRow(dbVerificationRowId, { endResult: 'upload_pending' });
@@ -1828,7 +1849,9 @@ export async function createVerificationAfterCompilation(returnParamsFromCompila
     verificationsLog.info(`+++ ${appId} ${newWalletVersion} | Verification created: ${architecture ? architecture : ''} ${type ? type : ''} ${verdict} ${hashes.join(',')} - verificationEventId: ${verificationEventId}`);
 
     await alertIfRegression(initDb(), {
-      baseVerification: verification,
+      scriptVerification: verification,
+      file: alertFile,
+      hashes,
       appId,
       version: newWalletVersion,
       platform,
@@ -1905,7 +1928,7 @@ export async function retryPendingUploads(db = initDb(), {
         continue;
       }
       const a = JSON.parse(p.publishArgs);
-      const outcome = await publish(a.result, a.verification, a.version, a.appId, a.platform, a.architecture, a.type, a.fileEventIdsForSHFiles, a.hashes, p.rowId, { uploadWaitsMs: [], keptVerdict: p.verdict });
+      const outcome = await publish(a.result, a.verification, a.version, a.appId, a.platform, a.architecture, a.type, a.fileEventIdsForSHFiles, a.hashes, p.rowId, { uploadWaitsMs: [], keptVerdict: p.verdict, alertFile: a.alertFile ?? null });
       if (outcome?.uploadPending) {
         appLog.info(`[CAST_UPLOAD] rowId=${p.rowId}: upload failed again; tried again next round`);
         continue;

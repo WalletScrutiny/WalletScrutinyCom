@@ -1014,7 +1014,7 @@ describe('processNewReleaseVerification', () => {
       tags: [['i', 'sparrow'], ['version', '2.5.5'], ['platform', 'desktop']],
       content: '{}',
     };
-    await processNewReleaseVerification(verification, '2.5.6', {}, [], null);
+    await processNewReleaseVerification(verification, '2.5.6', {}, []);
   });
 });
 

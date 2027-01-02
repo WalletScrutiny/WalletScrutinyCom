@@ -26,10 +26,13 @@ const MAX_COMMANDS = 8000; // the commands travel in the container's environment
 
 export const isNpmName = (s) => typeof s === 'string' && s.length <= 214 && NPM_NAME.test(s);
 
-/** 1.2.3 and 1.2.3-rc.1 → [1, 2, 3]: a recipe's version bounds are about releases, a pre-release counts as its release. */
+/**
+ * 1.2.3 and 1.2.3-rc.1 → [1, 2, 3]: a recipe's version bounds are about releases, a pre-release counts as its release.
+ * Maven versions may have two numbers only (Bouncy Castle's 1.87): the third is 0 then.
+ */
 export function versionParts(v) {
-  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v));
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  const m = /^(\d+)\.(\d+)(?:\.(\d+)|(?![.\d]))/.exec(String(v));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
 }
 function compareVersions(a, b) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;

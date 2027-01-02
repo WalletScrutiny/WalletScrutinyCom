@@ -167,7 +167,7 @@ try {
   // recording. The result is kept, not rebuilt, and published once it is up.
   const HASH = 'ab'.repeat(32);
   const writesReproducible = `printf "verdict: reproducible\\nhashes:\\n  - ${HASH}\\n" > COMPARISON_RESULTS.yaml`;
-  const upload = job('8.0.0', 'upload', writesReproducible);
+  const upload = job('8.0.0', 'upload', writesReproducible, { alertFile: { fileKey: HASH, fileKind: 'x86_64 / deb' } });
   out.uploadFirst = await runJob(upload);
   out.uploadPending = db.prepare("SELECT tries, alertedAt FROM pending_uploads WHERE version = '8.0.0'").get();
   out.uploadAgain = await runJob(upload);
@@ -191,13 +191,15 @@ try {
   };
   // The real publish step again, with a relay that takes the verification.
   const events = [];
-  const relayUp = (...args) => createVerificationAfterCompilation(...args.slice(0, 10), { ...args[10], createEvent: async form => { events.push(`${form.version} ${form.status}`); return 'e'.repeat(64); } });
+  const alertFiles = [];
+  const relayUp = (...args) => alertFiles.push(args[10].alertFile) && createVerificationAfterCompilation(...args.slice(0, 10), { ...args[10], createEvent: async form => { events.push(`${form.version} ${form.status}`); return 'e'.repeat(64); } });
   await retryPendingUploads(db, { publish: relayUp, alertPending, alertPublished });
   out.uploadUp = {
     rows: db.prepare("SELECT endResult FROM verifications WHERE version = '8.0.0' ORDER BY id").all().map(row => row.endResult),
     pending: db.prepare('SELECT COUNT(*) AS n FROM pending_uploads').get().n,
     uploads: blossomUploads.length,
     events: [...events],
+    alertFiles: [...alertFiles],
     sent: sent.slice(out.uploadAlerts.length)
   };
   // A result file that changed while the result waited (the build folder stays
