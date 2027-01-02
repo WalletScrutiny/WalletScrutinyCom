@@ -49,6 +49,8 @@ export const SCOPED_VERIFIER_APP_IDS = {
   // 2026-12-25), Alby Goldfish, SSP Key, the Green Android app, Cupcake and
   // Trezor Safe 5 for Carol's published verifications of them (Danny,
   // 2026-12-26), Nunchuk Android for its v0.6.0 script (Danny, 2026-12-26),
+  // Dok Wallet for its v0.1.0 script and ShapeShift for its v0.2.0 script
+  // (Danny, 2027-01-02),
   // Specter DIY and Specter Shield for their shared v0.1.1 script (Danny,
   // 2026-12-26), Cosmostation for its v0.2.0 script (Danny, 2026-12-28),
   // Ashigaru Desktop for its v0.1.1 script (Danny, 2026-12-28), the Stack
@@ -61,6 +63,7 @@ export const SCOPED_VERIFIER_APP_IDS = {
   '54790a499115f63e32536aadab43f62c0cf3922cd1653b3a74846fe2f6573f5d': ['com.coinspace.app', 'world.bitkey.app', 'io.horizontalsystems.bankwallet', 'keystone3.pro', 'io.bluewallet.bluewallet', 'to.bitkit',
     'ch.swissbitcoinpay.checkout', 'com.tangem.wallet', 'co.edgesecure.app', 'com.mycelium.wallet', 'com.bitpay.wallet', 'de.schildbach.wallet',
     'bitcoinknots', 'specter', 'trezorSafe7', 'io.metamask', 'com.getalby.mobile', 'frostsnap', 'bitBox2', 'nunchuk', 'freewallet', 'electrum',
+    'com.dok.wallet', 'com.shapeshift.droid_shapeshift',
     'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
     'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
     'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver', 'passportb2', 'arcbtc.lnbits.hww'],
@@ -99,7 +102,9 @@ export function isTrustedVerifierEvent(event, pinned = PINNED_VERIFIER_EVENT_IDS
 // was not published yet (Danny, 2027-01-02).
 // The older LNbits hardware wallet script compares the file of any board with a
 // T-Display build (Danny, 2027-01-01).
-export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'cash.p.terminal', 'com.tangem.wallet', 'arcbtc.lnbits.hww'];
+// The older ShapeShift script (v0.1.3) writes ftbfs when Yarn wants to
+// change the lockfile or an SDK package is missing (Danny, 2027-01-02).
+export const NEWEST_SCRIPT_ONLY_APP_IDS = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'cash.p.terminal', 'com.tangem.wallet', 'arcbtc.lnbits.hww', 'com.shapeshift.droid_shapeshift'];
 
 export const WS_BOT_NOSTR_PUBKEY_HEX = '168b7a2cd8bb9205c3f574de540606d6f4c46717c5164f47373fdcce2b9cd335';
 
