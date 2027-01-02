@@ -365,6 +365,8 @@ test('a signature is set aside only when each file has a hash in the manifest an
     'two hashes of one file': (() => { const f = signed(JAR); return { ...f, 'META-INF/MANIFEST.MF': `${f['META-INF/MANIFEST.MF']}Name: x/Lib.class\r\n${right}\r\n` }; })(),
     'a hash list without the signature over it': (({ 'META-INF/BC2048KE.RSA': _, ...f }) => f)(signed(JAR)),
     'a signature of another name': (({ 'META-INF/BC2048KE.RSA': b, ...f }) => ({ ...f, 'META-INF/OTHER.RSA': b }))(signed(JAR)),
+    'files named as a signature in another folder': { ...signed(JAR), 'x/META-INF/BC2048KE.SF': 'x', 'x/META-INF/BC2048KE.RSA': 'x' },
+    'a signature under a longer name than jarsigner gives one': { ...signed(JAR), 'META-INF/LONGERNAME.SF': 'x', 'META-INF/LONGERNAME.RSA': 'x' },
     'hashes without signature files': (({ 'META-INF/BC2048KE.RSA': _, 'META-INF/BC2048KE.SF': __, ...f }) => f)(signed(JAR)),
     'no manifest': (({ 'META-INF/MANIFEST.MF': _, ...f }) => f)(signed(JAR)),
   };
