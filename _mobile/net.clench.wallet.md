@@ -20,7 +20,7 @@ android:
 
 ---
 
-**This is a new wallet.** The code has been public since 2026-03-14, and the first APK came out on 2026-05-05. The developer doesn't give a personal name. Some hardware wallet connections have not been tested with a real device, says the [README](https://github.com/clenchwallet/clench-wallet/blob/v0.3.37/README.md#hardware-wallet-signing--without-usb-or-bluetooth): those for OneKey Pro, Krux, Specter DIY and TAPSIGNER multisig.
+**This is a new wallet.** The repository was created on 2026-03-14. Its public history starts on 2026-05-05 with one commit named "Initial public release", so the earlier development is not public. The first APK came out on the same day. The developer doesn't give a personal name. Some hardware wallet connections have not been tested with a real device, says the [README](https://github.com/clenchwallet/clench-wallet/blob/v0.3.37/README.md#hardware-wallet-signing--without-usb-or-bluetooth): those for OneKey Pro, Krux, Specter DIY and TAPSIGNER multisig.
 
 ## App Description
 
