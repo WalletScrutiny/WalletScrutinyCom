@@ -91,7 +91,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
       'com.dok.wallet', 'com.shapeshift.droid_shapeshift',
       'cash.p.terminal', 'keycard-shell', 'com.blitzwallet', 'com.avaxwallet', 'app.zeusln.zeus', 'onekey.pro', 'onekey.classic.1s', 'com.bullbitcoin.mobile',
       'veruswallet', 'albygoldfish', 'io.runonflux.sspkey', 'com.greenaddress.greenbits_android_wallet', 'com.cakewallet.cupcake', 'trezorSafe5',
-      'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver', 'passportb2']);
+      'io.nunchuk.android', 'specterdiy', 'specter.shield', 'wannabit.io.cosmostaion', 'ashigarudesktop', 'com.cypherstack.stackwallet', 'icebox', 'onl.coconut.wallet', 'gocoin', 'btcpayserver', 'passportb2', 'arcbtc.lnbits.hww']);
     assert.equal(isTrustedVerifierEvent(event('com.coinspace.app')), true);
     assert.equal(isTrustedVerifierEvent(event('world.bitkey.app')), true);
     assert.equal(isTrustedVerifierEvent(event('keystone3.pro')), true);
@@ -133,6 +133,7 @@ describe('isTrustedVerifierEvent with an app scope', () => {
     assert.equal(isTrustedVerifierEvent(event('gocoin')), true);
     assert.equal(isTrustedVerifierEvent(event('btcpayserver')), true);
     assert.equal(isTrustedVerifierEvent(event('passportb2')), true);
+    assert.equal(isTrustedVerifierEvent(event('arcbtc.lnbits.hww')), true);
     assert.equal(isTrustedVerifierEvent(event('org.electrum.electrum')), false);
     assert.equal(isTrustedVerifierEvent(event('com.wallet.crypto.trustapp')), false);
   });
