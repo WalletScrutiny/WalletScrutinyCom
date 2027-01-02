@@ -418,6 +418,8 @@ async function processFile(fileName) {
     directory: HARDWARE_DIR,
     validVerdicts: VALID_VERDICTS,
     validMeta: VALID_META,
+    // A device that is no longer sold can still get new firmware (#1080)
+    discontinuedWithBuilds: true,
     emoji: '🔐',
     versionFetcher: getDeviceVersion,
     getToken: () => getGitHubToken(args),
@@ -462,7 +464,7 @@ Examples:
     stats.processed = files.length;
     
     console.log(`Found ${files.length} hardware wallet files`);
-    console.log(`with 'meta:ok' and 'verdict: sourceavailable'`);
+    console.log(`with 'meta:ok' (or 'meta: discontinued' and 'builds:') and 'verdict: sourceavailable'`);
     if (args['dry-run']) {
       console.log(`${colors.yellow}⚠ Dry-run mode: No files will be modified${colors.reset}`);
     }

@@ -160,6 +160,13 @@ export function isValidMeta(meta, validMeta) {
   return meta === validMeta;
 }
 
+// True if the front matter has at least one entry under 'builds:'.
+// parseFrontmatter reads single lines, so there a filled list looks empty.
+export function hasBuilds(content) {
+  const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
+  return !!frontmatterMatch && /^builds:[ \t]*\n[ \t]*- /m.test(frontmatterMatch[1]);
+}
+
 // Sleep utility for rate limiting
 export function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -256,6 +263,7 @@ export function handleProcessingError(error, fileName, stats) {
  * @param {string} config.directory - Directory containing the file
  * @param {array} config.validVerdicts - Array of valid verdict values
  * @param {string} config.validMeta - Valid meta value
+ * @param {boolean} config.discontinuedWithBuilds - If true, also accept 'meta: discontinued' when the page has builds
  * @param {string} config.emoji - Emoji to display for this wallet type
  * @param {function} config.versionFetcher - Async function to fetch version (fileName, repoUrl, token) => {version, date}
  * @param {function} config.getToken - Function to get GitHub token
@@ -264,7 +272,7 @@ export function handleProcessingError(error, fileName, stats) {
  * @returns {Promise<void>}
  */
 export async function processFileCommon(fileName, config) {
-  const { directory, validVerdicts, validMeta, emoji, versionFetcher, getToken, stats, dryRun = false } = config;
+  const { directory, validVerdicts, validMeta, discontinuedWithBuilds = false, emoji, versionFetcher, getToken, stats, dryRun = false } = config;
   const filePath = path.join(directory, fileName);
 
   try {
@@ -281,7 +289,8 @@ export async function processFileCommon(fileName, config) {
     }
 
     // Validate meta
-    if (!isValidMeta(frontmatter.meta, validMeta)) {
+    const isDiscontinuedWithBuilds = discontinuedWithBuilds && frontmatter.meta === 'discontinued' && hasBuilds(content);
+    if (!isValidMeta(frontmatter.meta, validMeta) && !isDiscontinuedWithBuilds) {
       stats.skipped.invalidMeta.push({
         file: fileName,
         meta: frontmatter.meta
