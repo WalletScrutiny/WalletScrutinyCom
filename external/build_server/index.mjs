@@ -66,7 +66,7 @@ async function mainProcess(wsBotNostrPrivateKey) {
       return;
     }
 
-    await verifyAssetsFromRegistry(allVerificationsRaw, appInfo);
+    const registered = await verifyAssetsFromRegistry(allVerificationsRaw, appInfo);
 
     // App Store apps (FEATURE_IOS in ios/config.mjs); its builds join the queue below.
     await runIosCycle(allVerificationsRaw);
@@ -163,7 +163,8 @@ async function mainProcess(wsBotNostrPrivateKey) {
             verificationForScript.verification,
             latestWalletVersion,
             appInfo,
-            wsBotVerifications
+            wsBotVerifications,
+            { verifications: allVerificationsRaw, registered }
           );
         } else {
           appLog.info(

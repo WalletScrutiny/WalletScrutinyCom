@@ -13,6 +13,10 @@
 // names that point to different kinds, or types that share a pattern (all
 // three Keystone 3 Pro editions are called keystone3.bin). A Google Play and a
 // GitHub APK that are both one file count as the same kind.
+//
+// A release ABS found itself has no registered file, but its build is one board
+// and type of the page, so there the kind is known. With a shared pattern it
+// only names the edition in the alert: no earlier result is sure to be of it.
 
 import { getAssetFileEntries } from './asset-utils.mjs';
 import { verificationHashes } from './apk-signer.mjs';
@@ -43,11 +47,13 @@ export function registeredFiles(assets) {
   return files;
 }
 
+const kindLabel = (arch, type) => [arch, type].filter(Boolean).join(' / ');
+
 // [{ label, patterns }] in page order, without the types that share a pattern
 // with another one: their file names say nothing.
 function namedKinds(appInfo, platform, appId) {
   const kinds = (appInfo?.[platform]?.[appId]?.builds ?? []).flatMap(({ arch, types }) =>
-    Object.entries(types ?? {}).map(([type, patterns]) => ({ label: [arch, type].filter(Boolean).join(' / '), patterns: patterns ?? [] })));
+    Object.entries(types ?? {}).map(([type, patterns]) => ({ label: kindLabel(arch, type), patterns: patterns ?? [] })));
   return kinds.map(kind => ({
     ...kind,
     shared: kinds.some(other => other !== kind && other.patterns.some(pattern => kind.patterns.includes(pattern)))
@@ -93,9 +99,11 @@ function descriptionOf(verification) {
 
 const slim = ({ id, created_at, tags }) => ({ id, created_at, tags: tags.filter(([name]) => ['version', 'status', 'x'].includes(name)) });
 
-function describeFile({ verifications, appInfo, appId, platform, entries, registered }) {
+function describeFile({ verifications, appInfo, appId, platform, entries = [], build = null, registered }) {
   const main = entries.find(({ fileName }) => /^base\.apk$/i.test(fileName ?? '')) ?? [...entries].sort((a, b) => a.hash.localeCompare(b.hash))[0];
-  const kind = fileKind({ appInfo, appId, platform, hashes: entries.map(({ hash }) => hash), names: entries.map(({ fileName }) => fileName), registered });
+  const kind = build
+    ? kindLabel(build.architecture, build.type) || null
+    : fileKind({ appInfo, appId, platform, hashes: entries.map(({ hash }) => hash), names: entries.map(({ fileName }) => fileName), registered });
   const ofKind = [];
   const unclear = [];
   for (const verification of kind === null ? [] : verifications) {
@@ -126,9 +134,11 @@ function describeFile({ verifications, appInfo, appId, platform, entries, regist
 /**
  * What a regression alert needs to know about one file: its name, a key that
  * tells it from the other files of the version, its kind, and the app's results
- * of that kind and of an unclear one. Plain data, as a result whose recording
- * upload failed is kept as JSON and published in a later round. An error is
- * logged and gives null: an alert must not stop a round.
+ * of that kind and of an unclear one. The file is given by its `entries`, or by
+ * its `build` ({ architecture, type }) when none is registered: the alert then
+ * takes the hash the script reports as the key. Plain data, as a result whose
+ * recording upload failed is kept as JSON and published in a later round. An
+ * error is logged and gives null: an alert must not stop a round.
  */
 export function alertFileFor(input) {
   try {

@@ -136,6 +136,18 @@ describe('recordRegression', () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'regression_alerts_per_version'").get().n, 0);
     assert.equal(recordRegression(db, row({ appId: 'a', version: '1', fileKey: 'deb' })), true);
   });
+
+  test('after a rollback the version before #1082 still records an alert', () => {
+    const db = new Database(':memory:');
+    ensureRegressionAlertsTable(db);
+    const { changes } = db.prepare(`
+      INSERT OR IGNORE INTO regression_alerts
+        (appId, version, platform, verdict, baseVersion, baseVerificationId, verificationEventId, buildScriptEventId)
+      VALUES ('a', '1', 'linux', 'ftbfs', '0.9', 'base', 'new', 'script')
+    `).run();
+    assert.equal(changes, 1);
+    assert.equal(pendingCount(db), 1);
+  });
 });
 
 describe('deliverRegressionAlerts', () => {

@@ -162,6 +162,29 @@ describe('alertFileFor', () => {
     assert.equal(fileOf('io.runonflux.sspkey', 'android', entries).fileKey, hash(9));
   });
 
+  // A release ABS found itself has no registered file, only its build.
+  const ofBuild = (appId, platform, architecture, type) =>
+    alertFileFor({ verifications: results, appInfo, appId, platform, build: { architecture, type }, registered: registeredFiles(assets) });
+
+  test('a build without a registered file is compared with its own board', () => {
+    const file = ofBuild('arcbtc.lnbits.hww', 'hardware', 'lilygo_tdisplay', 'bin');
+    assert.deepEqual([file.fileName, file.fileKey, file.fileKind], [null, '', 'lilygo_tdisplay / bin']);
+    assert.equal(lastResultOfKind(file, '0.8.4')?.id, event('298b867e').id);
+  });
+
+  test('a build whose pattern is shared is named, but compared with the result whose script ran (Keystone 3 Pro)', () => {
+    const own = { ...event('298b867e'), content: JSON.stringify({ description: 'Automatic verification by WalletScrutiny Build Server arm / cypherpunk' }) };
+    own.tags = own.tags.map(([name, value]) => (name === 'i' ? [name, 'keystone3.pro'] : [name, value]));
+    const file = alertFileFor({ verifications: [own], appInfo, appId: 'keystone3.pro', platform: 'hardware', build: { architecture: 'arm', type: 'cypherpunk' }, registered: new Map() });
+    assert.equal(file.fileKind, 'arm / cypherpunk');
+    assert.deepEqual(file.ofKind, []);
+    assert.equal(lastResultOfKind(file, '9.0.0'), null);
+  });
+
+  test('a build without architecture and type is unclear', () => {
+    assert.equal(ofBuild('arcbtc.lnbits.hww', 'hardware', null, null).fileKind, null);
+  });
+
   test('survives JSON, as in pending_uploads', () => {
     const file = fileOf('wasabi', 'windows', files('Wasabi-2.8.6-win-x64.zip'));
     assert.deepEqual(JSON.parse(JSON.stringify(file)), file);

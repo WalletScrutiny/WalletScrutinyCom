@@ -429,6 +429,14 @@ export function waitingFileSets(assets, { finished = hasFinishedAttemptForAsset 
   return waiting;
 }
 
+// A result with several files is in the map once per file.
+const uniqueResults = verifications => [...new Map([...verifications.values()].flat().map(verification => [verification.id, verification])).values()];
+
+/**
+ * Queue a build for every registered file without a verification. Returns what
+ * the registrations say about each file (registeredFiles), for the releases
+ * ABS looks for next; undefined when the relay's answer was incomplete.
+ */
 export async function verifyAssetsFromRegistry(verifications, appInfo) {
   appLog.debug(`# verifications: ${verifications.size}`);
   const verificationsWithBuildShFiles = await filterVerificationsWithBuildScripts(verifications);
@@ -451,7 +459,7 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
   await alertManyWaiting(initDb(), waitingFileSets(assetsWithoutVerification));
   startApkSignerCycle();
   const registered = registeredFiles(assets);
-  const allResults = [...new Map([...verifications.values()].flat().map(verification => [verification.id, verification])).values()];
+  const allResults = uniqueResults(verifications);
 
   for (const asset of assetsWithoutVerification) {
     if (isShutdownRequested()) {
@@ -642,9 +650,10 @@ export async function verifyAssetsFromRegistry(verifications, appInfo) {
 
     await queueNextVerificationCandidate();
   }
+  return registered;
 }
 
-export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications) {
+export async function processNewReleaseVerification(verification, newWalletVersion, appInfo, wsBotVerifications, { verifications = new Map(), registered = new Map() } = {}) {
   // Declared outside the try so the catch can log them.
   const appId = getFirstTagValue(verification, 'i');
   let architecture = null;
@@ -668,6 +677,7 @@ export async function processNewReleaseVerification(verification, newWalletVersi
     // Get file events
     const fileEvents = await getEventsFromEventIds(fileAttachmentIds);
 
+    const allResults = uniqueResults(verifications);
     let anyFileTried = false;
 
     for (const fileEvent of fileEvents) {
@@ -732,7 +742,8 @@ export async function processNewReleaseVerification(verification, newWalletVersi
           fileHash: null,
           jobType: 'newRelease',
           buildShFileEvent: fileEvent,
-          outputFileName
+          outputFileName,
+          alertFile: alertFileFor({ verifications: allResults, appInfo, appId, platform: buildPlatform, build: { architecture, type }, registered })
         });
       }
     }
@@ -968,7 +979,7 @@ export async function addJobToQueue({
       fileEventIdsForSHFiles,
       assetHashes?.length ? assetHashes : [verificationHash ?? fileHash].filter(Boolean),
       dbVerificationRowId,
-      // Asset jobs only: an iOS job has a publisher of its own.
+      // Not for an iOS job, which has a publisher of its own.
       ...(alertFile ? [{ alertFile }] : [])
     );
     // Publishing marks the row as error itself when it has nothing to publish
