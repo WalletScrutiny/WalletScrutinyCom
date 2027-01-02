@@ -816,9 +816,9 @@ describe('getScriptsToReproduce', () => {
   });
 
   test('keeps only the newest script for an app without script fallback', () => {
-    const candidates = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
+    const candidates = ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'cash.p.terminal', 'com.tangem.wallet', 'a'].flatMap(appId => [1, 2, 3, 4].map(n =>
       makeCandidate({ appId, platform: 'hardware', version: String(n), created_at: n, id: `${appId}-${n}` })));
-    // The two OneKey devices, Specter Shield, Cosmostation, Stack Wallet, Coconut Wallet and Passport Core, as config.mjs lists them.
+    // The two OneKey devices, Specter Shield, Cosmostation, Stack Wallet, Coconut Wallet, Passport Core, P.CASH and Tangem, as config.mjs lists them.
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.classic.1s', 'hardware').map(r => r.verification.id), ['onekey.classic.1s-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware').map(r => r.verification.id), ['onekey.pro-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'specter.shield', 'hardware').map(r => r.verification.id), ['specter.shield-4']);
@@ -826,6 +826,8 @@ describe('getScriptsToReproduce', () => {
     assert.deepEqual(getScriptsToReproduce(candidates, 'com.cypherstack.stackwallet', 'hardware').map(r => r.verification.id), ['com.cypherstack.stackwallet-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'onl.coconut.wallet', 'hardware').map(r => r.verification.id), ['onl.coconut.wallet-4']);
     assert.deepEqual(getScriptsToReproduce(candidates, 'passportb2', 'hardware').map(r => r.verification.id), ['passportb2-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'cash.p.terminal', 'hardware').map(r => r.verification.id), ['cash.p.terminal-4']);
+    assert.deepEqual(getScriptsToReproduce(candidates, 'com.tangem.wallet', 'hardware').map(r => r.verification.id), ['com.tangem.wallet-4']);
     // Also when the caller asks for every script.
     assert.equal(getScriptsToReproduce(candidates, 'onekey.pro', 'hardware', Infinity).length, 1);
     // Every other app keeps its three scripts.
@@ -851,6 +853,28 @@ describe('getScriptsToReproduce', () => {
     // With a limit, without a signer match, the script comes once.
     assert.deepEqual(getScriptsToReproduce(candidates, appId, 'android').map(r => r.verification.id), ['play']);
   });
+
+  test('the newest script uploaded twice counts as one script, for both signers', async () => {
+    const appId = 'com.tangem.wallet';
+    const candidate = (id, created_at, script, content) => ({
+      verification: makeVerification({ appId, platform: 'android', version: id, created_at, id }),
+      buildShFileEvent: makeEvent({ id: script, content })
+    });
+    // Tangem: v0.6.1 was uploaded with the Google Play result and again with the GitHub one.
+    const signers = { play: 'google', github: 'developer', old: 'google' };
+    const candidates = [candidate('old', 1, 'v0.5.2', 'old'), candidate('play', 2, 'v0.6.1-play', 'new'), candidate('github', 3, 'v0.6.1-github', 'new')];
+    const kept = getScriptsToReproduce(candidates, appId, 'android', Infinity);
+    assert.deepEqual(kept.map(r => r.verification.id), ['github', 'play']);
+    for (const signer of ['google', 'developer']) {
+      const selected = await selectCandidatesBySigner(kept, signer, async v => signers[v.id], 3);
+      assert.deepEqual(selected.map(r => r.buildShFileEvent.id), ['v0.6.1-github']);
+    }
+    // Two different scripts without content are not the same script.
+    const empty = [candidate('play', 2, 'v1', ''), candidate('github', 3, 'v2', '')];
+    assert.deepEqual(getScriptsToReproduce(empty, appId, 'android', Infinity).map(r => r.verification.id), ['github']);
+    // An app with script fallback keeps both uploads.
+    assert.deepEqual(getScriptsToReproduce(candidates, appId, 'android', Infinity, []).map(r => r.buildShFileEvent.id), ['v0.6.1-github', 'v0.6.1-play', 'v0.5.2']);
+  });
 });
 
 describe('filterVerificationsWithBuildScripts', () => {
@@ -870,7 +894,7 @@ describe('filterVerificationsWithBuildScripts', () => {
   };
 
   test('an older script does not pass for the newest when the relays leave out a file', async () => {
-    for (const appId of ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2']) {
+    for (const appId of ['onekey.classic.1s', 'onekey.pro', 'specter.shield', 'wannabit.io.cosmostaion', 'com.cypherstack.stackwallet', 'onl.coconut.wallet', 'passportb2', 'cash.p.terminal', 'com.tangem.wallet']) {
       assert.deepEqual(await scripts(appId, [1, 2, 3]), [`${appId}-3`]);
       // The newest script is missing: no script this round, not the one before it.
       assert.deepEqual(await scripts(appId, [1, 2]), []);
