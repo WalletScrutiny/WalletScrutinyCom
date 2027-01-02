@@ -1,6 +1,6 @@
 ---
 title: Alby Go
-date: 2026-10-30
+date: 2027-01-02
 authors:
 - danny
 website: https://getalby.com/
@@ -44,6 +44,8 @@ iphone:
   repository: https://github.com/getAlby/go
 
 ---
+
+<div class="alertBox"><div>⚠️ <b>Warning (2027-01-02): do you use Alby Go with Alby Hub?</b> Alby reports that attackers got into some of its systems. Hubs hosted by Alby are affected. Users also report losses on some self-hosted Hubs linked to an Alby account, which Alby has not confirmed. Check <a href="https://alby.instatus.com/">Alby's status page</a> before you use your Hub. We know of no problem in the Alby Go app itself.</div></div>
 
 ## Android
 
